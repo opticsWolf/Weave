@@ -7,7 +7,7 @@
 //! with an `"op"` tag; nodes are addressed by uid:
 //!
 //! ```json
-//! {"op": "add_node", "uid": "…", "kind": "PythonArithmeticNode", "title": "Math",
+//! {"op": "add_node", "uid": "…", "kind": "ScalarMath", "title": "Math",
 //!  "pos": [0, 0], "size": null, "minimized": false, "color": null,
 //!  "state": "NORMAL", "params": {"B": 2.0}, "record": null, "facts": null}
 //! {"op": "remove_node", "uid": "…"}

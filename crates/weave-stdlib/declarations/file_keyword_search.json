@@ -1,161 +1,161 @@
 [
- {
-  "capabilities": [
-   "fs"
-  ],
-  "controls": [
-   {
-    "datatype": "string",
-    "debounce_ms": 300,
-    "default": "",
-    "description": "Case-insensitive keyword to search for.",
-    "kind": "text",
-    "label": "Keyword",
-    "name": "keyword",
-    "persisted": true,
-    "placeholder": "Enter keyword...",
-    "role": "BIDIRECTIONAL"
-   },
-   {
-    "datatype": "int",
-    "debounce_ms": 0,
-    "default": 2000,
-    "description": "Maximum characters kept in each context snippet.",
-    "kind": "int",
-    "label": "Max Length",
-    "maximum": 10000,
-    "minimum": 100,
-    "name": "char_limit",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1,
-    "suffix": " chars"
-   },
-   {
-    "datatype": "float",
-    "default": 0.0,
-    "description": "Search progress fraction from 0 to 1.",
-    "kind": "progress",
-    "label": null,
-    "name": "progress",
-    "persisted": false,
-    "role": "DISPLAY"
-   },
-   {
-    "datatype": "any",
-    "description": "Run the keyword search over the file list.",
-    "effect": "search",
-    "enabled": true,
-    "kind": "action",
-    "label": "Search Files",
-    "name": "search_btn",
-    "on_click": "search",
-    "persisted": false,
-    "role": "ACTION"
-   },
-   {
-    "kind": "separator"
-   },
-   {
-    "datatype": "string",
-    "default": "Ready",
-    "description": "Search status message.",
-    "kind": "display",
-    "label": null,
-    "muted": true,
-    "name": "status",
-    "persisted": false,
-    "role": "DISPLAY"
-   }
-  ],
-  "effects": {
-   "cost": "moderate",
-   "reads": [
-    "fs"
-   ]
-  },
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {
-     "files": [],
-     "keyword": "needle"
+  {
+    "capabilities": [
+      "fs"
+    ],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 300,
+        "default": "",
+        "description": "Case-insensitive keyword to search for.",
+        "kind": "text",
+        "label": "Keyword",
+        "name": "keyword",
+        "persisted": true,
+        "placeholder": "Enter keyword...",
+        "role": "BIDIRECTIONAL"
+      },
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 2000,
+        "description": "Maximum characters kept in each context snippet.",
+        "kind": "int",
+        "label": "Max Length",
+        "maximum": 10000,
+        "minimum": 100,
+        "name": "char_limit",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1,
+        "suffix": " chars"
+      },
+      {
+        "datatype": "float",
+        "default": 0.0,
+        "description": "Search progress fraction from 0 to 1.",
+        "kind": "progress",
+        "label": null,
+        "name": "progress",
+        "persisted": false,
+        "role": "DISPLAY"
+      },
+      {
+        "datatype": "any",
+        "description": "Run the keyword search over the file list.",
+        "effect": "search",
+        "enabled": true,
+        "kind": "action",
+        "label": "Search Files",
+        "name": "search_btn",
+        "on_click": "search",
+        "persisted": false,
+        "role": "ACTION"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Ready",
+        "description": "Search status message.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "effects": {
+      "cost": "moderate",
+      "reads": [
+        "fs"
+      ]
     },
-    "outputs": {
-     "results": {}
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "files": [],
+          "keyword": "needle"
+        },
+        "outputs": {
+          "results": {}
+        },
+        "params": {
+          "char_limit": 2000
+        },
+        "title": "No files gives an empty result map",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded_manual",
+    "format": "weave-declaration-2",
+    "kind": "FindInFiles",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "keyword search",
+        "grep",
+        "search files",
+        "text search",
+        "find keyword"
+      ],
+      "class": "Search",
+      "description": "Scans the supplied list of text files for a keyword, returning each matching file mapped to passages around its hits. Search runs when the Search Files action is pressed.",
+      "icon": "search",
+      "name": "Find in Files",
+      "subclass": "Files",
+      "summary": "Search files for a keyword and return context snippets.",
+      "supersedes": [],
+      "tags": [],
+      "title": "Find in Files",
+      "version": null
     },
-    "params": {
-     "char_limit": 2000
+    "module": "weave.library.file_keyword_search",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "List of file paths to search.",
+          "name": "files",
+          "required": true,
+          "type": "list"
+        },
+        {
+          "description": "Text to find; falls back to the keyword control.",
+          "fallback": "control:keyword",
+          "name": "keyword",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "description": "Maximum snippet length; falls back to the char_limit control.",
+          "fallback": "control:char_limit",
+          "name": "char_limit",
+          "required": false,
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Map of matching file paths to lists of context snippets.",
+          "name": "results",
+          "streams": false,
+          "type": "dict"
+        }
+      ]
     },
-    "title": "No files gives an empty result map",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded_manual",
-  "format": "weave-declaration-2",
-  "kind": "FileKeywordSearchNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "keyword search",
-    "grep",
-    "search files",
-    "text search",
-    "find keyword"
-   ],
-   "class": "File I/O",
-   "description": "Scans the supplied list of text files for a keyword, returning each matching file mapped to passages around its hits. Search runs when the Search Files action is pressed.",
-   "icon": "search",
-   "name": "Contextual Keyword Search",
-   "subclass": "Search",
-   "summary": "Search files for a keyword and return context snippets.",
-   "supersedes": [],
-   "tags": [],
-   "title": "Keyword Search",
-   "version": null
-  },
-  "module": "weave.library.file_keyword_search",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "List of file paths to search.",
-     "name": "files",
-     "required": true,
-     "type": "list"
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2"
     },
-    {
-     "description": "Text to find; falls back to the keyword control.",
-     "fallback": "control:keyword",
-     "name": "keyword",
-     "required": false,
-     "type": "string"
-    },
-    {
-     "description": "Maximum snippet length; falls back to the char_limit control.",
-     "fallback": "control:char_limit",
-     "name": "char_limit",
-     "required": false,
-     "type": "int"
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ],
-   "outputs": [
-    {
-     "description": "Map of matching file paths to lists of context snippets.",
-     "name": "results",
-     "streams": false,
-     "type": "dict"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
   }
- }
 ]

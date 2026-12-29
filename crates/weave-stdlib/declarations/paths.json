@@ -1,498 +1,498 @@
 [
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "string",
-    "debounce_ms": 300,
-    "default": "",
-    "description": "File path entered or chosen with the browse dialog.",
-    "filters": [],
-    "kind": "path",
-    "label": "Path",
-    "mode": "file",
-    "name": "internal_path",
-    "persisted": true,
-    "placeholder": "",
-    "role": "INTERNAL"
-   }
-  ],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "path": "data.txt"
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 300,
+        "default": "",
+        "description": "File path entered or chosen with the browse dialog.",
+        "filters": [],
+        "kind": "path",
+        "label": "Path",
+        "mode": "file",
+        "name": "internal_path",
+        "persisted": true,
+        "placeholder": "",
+        "role": "INTERNAL"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "path": "data.txt"
+        },
+        "params": {
+          "internal_path": "data.txt"
+        },
+        "title": "Emit a relative file path",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "FilePath",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "file path",
+        "choose file",
+        "open file",
+        "path input",
+        "file picker"
+      ],
+      "class": "File",
+      "description": "Provides a path picker for an existing file and emits the selected path on the path output.",
+      "icon": "file-import",
+      "name": "File Path",
+      "subclass": "Path",
+      "summary": "Emit a file path from a browse dialog.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "file",
+        "input",
+        "primitive"
+      ],
+      "title": "File Path",
+      "version": null
     },
-    "params": {
-     "internal_path": "data.txt"
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [],
+      "outputs": [
+        {
+          "description": "Selected file path.",
+          "name": "path",
+          "streams": false,
+          "type": "filepath"
+        }
+      ]
     },
-    "title": "Emit a relative file path",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "FilePathInputNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "file path",
-    "choose file",
-    "open file",
-    "path input",
-    "file picker"
-   ],
-   "class": "Basic",
-   "description": "Provides a path picker for an existing file and emits the selected path on the path output.",
-   "icon": "file-import",
-   "name": "File Path",
-   "subclass": "Path",
-   "summary": "Emit a file path from a browse dialog.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "file",
-    "input",
-    "primitive"
-   ],
-   "title": "File Path",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [],
-   "outputs": [
-    {
-     "description": "Selected file path.",
-     "name": "path",
-     "streams": false,
-     "type": "filepath"
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:e37ee9d4d521b977de731870a914e370d6436ebb17b6e548a9fc2ca73b94ccd4"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ]
   },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:e37ee9d4d521b977de731870a914e370d6436ebb17b6e548a9fc2ca73b94ccd4"
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 300,
+        "default": "",
+        "description": "Folder path entered or chosen with the browse dialog.",
+        "filters": [],
+        "kind": "path",
+        "label": "Path",
+        "mode": "folder",
+        "name": "internal_path",
+        "persisted": true,
+        "placeholder": "",
+        "role": "INTERNAL"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "path": "folder"
+        },
+        "params": {
+          "internal_path": "folder"
+        },
+        "title": "Emit a relative folder path",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "FolderPath",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "folder path",
+        "directory",
+        "choose folder",
+        "browse folder",
+        "path input"
+      ],
+      "class": "File",
+      "description": "Provides a folder picker and emits the selected directory path on the path output.",
+      "icon": "folder-open",
+      "name": "Folder Path",
+      "subclass": "Path",
+      "summary": "Emit a folder path from a browse dialog.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "folder",
+        "directory",
+        "input",
+        "primitive"
+      ],
+      "title": "Folder Path",
+      "version": null
+    },
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [],
+      "outputs": [
+        {
+          "description": "Selected directory path.",
+          "name": "path",
+          "streams": false,
+          "type": "dirpath"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:2df2bc7d3a1366ff084241eda27572fa4261714413b2fba818d1659d51cd68a2"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
   },
-  "structure": {
-   "dynamic": false,
-   "keys": []
+  {
+    "capabilities": [],
+    "controls": [],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "filename": "",
+          "folder": "folder"
+        },
+        "outputs": {
+          "path_out": null
+        },
+        "params": {},
+        "title": "Join with no filename gives none",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "JoinPath",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "join path",
+        "path join",
+        "concat path",
+        "build path",
+        "combine path"
+      ],
+      "class": "File",
+      "description": "Joins folder and filename into a new path. If folder points to a file, its parent directory is used as the base; an empty filename yields no path.",
+      "icon": "arrows-join",
+      "name": "Join Path",
+      "subclass": "Path",
+      "summary": "Join a folder and filename into a path.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "join",
+        "filename",
+        "concat",
+        "utility"
+      ],
+      "title": "Join Path",
+      "version": null
+    },
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Base folder or file path; a file path contributes its parent folder.",
+          "name": "folder",
+          "required": true,
+          "type": "pathbase"
+        },
+        {
+          "description": "Filename or relative path appended to the base.",
+          "name": "filename",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Joined file path, or null when filename is empty.",
+          "name": "path_out",
+          "streams": false,
+          "type": "filepath"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:639ba1e9e68fc1b1d4b6ceea17586728593e5be97d6fc7c3a027cd3d8097b1e4"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "path_in": "a/b.txt"
+        },
+        "outputs": {
+          "filename": "b.txt",
+          "folder": "a"
+        },
+        "params": {},
+        "title": "Split a relative path",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "SplitPath",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "split path",
+        "dirname",
+        "basename",
+        "path parts",
+        "extract filename"
+      ],
+      "class": "File",
+      "description": "Separates a full path into its parent directory and final filename component.",
+      "icon": "arrows-split",
+      "name": "Split Path",
+      "subclass": "Path",
+      "summary": "Split a path into parent folder and filename.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "split",
+        "folder",
+        "filename",
+        "utility"
+      ],
+      "title": "Split Path",
+      "version": null
+    },
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Path to separate into folder and filename.",
+          "name": "path_in",
+          "required": true,
+          "type": "filepath"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Parent directory portion of the path.",
+          "name": "folder",
+          "streams": false,
+          "type": "dirpath"
+        },
+        {
+          "description": "Final filename component of the path.",
+          "name": "filename",
+          "streams": false,
+          "type": "string"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:c5c9ac842bf1b5505dce866322184ca79acd7e9419e8fb0ee11655e8e0476917"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "path_in": "a/b.txt"
+        },
+        "outputs": {
+          "extension": ".txt",
+          "filename": "b.txt",
+          "stem": "b"
+        },
+        "params": {},
+        "title": "Resolve filename, stem and extension",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "FileNameParts",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "filename",
+        "file name",
+        "extension",
+        "suffix",
+        "stem",
+        "path parse"
+      ],
+      "class": "File",
+      "description": "Parses the final component of a path into its full filename, extension-free stem, and dotted extension.",
+      "icon": "file-dots",
+      "name": "File Name Parts",
+      "subclass": "Path",
+      "summary": "Extract filename, stem, and extension from a path.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "filename",
+        "resolver",
+        "string",
+        "utility"
+      ],
+      "title": "File Name Parts",
+      "version": null
+    },
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Path whose final component is parsed.",
+          "name": "path_in",
+          "required": true,
+          "type": "filepath"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Final filename including its extension.",
+          "name": "filename",
+          "streams": false,
+          "type": "string"
+        },
+        {
+          "description": "Filename without its extension.",
+          "name": "stem",
+          "streams": false,
+          "type": "string"
+        },
+        {
+          "description": "File extension including the leading dot.",
+          "name": "extension",
+          "streams": false,
+          "type": "string"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:7d8b871c900c3c42697150921f8e1ef73f44a826dc21f0d1502c869f712a7897"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "path_out": null
+        },
+        "params": {},
+        "title": "No path resolves to none",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "ResolvePath",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "resolve path",
+        "absolute path",
+        "abspath",
+        "canonical path"
+      ],
+      "class": "File",
+      "description": "Resolves the incoming path against the current working directory and emits the absolute path.",
+      "icon": "folder-question",
+      "name": "Resolve Path",
+      "subclass": "Path",
+      "summary": "Resolve a relative path to an absolute path.",
+      "supersedes": [],
+      "tags": [
+        "path",
+        "resolve",
+        "absolute",
+        "utility"
+      ],
+      "title": "Resolve Path",
+      "version": null
+    },
+    "module": "weave.library.paths",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Path to resolve against the current working directory.",
+          "name": "path_in",
+          "required": true,
+          "type": "pathbase"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Resolved absolute path.",
+          "name": "path_out",
+          "streams": false,
+          "type": "pathbase"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:f7a4b67afc0281956abcdaf7758797e1a40f6bf00792cdd044068823fa88535e"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
   }
- },
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "string",
-    "debounce_ms": 300,
-    "default": "",
-    "description": "Folder path entered or chosen with the browse dialog.",
-    "filters": [],
-    "kind": "path",
-    "label": "Path",
-    "mode": "folder",
-    "name": "internal_path",
-    "persisted": true,
-    "placeholder": "",
-    "role": "INTERNAL"
-   }
-  ],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "path": "folder"
-    },
-    "params": {
-     "internal_path": "folder"
-    },
-    "title": "Emit a relative folder path",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "FolderPathInputNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "folder path",
-    "directory",
-    "choose folder",
-    "browse folder",
-    "path input"
-   ],
-   "class": "Basic",
-   "description": "Provides a folder picker and emits the selected directory path on the path output.",
-   "icon": "folder-open",
-   "name": "Folder Path",
-   "subclass": "Path",
-   "summary": "Emit a folder path from a browse dialog.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "folder",
-    "directory",
-    "input",
-    "primitive"
-   ],
-   "title": "Folder Path",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [],
-   "outputs": [
-    {
-     "description": "Selected directory path.",
-     "name": "path",
-     "streams": false,
-     "type": "dirpath"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:2df2bc7d3a1366ff084241eda27572fa4261714413b2fba818d1659d51cd68a2"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- },
- {
-  "capabilities": [],
-  "controls": [],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {
-     "filename": "",
-     "folder": "folder"
-    },
-    "outputs": {
-     "path_out": null
-    },
-    "params": {},
-    "title": "Join with no filename gives none",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "PathJoinNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "join path",
-    "path join",
-    "concat path",
-    "build path",
-    "combine path"
-   ],
-   "class": "Basic",
-   "description": "Joins folder and filename into a new path. If folder points to a file, its parent directory is used as the base; an empty filename yields no path.",
-   "icon": "arrows-join",
-   "name": "Join Path",
-   "subclass": "Path",
-   "summary": "Join a folder and filename into a path.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "join",
-    "filename",
-    "concat",
-    "utility"
-   ],
-   "title": "Join Path",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Base folder or file path; a file path contributes its parent folder.",
-     "name": "folder",
-     "required": true,
-     "type": "pathbase"
-    },
-    {
-     "description": "Filename or relative path appended to the base.",
-     "name": "filename",
-     "required": true,
-     "type": "string"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "Joined file path, or null when filename is empty.",
-     "name": "path_out",
-     "streams": false,
-     "type": "filepath"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:639ba1e9e68fc1b1d4b6ceea17586728593e5be97d6fc7c3a027cd3d8097b1e4"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- },
- {
-  "capabilities": [],
-  "controls": [],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {
-     "path_in": "a/b.txt"
-    },
-    "outputs": {
-     "filename": "b.txt",
-     "folder": "a"
-    },
-    "params": {},
-    "title": "Split a relative path",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "PathSplitNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "split path",
-    "dirname",
-    "basename",
-    "path parts",
-    "extract filename"
-   ],
-   "class": "Basic",
-   "description": "Separates a full path into its parent directory and final filename component.",
-   "icon": "arrows-split",
-   "name": "Split Path",
-   "subclass": "Path",
-   "summary": "Split a path into parent folder and filename.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "split",
-    "folder",
-    "filename",
-    "utility"
-   ],
-   "title": "Split Path",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Path to separate into folder and filename.",
-     "name": "path_in",
-     "required": true,
-     "type": "filepath"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "Parent directory portion of the path.",
-     "name": "folder",
-     "streams": false,
-     "type": "dirpath"
-    },
-    {
-     "description": "Final filename component of the path.",
-     "name": "filename",
-     "streams": false,
-     "type": "string"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:c5c9ac842bf1b5505dce866322184ca79acd7e9419e8fb0ee11655e8e0476917"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- },
- {
-  "capabilities": [],
-  "controls": [],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {
-     "path_in": "a/b.txt"
-    },
-    "outputs": {
-     "extension": ".txt",
-     "filename": "b.txt",
-     "stem": "b"
-    },
-    "params": {},
-    "title": "Resolve filename, stem and extension",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "FileNameResolverNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "filename",
-    "file name",
-    "extension",
-    "suffix",
-    "stem",
-    "path parse"
-   ],
-   "class": "Basic",
-   "description": "Parses the final component of a path into its full filename, extension-free stem, and dotted extension.",
-   "icon": "file-dots",
-   "name": "File Name Resolver",
-   "subclass": "Path",
-   "summary": "Extract filename, stem, and extension from a path.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "filename",
-    "resolver",
-    "string",
-    "utility"
-   ],
-   "title": "File Name Resolver",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Path whose final component is parsed.",
-     "name": "path_in",
-     "required": true,
-     "type": "filepath"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "Final filename including its extension.",
-     "name": "filename",
-     "streams": false,
-     "type": "string"
-    },
-    {
-     "description": "Filename without its extension.",
-     "name": "stem",
-     "streams": false,
-     "type": "string"
-    },
-    {
-     "description": "File extension including the leading dot.",
-     "name": "extension",
-     "streams": false,
-     "type": "string"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:7d8b871c900c3c42697150921f8e1ef73f44a826dc21f0d1502c869f712a7897"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- },
- {
-  "capabilities": [],
-  "controls": [],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "path_out": null
-    },
-    "params": {},
-    "title": "No path resolves to none",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "PathResolverNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "resolve path",
-    "absolute path",
-    "abspath",
-    "canonical path"
-   ],
-   "class": "Basic",
-   "description": "Resolves the incoming path against the current working directory and emits the absolute path.",
-   "icon": "folder-question",
-   "name": "Path Resolver",
-   "subclass": "Path",
-   "summary": "Resolve a relative path to an absolute path.",
-   "supersedes": [],
-   "tags": [
-    "path",
-    "resolve",
-    "absolute",
-    "utility"
-   ],
-   "title": "Path Resolver",
-   "version": null
-  },
-  "module": "weave.library.paths",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Path to resolve against the current working directory.",
-     "name": "path_in",
-     "required": true,
-     "type": "pathbase"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "Resolved absolute path.",
-     "name": "path_out",
-     "streams": false,
-     "type": "pathbase"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:f7a4b67afc0281956abcdaf7758797e1a40f6bf00792cdd044068823fa88535e"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- }
 ]

@@ -1,157 +1,157 @@
 [
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "float",
-    "debounce_ms": 300,
-    "decimals": 1,
-    "default": 5.0,
-    "description": "Number of seconds the task runs.",
-    "kind": "float",
-    "label": "Duration",
-    "maximum": 3600.0,
-    "minimum": 0.1,
-    "name": "duration_s",
-    "persisted": true,
-    "role": "INTERNAL",
-    "step": 1.0,
-    "suffix": " s"
-   },
-   {
-    "datatype": "bool",
-    "debounce_ms": 0,
-    "default": true,
-    "description": "Poll cancellation during the wait; off ignores cancel until the wait ends.",
-    "kind": "bool",
-    "label": "",
-    "name": "respect_cancel",
-    "persisted": true,
-    "role": "INTERNAL",
-    "text": "Respect cancel requests"
-   },
-   {
-    "datatype": "bool",
-    "debounce_ms": 0,
-    "default": false,
-    "description": "Raise an error when the run completes to test error handling.",
-    "kind": "bool",
-    "label": "",
-    "name": "fail_at_end",
-    "persisted": true,
-    "role": "INTERNAL",
-    "text": "Fail at end"
-   },
-   {
-    "kind": "separator"
-   },
-   {
-    "datatype": "string",
-    "default": "Idle",
-    "description": "Progress status message for the current run.",
-    "kind": "display",
-    "label": "Status",
-    "muted": false,
-    "name": "status_text",
-    "persisted": false,
-    "role": "DISPLAY"
-   },
-   {
-    "datatype": "float",
-    "default": 0.0,
-    "description": "Completed fraction of the task from 0 to 1.",
-    "kind": "progress",
-    "label": null,
-    "name": "progress",
-    "persisted": false,
-    "role": "DISPLAY"
-   }
-  ],
-  "effects": {
-   "cost": "moderate",
-   "deterministic": false
-  },
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {
-     "in": 7
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "float",
+        "debounce_ms": 300,
+        "decimals": 1,
+        "default": 5.0,
+        "description": "Number of seconds the task runs.",
+        "kind": "float",
+        "label": "Duration",
+        "maximum": 3600.0,
+        "minimum": 0.1,
+        "name": "duration_s",
+        "persisted": true,
+        "role": "INTERNAL",
+        "step": 1.0,
+        "suffix": " s"
+      },
+      {
+        "datatype": "bool",
+        "debounce_ms": 0,
+        "default": true,
+        "description": "Poll cancellation during the wait; off ignores cancel until the wait ends.",
+        "kind": "bool",
+        "label": "",
+        "name": "respect_cancel",
+        "persisted": true,
+        "role": "INTERNAL",
+        "text": "Respect cancel requests"
+      },
+      {
+        "datatype": "bool",
+        "debounce_ms": 0,
+        "default": false,
+        "description": "Raise an error when the run completes to test error handling.",
+        "kind": "bool",
+        "label": "",
+        "name": "fail_at_end",
+        "persisted": true,
+        "role": "INTERNAL",
+        "text": "Fail at end"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Progress status message for the current run.",
+        "kind": "display",
+        "label": "Status",
+        "muted": false,
+        "name": "status_text",
+        "persisted": false,
+        "role": "DISPLAY"
+      },
+      {
+        "datatype": "float",
+        "default": 0.0,
+        "description": "Completed fraction of the task from 0 to 1.",
+        "kind": "progress",
+        "label": null,
+        "name": "progress",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "effects": {
+      "cost": "moderate",
+      "deterministic": false
     },
-    "outputs": {
-     "out": 7
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "in": 7
+        },
+        "outputs": {
+          "out": 7
+        },
+        "params": {
+          "duration_s": 0.1
+        },
+        "title": "Pass a value through after the shortest run",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "LongRunningTask",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "long task",
+        "delay",
+        "sleep",
+        "diagnostic",
+        "cancellation",
+        "progress"
+      ],
+      "class": "Demo",
+      "description": "Diagnostic node that waits for a configurable duration, streams progress, and can ignore cancellation or fail at the end to test engine fences and error handling.",
+      "icon": "stopwatch",
+      "name": "Long Running Task",
+      "subclass": "Utility",
+      "summary": "Simulate a long-running task with progress and cancellation.",
+      "supersedes": [],
+      "tags": [
+        "test",
+        "diagnostic",
+        "long",
+        "fence",
+        "cancel",
+        "threaded"
+      ],
+      "title": "Long Running Task",
+      "version": null
     },
-    "params": {
-     "duration_s": 0.1
+    "module": "weave.library.long_task",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Value passed through to out when the task completes.",
+          "name": "in",
+          "required": true,
+          "type": "any"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "The input value, passed through on success.",
+          "name": "out",
+          "streams": false,
+          "type": "any"
+        },
+        {
+          "description": "Elapsed wall-clock time in seconds.",
+          "name": "elapsed",
+          "streams": false,
+          "type": "float"
+        }
+      ]
     },
-    "title": "Pass a value through after the shortest run",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "LongRunningTaskNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "long task",
-    "delay",
-    "sleep",
-    "diagnostic",
-    "cancellation",
-    "progress"
-   ],
-   "class": "Demo",
-   "description": "Diagnostic node that waits for a configurable duration, streams progress, and can ignore cancellation or fail at the end to test engine fences and error handling.",
-   "icon": "stopwatch",
-   "name": "Long Running Task",
-   "subclass": "Utility",
-   "summary": "Simulate a long-running task with progress and cancellation.",
-   "supersedes": [],
-   "tags": [
-    "test",
-    "diagnostic",
-    "long",
-    "fence",
-    "cancel",
-    "threaded"
-   ],
-   "title": "Long Running Task",
-   "version": null
-  },
-  "module": "weave.library.long_task",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Value passed through to out when the task completes.",
-     "name": "in",
-     "required": true,
-     "type": "any"
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:639667a1b372288d8d93fedf055668657bdf2554ce3c1060e7ebf686c2fee807"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ],
-   "outputs": [
-    {
-     "description": "The input value, passed through on success.",
-     "name": "out",
-     "streams": false,
-     "type": "any"
-    },
-    {
-     "description": "Elapsed wall-clock time in seconds.",
-     "name": "elapsed",
-     "streams": false,
-     "type": "float"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:639667a1b372288d8d93fedf055668657bdf2554ce3c1060e7ebf686c2fee807"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
   }
- }
 ]

@@ -18,7 +18,7 @@
 //! control schema alone (`spec_render` does it for Qt).
 //!
 //! ```json
-//! {"format": "weave-declaration-2", "kind": "MultiIntOutputNode",
+//! {"format": "weave-declaration-2", "kind": "MultiInteger",
 //!  "module": "weave.library.multi_output", "language": "python",
 //!  "provider": "python",
 //!  "meta": {"name": "Multi Int", "class": "Basic", "subclass": "MultiOutput", ...},
@@ -781,7 +781,7 @@ mod tests {
         let catalog = Catalog::builtin();
         let entry = catalog.get("weave.math.arithmetic").unwrap();
         let decl = &entry.declaration;
-        assert_eq!(decl.kind, "PythonArithmeticNode");
+        assert_eq!(decl.kind, "ScalarMath");
         let op = decl.controls.iter().find(|c| c.name.as_deref() == Some("op")).unwrap();
         assert_eq!(op.kind, "choice");
         assert_eq!(op.options.as_ref().map_or(0, Vec::len), 15);

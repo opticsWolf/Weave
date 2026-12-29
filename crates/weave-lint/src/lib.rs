@@ -1641,7 +1641,7 @@ mod tests {
                 assert!(got.iter().any(|r| r == "WL101"), "{provider}/{bad}: {got:?}");
             }
         }
-        for kind in ["NumpyArithmeticNode", "Mixer"] {
+        for kind in ["ArrayMath", "Mixer"] {
             let mut d = clean();
             d.provider = "native".into();
             d.kind = kind.into();
@@ -1798,7 +1798,7 @@ mod tests {
     fn tier2_runs_native_examples_and_reports_a_mismatch() {
         let decl: Declaration = serde_json::from_value(json!({
             "format": FORMAT,
-            "kind": "IntInputNode",
+            "kind": "IntegerInput",
             "module": "test",
             "language": "rust",
             "provider": "native",

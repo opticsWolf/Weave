@@ -191,8 +191,8 @@ fn dynamic_entry<K: Kernel + Default + 'static>(kind: &'static str, facts: Json)
 fn facts_structure(kind: &str, facts: &Json) -> Json {
     match kind {
         k if basic::is_multi(k) => basic::multi_structure(k, facts),
-        "AdvancedPathNode" => paths::advanced_structure(facts),
-        "TypeAdapterNode" => display::adapter_structure(facts),
+        "PathOperations" => paths::advanced_structure(facts),
+        "DetectType" => display::adapter_structure(facts),
         k if code::CODE_KINDS.contains(&k) => code::code_structure(k, facts),
         other => panic!("{other} is not a dynamic weave-stdlib class"),
     }

@@ -521,7 +521,7 @@ mod tests {
             }
         }
         fn node(&mut self) -> String {
-            let uid = self.doc.add_node(&mut self.eng, "PythonArithmeticNode", (0.0, 0.0), self.now).unwrap();
+            let uid = self.doc.add_node(&mut self.eng, "ScalarMath", (0.0, 0.0), self.now).unwrap();
             self.settle();
             uid
         }

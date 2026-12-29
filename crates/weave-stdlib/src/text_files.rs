@@ -183,7 +183,7 @@ fn compute_loaded(
     }
 }
 
-/// `TextFileLoaderNode`.
+/// `SimpleTextReader`.
 #[derive(Default)]
 pub struct TextFileLoader;
 impl Kernel for TextFileLoader {
@@ -192,7 +192,7 @@ impl Kernel for TextFileLoader {
     }
 }
 
-/// `AdvancedTextLoaderNode`: the loader with a path input and Reload.
+/// `TextFileReader`: the loader with a path input and Reload.
 #[derive(Default)]
 pub struct AdvancedTextLoader;
 impl Kernel for AdvancedTextLoader {
@@ -239,7 +239,7 @@ impl Hooks for SaveHooks {
     }
 }
 
-/// `TextFileSaveNode`: writes only when Save is pressed.
+/// `SimpleTextWriter`: writes only when Save is pressed.
 #[derive(Default)]
 pub struct TextFileSave {
     intent: Arc<Intent>,
@@ -275,7 +275,7 @@ impl Kernel for TextFileSave {
     }
 }
 
-/// What `AdvancedTextSaverNode` keeps between runs.
+/// What `TextFileWriter` keeps between runs.
 #[derive(Default)]
 struct SaverState {
     last_text: String,
@@ -311,7 +311,7 @@ impl Hooks for SaverHooks {
     }
 }
 
-/// `AdvancedTextSaverNode`: saves on Save Now or, with auto-save on, a
+/// `TextFileWriter`: saves on Save Now or, with auto-save on, a
 /// delay after the last change (a cancellable wait: a change while it
 /// waits starts a new run, which waits again). An unchanged save skips
 /// the disk.
@@ -382,10 +382,10 @@ impl Kernel for AdvancedTextSaver {
 
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        entry::<TextFileLoader>("TextFileLoaderNode"),
-        entry::<TextFileSave>("TextFileSaveNode"),
-        entry::<AdvancedTextLoader>("AdvancedTextLoaderNode"),
-        entry::<AdvancedTextSaver>("AdvancedTextSaverNode"),
+        entry::<TextFileLoader>("SimpleTextReader"),
+        entry::<TextFileSave>("SimpleTextWriter"),
+        entry::<AdvancedTextLoader>("TextFileReader"),
+        entry::<AdvancedTextSaver>("TextFileWriter"),
     ]
 }
 

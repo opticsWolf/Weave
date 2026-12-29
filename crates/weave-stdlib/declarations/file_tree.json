@@ -1,145 +1,145 @@
 [
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "string",
-    "debounce_ms": 300,
-    "default": "",
-    "description": "Folder to browse when no root_paths input is connected.",
-    "filters": [],
-    "history": 12,
-    "kind": "path",
-    "label": "Folder",
-    "mode": "folder",
-    "name": "root_path",
-    "persisted": true,
-    "placeholder": "",
-    "role": "INTERNAL"
-   },
-   {
-    "datatype": "list",
-    "debounce_ms": 0,
-    "default": [],
-    "description": "Per-path access entries cycled between blocked, read, and read + write.",
-    "kind": "permission_tree",
-    "label": "Access",
-    "name": "path_modes",
-    "persisted": true,
-    "role": "INTERNAL"
-   }
-  ],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "permissions": null,
-     "selected_files": []
-    },
-    "params": {
-     "path_modes": [],
-     "root_path": ""
-    },
-    "title": "No roots gives no permissions",
-    "tolerance": 1e-09
-   },
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "permissions": {
-      "entries": [
-       {
-        "mode": "read",
-        "path": "/data/a"
-       }
-      ],
-      "root": "/data",
-      "roots": [
-       "/data"
-      ]
-     },
-     "selected_files": [
-      "/data/a"
-     ]
-    },
-    "params": {
-     "path_modes": [
+  {
+    "capabilities": [],
+    "controls": [
       {
-       "mode": "read",
-       "path": "/data/a"
+        "datatype": "string",
+        "debounce_ms": 300,
+        "default": "",
+        "description": "Folder to browse when no root_paths input is connected.",
+        "filters": [],
+        "history": 12,
+        "kind": "path",
+        "label": "Folder",
+        "mode": "folder",
+        "name": "root_path",
+        "persisted": true,
+        "placeholder": "",
+        "role": "INTERNAL"
+      },
+      {
+        "datatype": "list",
+        "debounce_ms": 0,
+        "default": [],
+        "description": "Per-path access entries cycled between blocked, read, and read + write.",
+        "kind": "permission_tree",
+        "label": "Access",
+        "name": "path_modes",
+        "persisted": true,
+        "role": "INTERNAL"
       }
-     ],
-     "root_path": "/data"
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "permissions": null,
+          "selected_files": []
+        },
+        "params": {
+          "path_modes": [],
+          "root_path": ""
+        },
+        "title": "No roots gives no permissions",
+        "tolerance": 1e-09
+      },
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "permissions": {
+            "entries": [
+              {
+                "mode": "read",
+                "path": "/data/a"
+              }
+            ],
+            "root": "/data",
+            "roots": [
+              "/data"
+            ]
+          },
+          "selected_files": [
+            "/data/a"
+          ]
+        },
+        "params": {
+          "path_modes": [
+            {
+              "mode": "read",
+              "path": "/data/a"
+            }
+          ],
+          "root_path": "/data"
+        },
+        "title": "One read/granted file is selected",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "FileTree",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "select files",
+        "folder tree",
+        "file permissions",
+        "sandbox roots",
+        "file picker"
+      ],
+      "class": "File",
+      "description": "Lists paths under one or more root folders with per-path access modes (blocked, read, or read + write), producing a permission structure and selected file list.",
+      "icon": "folder-open",
+      "name": "File Tree",
+      "subclass": "Access",
+      "summary": "Build file permissions from paths under root folders.",
+      "supersedes": [],
+      "tags": [
+        "files",
+        "folder",
+        "permissions",
+        "sandbox",
+        "select"
+      ],
+      "title": "File Tree",
+      "version": null
     },
-    "title": "One read/granted file is selected",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "FileSelectorNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "select files",
-    "folder tree",
-    "file permissions",
-    "sandbox roots",
-    "file picker"
-   ],
-   "class": "IO",
-   "description": "Lists paths under one or more root folders with per-path access modes (blocked, read, or read + write), producing a permission structure and selected file list.",
-   "icon": "folder-open",
-   "name": "Checkable Folder Tree",
-   "subclass": "Files",
-   "summary": "Build file permissions from paths under root folders.",
-   "supersedes": [],
-   "tags": [
-    "files",
-    "folder",
-    "permissions",
-    "sandbox",
-    "select"
-   ],
-   "title": "Select Files",
-   "version": null
-  },
-  "module": "weave.library.file_tree",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Root folders to select paths under; wins over root_path when connected.",
-     "name": "root_paths",
-     "required": true,
-     "type": "dirpath_list"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "Permission structure with roots and per-path access entries.",
-     "name": "permissions",
-     "streams": false,
-     "type": "file_permissions"
+    "module": "weave.library.file_tree",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Root folders to select paths under; wins over root_path when connected.",
+          "name": "root_paths",
+          "required": true,
+          "type": "dirpath_list"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Permission structure with roots and per-path access entries.",
+          "name": "permissions",
+          "streams": false,
+          "type": "file_permissions"
+        },
+        {
+          "description": "Paths whose access mode is not blocked.",
+          "name": "selected_files",
+          "streams": false,
+          "type": "list"
+        }
+      ]
     },
-    {
-     "description": "Paths whose access mode is not blocked.",
-     "name": "selected_files",
-     "streams": false,
-     "type": "list"
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:0556ccc424d83156768d94930f8f46ec64ff2b0e1e9e1740d25a0f21d5ae7153"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:0556ccc424d83156768d94930f8f46ec64ff2b0e1e9e1740d25a0f21d5ae7153"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
   }
- }
 ]

@@ -1,326 +1,325 @@
 [
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "int",
-    "debounce_ms": 0,
-    "default": 0,
-    "description": "First integer in the range when no input is connected.",
-    "kind": "int",
-    "label": "Start",
-    "maximum": 999999,
-    "minimum": -999999,
-    "name": "start",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1,
-    "suffix": ""
-   },
-   {
-    "datatype": "int",
-    "debounce_ms": 0,
-    "default": 10,
-    "description": "Exclusive upper bound when no input is connected.",
-    "kind": "int",
-    "label": "Stop",
-    "maximum": 999999,
-    "minimum": -999999,
-    "name": "stop",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1,
-    "suffix": ""
-   },
-   {
-    "datatype": "int",
-    "debounce_ms": 0,
-    "default": 1,
-    "description": "Positive increment between values.",
-    "kind": "int",
-    "label": "Step",
-    "maximum": 999999,
-    "minimum": 1,
-    "name": "step",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1,
-    "suffix": ""
-   }
-  ],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "list": [
-      0,
-      2,
-      4
-     ]
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 0,
+        "description": "First integer in the range when no input is connected.",
+        "kind": "int",
+        "label": "Start",
+        "maximum": 999999,
+        "minimum": -999999,
+        "name": "start",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1,
+        "suffix": ""
+      },
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 10,
+        "description": "Exclusive upper bound when no input is connected.",
+        "kind": "int",
+        "label": "Stop",
+        "maximum": 999999,
+        "minimum": -999999,
+        "name": "stop",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1,
+        "suffix": ""
+      },
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 1,
+        "description": "Positive increment between values.",
+        "kind": "int",
+        "label": "Step",
+        "maximum": 999999,
+        "minimum": 1,
+        "name": "step",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1,
+        "suffix": ""
+      }
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "list": [
+            0,
+            2,
+            4
+          ]
+        },
+        "params": {
+          "start": 0,
+          "step": 2,
+          "stop": 5
+        },
+        "title": "Every second integer from 0 to 4",
+        "tolerance": 1e-09
+      },
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "list": [
+            1,
+            4
+          ]
+        },
+        "params": {
+          "start": 1,
+          "step": 3,
+          "stop": 7
+        },
+        "title": "Every third integer from 1 to 6",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "IntegerRange",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "int range",
+        "range list",
+        "integers",
+        "sequence",
+        "generator"
+      ],
+      "class": "List",
+      "description": "Builds a range(start, stop, step) list; stop is exclusive and step is positive.",
+      "icon": "list-numbers",
+      "name": "Integer Range",
+      "subclass": "Create",
+      "summary": "Generate an integer list from start, stop, and step.",
+      "supersedes": [],
+      "tags": [
+        "list",
+        "range",
+        "generator",
+        "int",
+        "integer"
+      ],
+      "title": "Integer Range",
+      "version": null
     },
-    "params": {
-     "start": 0,
-     "step": 2,
-     "stop": 5
+    "module": "weave.library.list_generators",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "First integer in the range; falls back to the start control.",
+          "fallback": "control:start",
+          "name": "start",
+          "required": false,
+          "type": "int"
+        },
+        {
+          "description": "Exclusive end of the range; falls back to the stop control.",
+          "fallback": "control:stop",
+          "name": "stop",
+          "required": false,
+          "type": "int"
+        },
+        {
+          "description": "Positive step between integers; falls back to the step control.",
+          "fallback": "control:step",
+          "name": "step",
+          "required": false,
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "List of generated integers.",
+          "name": "list",
+          "streams": false,
+          "type": "list"
+        }
+      ]
     },
-    "title": "Every second integer from 0 to 4",
-    "tolerance": 1e-09
-   },
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "list": [
-      1,
-      4
-     ]
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:a66628fe2a2f6239db96b977f22208f66708693756fba71cdca9025907f9466e"
     },
-    "params": {
-     "start": 1,
-     "step": 3,
-     "stop": 7
-    },
-    "title": "Every third integer from 1 to 6",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "IntRangeListNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "int range",
-    "range list",
-    "integers",
-    "sequence",
-    "generator"
-   ],
-   "class": "Basic",
-   "description": "Builds a Python range(start, stop, step) list; stop is exclusive and step is positive.",
-   "icon": "list-numbers",
-   "name": "Int Range List",
-   "subclass": "Generator",
-   "summary": "Generate an integer list from start, stop, and step.",
-   "supersedes": [],
-   "tags": [
-    "list",
-    "range",
-    "generator",
-    "int",
-    "integer"
-   ],
-   "title": "Int Range List",
-   "version": null
-  },
-  "module": "weave.library.list_generators",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "First integer in the range; falls back to the start control.",
-     "fallback": "control:start",
-     "name": "start",
-     "required": false,
-     "type": "int"
-    },
-    {
-     "description": "Exclusive end of the range; falls back to the stop control.",
-     "fallback": "control:stop",
-     "name": "stop",
-     "required": false,
-     "type": "int"
-    },
-    {
-     "description": "Positive step between integers; falls back to the step control.",
-     "fallback": "control:step",
-     "name": "step",
-     "required": false,
-     "type": "int"
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ],
-   "outputs": [
-    {
-     "description": "List of generated integers.",
-     "name": "list",
-     "streams": false,
-     "type": "list"
+  },
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 3,
+        "default": 0.0,
+        "description": "Starting value when no input is connected.",
+        "kind": "float",
+        "label": "Start",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "name": "start",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1.0,
+        "suffix": ""
+      },
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 3,
+        "default": 10.0,
+        "description": "Exclusive upper bound when no input is connected.",
+        "kind": "float",
+        "label": "Stop",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "name": "stop",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1.0,
+        "suffix": ""
+      },
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 3,
+        "default": 1.0,
+        "description": "Positive increment between values.",
+        "kind": "float",
+        "label": "Step",
+        "maximum": 1000000000.0,
+        "minimum": 0.001,
+        "name": "step",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1.0,
+        "suffix": ""
+      }
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "list": [
+            0.0,
+            0.5
+          ]
+        },
+        "params": {
+          "start": 0.0,
+          "step": 0.5,
+          "stop": 1.0
+        },
+        "title": "Half steps from 0 to 1",
+        "tolerance": 1e-09
+      },
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "list": [
+            0.0,
+            0.25,
+            0.5,
+            0.75
+          ]
+        },
+        "params": {
+          "start": 0.0,
+          "step": 0.25,
+          "stop": 1.0
+        },
+        "title": "Quarter steps from 0 to 1",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "FloatRange",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "float range",
+        "range list",
+        "floats",
+        "sequence",
+        "generator"
+      ],
+      "class": "List",
+      "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive and step is positive.",
+      "icon": "list-numbers",
+      "name": "Float Range",
+      "subclass": "Create",
+      "summary": "Generate a float list with arange-style spacing.",
+      "supersedes": [],
+      "tags": [
+        "list",
+        "range",
+        "generator",
+        "float"
+      ],
+      "title": "Float Range",
+      "version": null
+    },
+    "module": "weave.library.list_generators",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "First float in the range; falls back to the start control.",
+          "fallback": "control:start",
+          "name": "start",
+          "required": false,
+          "type": "float"
+        },
+        {
+          "description": "Exclusive end of the range; falls back to the stop control.",
+          "fallback": "control:stop",
+          "name": "stop",
+          "required": false,
+          "type": "float"
+        },
+        {
+          "description": "Positive increment; falls back to the step control.",
+          "fallback": "control:step",
+          "name": "step",
+          "required": false,
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "List of generated floats.",
+          "name": "list",
+          "streams": false,
+          "type": "list"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:1285bf17909521a44762d47503292b043ec1c7b7d29ebebe33192aa482cc8001"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:a66628fe2a2f6239db96b977f22208f66708693756fba71cdca9025907f9466e"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
   }
- },
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "float",
-    "debounce_ms": 0,
-    "decimals": 3,
-    "default": 0.0,
-    "description": "Starting value when no input is connected.",
-    "kind": "float",
-    "label": "Start",
-    "maximum": 1000000000.0,
-    "minimum": -1000000000.0,
-    "name": "start",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1.0,
-    "suffix": ""
-   },
-   {
-    "datatype": "float",
-    "debounce_ms": 0,
-    "decimals": 3,
-    "default": 10.0,
-    "description": "Exclusive upper bound when no input is connected.",
-    "kind": "float",
-    "label": "Stop",
-    "maximum": 1000000000.0,
-    "minimum": -1000000000.0,
-    "name": "stop",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1.0,
-    "suffix": ""
-   },
-   {
-    "datatype": "float",
-    "debounce_ms": 0,
-    "decimals": 3,
-    "default": 1.0,
-    "description": "Positive increment between values.",
-    "kind": "float",
-    "label": "Step",
-    "maximum": 1000000000.0,
-    "minimum": 0.001,
-    "name": "step",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1.0,
-    "suffix": ""
-   }
-  ],
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "list": [
-      0.0,
-      0.5
-     ]
-    },
-    "params": {
-     "start": 0.0,
-     "step": 0.5,
-     "stop": 1.0
-    },
-    "title": "Half steps from 0 to 1",
-    "tolerance": 1e-09
-   },
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "list": [
-      0.0,
-      0.25,
-      0.5,
-      0.75
-     ]
-    },
-    "params": {
-     "start": 0.0,
-     "step": 0.25,
-     "stop": 1.0
-    },
-    "title": "Quarter steps from 0 to 1",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded",
-  "format": "weave-declaration-2",
-  "kind": "FloatRangeListNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "float range",
-    "range list",
-    "floats",
-    "sequence",
-    "generator"
-   ],
-   "class": "Basic",
-   "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive and step is positive.",
-   "icon": "list-numbers",
-   "name": "Float Range List",
-   "subclass": "Generator",
-   "summary": "Generate a float list with arange-style spacing.",
-   "supersedes": [],
-   "tags": [
-    "list",
-    "range",
-    "generator",
-    "float",
-    "numpy"
-   ],
-   "title": "Float Range List",
-   "version": null
-  },
-  "module": "weave.library.list_generators",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "First float in the range; falls back to the start control.",
-     "fallback": "control:start",
-     "name": "start",
-     "required": false,
-     "type": "float"
-    },
-    {
-     "description": "Exclusive end of the range; falls back to the stop control.",
-     "fallback": "control:stop",
-     "name": "stop",
-     "required": false,
-     "type": "float"
-    },
-    {
-     "description": "Positive increment; falls back to the step control.",
-     "fallback": "control:step",
-     "name": "step",
-     "required": false,
-     "type": "float"
-    }
-   ],
-   "outputs": [
-    {
-     "description": "List of generated floats.",
-     "name": "list",
-     "streams": false,
-     "type": "list"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:1285bf17909521a44762d47503292b043ec1c7b7d29ebebe33192aa482cc8001"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
-  }
- }
 ]

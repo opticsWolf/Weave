@@ -26,27 +26,27 @@ OUT = os.path.join(HERE, "declarations")
 
 # module (under weave.library) -> the classes ported from it.
 PORTED: dict[str, tuple[str, ...]] = {
-    "basic": ("IntInputNode", "FloatInputNode", "StringInputNode", "TextBoxInputNode",
-              "BoolInputNode", "TextListNode"),
-    "basic_converter": ("FloatToIntConverterNode",),
-    "list_generators": ("IntRangeListNode", "FloatRangeListNode"),
-    "multi_output": ("MultiFloatOutputNode", "MultiIntOutputNode", "MultiTextOutputNode",
-                     "MultiBoolOutputNode"),
-    "paths": ("FilePathInputNode", "FolderPathInputNode", "PathJoinNode", "PathSplitNode",
-              "FileNameResolverNode", "PathResolverNode"),
-    "advanced_paths": ("AdvancedPathNode",),
-    "text_files": ("TextFileLoaderNode", "TextFileSaveNode"),
-    "advanced_text_files": ("AdvancedTextLoaderNode", "AdvancedTextSaverNode"),
-    "generic_display": ("GenericDisplayNode",),
-    "type_adapter": ("TypeAdapterNode",),
-    "markdown": ("MarkdownDisplayNode", "MarkdownInputNode", "MarkdownEditInputNode"),
-    "code.nodes.code": ("CodeDisplayNode", "CodeInputNode", "CodeEditInputNode", "CodeDiffNode"),
-    "file_keyword_search": ("FileKeywordSearchNode",),
-    "file_tree": ("FileSelectorNode",),
-    "folder_list": ("FolderListNode",),
-    "file_permission.nodes.file_permission": ("FilePermissionNode",),
-    "countdown_timer": ("CountdownTimerNode",),
-    "long_task": ("LongRunningTaskNode",),
+    "basic": ("IntegerInput", "FloatInput", "TextInput", "TextBox",
+              "BooleanInput", "TextList"),
+    "basic_converter": ("FloatToInteger",),
+    "list_generators": ("IntegerRange", "FloatRange"),
+    "multi_output": ("MultiFloat", "MultiInteger", "MultiText",
+                     "MultiBoolean"),
+    "paths": ("FilePath", "FolderPath", "JoinPath", "SplitPath",
+              "FileNameParts", "ResolvePath"),
+    "advanced_paths": ("PathOperations",),
+    "text_files": ("SimpleTextReader", "SimpleTextWriter"),
+    "advanced_text_files": ("TextFileReader", "TextFileWriter"),
+    "generic_display": ("GenericDisplay",),
+    "type_adapter": ("DetectType",),
+    "markdown": ("MarkdownDisplay", "MarkdownInput", "MarkdownEdit"),
+    "code.nodes.code": ("CodeDisplay", "CodeInput", "CodeEdit", "CodeDiff"),
+    "file_keyword_search": ("FindInFiles",),
+    "file_tree": ("FileTree",),
+    "folder_list": ("FolderList",),
+    "file_permission.nodes.file_permission": ("LimitPermissions",),
+    "countdown_timer": ("CountdownTimer",),
+    "long_task": ("LongRunningTask",),
 }
 
 
@@ -54,12 +54,12 @@ PORTED: dict[str, tuple[str, ...]] = {
 # (``structures.json``; ``tests/parity.rs`` holds the native hooks to them).
 SAMPLES: dict[str, list[dict]] = {
     **{k: [{"count": 1}, {"count": 3}, {"count": "x"}, {"count": 99}, {"count": None}]
-       for k in ("MultiFloatOutputNode", "MultiIntOutputNode", "MultiTextOutputNode",
-                 "MultiBoolOutputNode")},
+       for k in ("MultiFloat", "MultiInteger", "MultiText",
+                 "MultiBoolean")},
     **{k: [{"language": None}, {"language": "rust"}, {"language": "lib.rs"}, {"language": "JSON"},
            {"language": "nonsense"}]
-       for k in ("CodeDisplayNode", "CodeInputNode", "CodeEditInputNode", "CodeDiffNode")},
-    "TypeAdapterNode": [{"data_in": None}, {"data_in": 3}, {"data_in": 2.5}, {"data_in": "x"},
+       for k in ("CodeDisplay", "CodeInput", "CodeEdit", "CodeDiff")},
+    "DetectType": [{"data_in": None}, {"data_in": 3}, {"data_in": 2.5}, {"data_in": "x"},
                         {"data_in": True}, {"data_in": [1, 2]}, {"data_in": {"a": 1}}],
 }
 
@@ -84,21 +84,21 @@ def export_structures(D, classes) -> dict:
             rows.append({"values": values, "facts": facts,
                          "structure": _structure_json(D, node.structure(facts))})
         out[kind] = rows
-    # AdvancedPathNode: every mode it offers.
-    defn = getattr(classes["AdvancedPathNode"], "node_definition", None) or classes["AdvancedPathNode"]
+    # PathOperations: every mode it offers.
+    defn = getattr(classes["PathOperations"], "node_definition", None) or classes["PathOperations"]
     node = defn()
-    modes = [o["value"] for d in D.registered_declarations({"AdvancedPathNode": classes["AdvancedPathNode"]})
+    modes = [o["value"] for d in D.registered_declarations({"PathOperations": classes["PathOperations"]})
              for c in d["controls"] if c.get("name") == "mode" for o in c["options"]]
-    out["AdvancedPathNode"] = []
+    out["PathOperations"] = []
     for mode in modes + ["nonsense"]:
         facts = node.facts({"mode": mode})
-        out["AdvancedPathNode"].append({"values": {"mode": mode}, "facts": facts,
+        out["PathOperations"].append({"values": {"mode": mode}, "facts": facts,
                                         "structure": _structure_json(D, node.structure(facts))})
     return out
 
 
 #: Values for ``display_samples.json``: what V6's ``ValueConverter`` writes
-#: for each (``tests/parity.rs`` holds ``GenericDisplayNode`` to it).
+#: for each (``tests/parity.rs`` holds ``GenericDisplay`` to it).
 DISPLAY_SAMPLES = [
     None, True, False, 0, 7, -1234567, 0.0, 0.1, 123.456789, -2.5, 1e-5, 1e7, 999999.95, 1.0,
     float("nan"), float("inf"), "x", "", "a" * 5000, [], {}, [1, 2.0, "a"], [[1, 2], [3]],

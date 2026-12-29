@@ -1,123 +1,123 @@
 {
- "capabilities": [],
- "controls": [
-  {
-   "datatype": "string",
-   "debounce_ms": 300,
-   "default": "",
-   "description": "The function component to call (a weave:fn@1.0 WASM component).",
-   "filters": [
-    "WASM components (*.wasm)",
-    "All Files (*)"
-   ],
-   "history": 12,
-   "kind": "path",
-   "label": "Component",
-   "mode": "file",
-   "name": "component",
-   "persisted": true,
-   "placeholder": "",
-   "role": "BIDIRECTIONAL"
+  "capabilities": [],
+  "controls": [
+    {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "The function component to call (a weave:fn@1.0 WASM component).",
+      "filters": [
+        "WASM components (*.wasm)",
+        "All Files (*)"
+      ],
+      "history": 12,
+      "kind": "path",
+      "label": "Component",
+      "mode": "file",
+      "name": "component",
+      "persisted": true,
+      "placeholder": "",
+      "role": "BIDIRECTIONAL"
+    },
+    {
+      "datatype": "string",
+      "debounce_ms": 600,
+      "default": "",
+      "description": "The function to call, by name. Empty: the component's first function. Its functions are listed under Functions.",
+      "kind": "text",
+      "label": "Function",
+      "name": "function",
+      "persisted": true,
+      "placeholder": "first function",
+      "role": "BIDIRECTIONAL"
+    },
+    {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "kind": "display",
+      "label": "Functions",
+      "muted": true,
+      "name": "functions",
+      "persisted": false,
+      "role": "DISPLAY"
+    },
+    {
+      "datatype": "string",
+      "default": "Pick a component.",
+      "description": "",
+      "kind": "display",
+      "label": "Info",
+      "muted": true,
+      "name": "status",
+      "persisted": false,
+      "role": "DISPLAY"
+    }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "WasmFunction",
+  "language": "rust",
+  "meta": {
+    "class": "Utility",
+    "description": "Calls one function of a weave:fn@1.0 WASM component with the args dict and puts its JSON answer on result. Every call runs in a fresh sandboxed instance: no files, no network, no environment, 64 MiB of memory and a 30 s time limit.",
+    "icon": "code",
+    "name": "WASM Function",
+    "subclass": "WASM",
+    "supersedes": [],
+    "tags": [
+      "wasm",
+      "function",
+      "component",
+      "tool",
+      "sandbox",
+      "weave:fn"
+    ],
+    "title": "WASM Function",
+    "version": null
   },
-  {
-   "datatype": "string",
-   "debounce_ms": 600,
-   "default": "",
-   "description": "The function to call, by name. Empty: the component's first function. Its functions are listed under Functions.",
-   "kind": "text",
-   "label": "Function",
-   "name": "function",
-   "persisted": true,
-   "placeholder": "first function",
-   "role": "BIDIRECTIONAL"
+  "module": "weave_provider.function",
+  "native_kernel": "WasmFunction",
+  "ports": {
+    "inputs": [
+      {
+        "description": "",
+        "fallback": "control:component",
+        "name": "component",
+        "required": false,
+        "type": "filepath"
+      },
+      {
+        "description": "",
+        "fallback": "control:function",
+        "name": "function",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "description": "The function's arguments (a dict, or JSON text).",
+        "name": "args",
+        "required": true,
+        "type": "dict"
+      }
+    ],
+    "outputs": [
+      {
+        "description": "",
+        "name": "result",
+        "streams": false,
+        "type": "any"
+      }
+    ]
   },
-  {
-   "datatype": "string",
-   "default": "",
-   "description": "",
-   "kind": "display",
-   "label": "Functions",
-   "muted": true,
-   "name": "functions",
-   "persisted": false,
-   "role": "DISPLAY"
+  "provider": "native",
+  "state": {
+    "api": 2,
+    "signature": "sha256:48ba1c2d3259f82f7aeddda44bc95c230790f22e92018ed93a78a7289e8f5140"
   },
-  {
-   "datatype": "string",
-   "default": "Pick a component.",
-   "description": "",
-   "kind": "display",
-   "label": "Info",
-   "muted": true,
-   "name": "status",
-   "persisted": false,
-   "role": "DISPLAY"
+  "structure": {
+    "dynamic": false,
+    "keys": []
   }
- ],
- "examples": [],
- "execution": "threaded",
- "format": "weave-declaration-2",
- "kind": "WasmFunctionNode",
- "language": "rust",
- "meta": {
-  "class": "WASM",
-  "description": "Calls one function of a weave:fn@1.0 WASM component with the args dict and puts its JSON answer on result. Every call runs in a fresh sandboxed instance: no files, no network, no environment, 64 MiB of memory and a 30 s time limit.",
-  "icon": "code",
-  "name": "WASM Function",
-  "subclass": "Function",
-  "supersedes": [],
-  "tags": [
-   "wasm",
-   "function",
-   "component",
-   "tool",
-   "sandbox",
-   "weave:fn"
-  ],
-  "title": "WASM Function",
-  "version": null
- },
- "module": "weave_provider.function",
- "native_kernel": "WasmFunctionNode",
- "ports": {
-  "inputs": [
-   {
-    "description": "",
-    "fallback": "control:component",
-    "name": "component",
-    "required": false,
-    "type": "filepath"
-   },
-   {
-    "description": "",
-    "fallback": "control:function",
-    "name": "function",
-    "required": false,
-    "type": "string"
-   },
-   {
-    "description": "The function's arguments (a dict, or JSON text).",
-    "name": "args",
-    "required": true,
-    "type": "dict"
-   }
-  ],
-  "outputs": [
-   {
-    "description": "",
-    "name": "result",
-    "streams": false,
-    "type": "any"
-   }
-  ]
- },
- "provider": "native",
- "state": {
-  "api": 2,
-  "signature": "sha256:48ba1c2d3259f82f7aeddda44bc95c230790f22e92018ed93a78a7289e8f5140"
- },
- "structure": {
-  "dynamic": false,
-  "keys": []
- }
 }

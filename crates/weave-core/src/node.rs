@@ -151,7 +151,7 @@ pub struct ParamSpec {
 /// A node's declaration: the static layout of a `NodeDef`.
 #[derive(Clone, Debug, Default)]
 pub struct NodeSpec {
-    /// Class name saved in graph files (`"PythonArithmeticNode"`).
+    /// Class name saved in graph files (`"ScalarMath"`).
     pub class_name: String,
     pub title: String,
     pub inputs: Vec<PortSpec>,

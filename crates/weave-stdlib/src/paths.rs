@@ -180,7 +180,7 @@ fn picked(v: &Value) -> Value {
     path_value(&PyPath::of(v))
 }
 
-/// `FilePathInputNode` and `FolderPathInputNode`.
+/// `FilePath` and `FolderPath`.
 #[derive(Default)]
 pub struct PathInput;
 impl Kernel for PathInput {
@@ -199,7 +199,7 @@ fn join(folder: &Value, filename: &Value) -> Value {
     path_value(&dir.join(&py::str(filename)))
 }
 
-/// `PathJoinNode`.
+/// `JoinPath`.
 #[derive(Default)]
 pub struct PathJoin;
 impl Kernel for PathJoin {
@@ -208,7 +208,7 @@ impl Kernel for PathJoin {
     }
 }
 
-/// `PathSplitNode`.
+/// `SplitPath`.
 #[derive(Default)]
 pub struct PathSplit;
 impl Kernel for PathSplit {
@@ -222,14 +222,14 @@ impl Kernel for PathSplit {
     }
 }
 
-/// (filename, stem, extension) as `FileNameResolverNode` gives them.
+/// (filename, stem, extension) as `FileNameParts` gives them.
 fn resolve_name(p: &PyPath) -> (Value, Value, Value) {
     let name = if p.name().is_empty() { p.parent().name().to_string() } else { p.name().to_string() };
     let stem = if p.stem().is_empty() { name.clone() } else { p.stem().to_string() };
     (Value::str(name), Value::str(stem), Value::str(p.suffix()))
 }
 
-/// `FileNameResolverNode`.
+/// `FileNameParts`.
 #[derive(Default)]
 pub struct FileNameResolver;
 impl Kernel for FileNameResolver {
@@ -243,7 +243,7 @@ impl Kernel for FileNameResolver {
     }
 }
 
-/// `PathResolverNode`.
+/// `ResolvePath`.
 #[derive(Default)]
 pub struct PathResolver;
 impl Kernel for PathResolver {
@@ -254,7 +254,7 @@ impl Kernel for PathResolver {
     }
 }
 
-// --- AdvancedPathNode -----------------------------------------------------
+// --- PathOperations -----------------------------------------------------
 
 type Ports = &'static [(&'static str, &'static str)];
 
@@ -270,7 +270,7 @@ const MODES: [(&str, Ports, Ports); 4] = [
     ("resolve_absolute", &[("path_in", "pathbase")], &[("path_out", "pathbase")]),
 ];
 
-/// `AdvancedPathNode.structure(facts)`.
+/// `PathOperations.structure(facts)`.
 pub(crate) fn advanced_structure(facts: &Json) -> Json {
     let mode = facts.get("mode").and_then(Json::as_str).unwrap_or("join");
     let (_, ins, outs) = MODES.iter().find(|m| m.0 == mode).unwrap_or(&MODES[0]);
@@ -291,11 +291,11 @@ impl Hooks for AdvancedPathHooks {
         Ok(Value::Map(Arc::new(m)))
     }
     fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
-        shape(&declaration("AdvancedPathNode"), &advanced_structure(&facts.to_json().unwrap_or(Json::Null)))
+        shape(&declaration("PathOperations"), &advanced_structure(&facts.to_json().unwrap_or(Json::Null)))
     }
 }
 
-/// `AdvancedPathNode`: join, split, resolve the name or resolve to an
+/// `PathOperations`: join, split, resolve the name or resolve to an
 /// absolute path, by `mode`.
 #[derive(Default)]
 pub struct AdvancedPath;
@@ -331,13 +331,13 @@ impl Kernel for AdvancedPath {
 
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        entry::<PathInput>("FilePathInputNode"),
-        entry::<PathInput>("FolderPathInputNode"),
-        entry::<PathJoin>("PathJoinNode"),
-        entry::<PathSplit>("PathSplitNode"),
-        entry::<FileNameResolver>("FileNameResolverNode"),
-        entry::<PathResolver>("PathResolverNode"),
-        dynamic_entry::<AdvancedPath>("AdvancedPathNode", json!({"mode": "join"})),
+        entry::<PathInput>("FilePath"),
+        entry::<PathInput>("FolderPath"),
+        entry::<PathJoin>("JoinPath"),
+        entry::<PathSplit>("SplitPath"),
+        entry::<FileNameResolver>("FileNameParts"),
+        entry::<PathResolver>("ResolvePath"),
+        dynamic_entry::<AdvancedPath>("PathOperations", json!({"mode": "join"})),
     ]
 }
 

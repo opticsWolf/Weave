@@ -1,165 +1,165 @@
 [
- {
-  "capabilities": [],
-  "controls": [
-   {
-    "datatype": "float",
-    "debounce_ms": 300,
-    "decimals": 1,
-    "default": 10.0,
-    "description": "Countdown length in seconds.",
-    "kind": "float",
-    "label": "Duration",
-    "maximum": 3600.0,
-    "minimum": 0.1,
-    "name": "duration",
-    "persisted": true,
-    "role": "BIDIRECTIONAL",
-    "step": 1.0,
-    "suffix": " s"
-   },
-   {
-    "kind": "separator"
-   },
-   {
-    "datatype": "string",
-    "default": "Idle",
-    "description": "Current countdown status message.",
-    "kind": "display",
-    "label": "Status",
-    "muted": false,
-    "name": "status_text",
-    "persisted": false,
-    "role": "DISPLAY"
-   },
-   {
-    "datatype": "float",
-    "default": 0.0,
-    "description": "Completed fraction of the countdown (0–1).",
-    "kind": "progress",
-    "label": null,
-    "name": "progress_bar",
-    "persisted": false,
-    "role": "DISPLAY"
-   },
-   {
-    "kind": "separator"
-   },
-   {
-    "datatype": "any",
-    "description": "Start the countdown, or pause/resume it while running.",
-    "effect": "start_pause",
-    "enabled": true,
-    "kind": "action",
-    "label": "Start",
-    "name": "btn_start_pause",
-    "on_click": "start_pause",
-    "persisted": false,
-    "role": "ACTION"
-   },
-   {
-    "datatype": "any",
-    "description": "Stop the countdown and reset it to idle.",
-    "effect": "stop",
-    "enabled": false,
-    "kind": "action",
-    "label": "Stop",
-    "name": "btn_stop",
-    "on_click": "stop",
-    "persisted": false,
-    "role": "ACTION"
-   }
-  ],
-  "effects": {
-   "cost": "moderate",
-   "deterministic": false
-  },
-  "examples": [
-   {
-    "facts": {},
-    "inputs": {},
-    "outputs": {
-     "finished": false,
-     "progress": 0.0,
-     "remaining": 2.5
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "float",
+        "debounce_ms": 300,
+        "decimals": 1,
+        "default": 10.0,
+        "description": "Countdown length in seconds.",
+        "kind": "float",
+        "label": "Duration",
+        "maximum": 3600.0,
+        "minimum": 0.1,
+        "name": "duration",
+        "persisted": true,
+        "role": "BIDIRECTIONAL",
+        "step": 1.0,
+        "suffix": " s"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Current countdown status message.",
+        "kind": "display",
+        "label": "Status",
+        "muted": false,
+        "name": "status_text",
+        "persisted": false,
+        "role": "DISPLAY"
+      },
+      {
+        "datatype": "float",
+        "default": 0.0,
+        "description": "Completed fraction of the countdown (0–1).",
+        "kind": "progress",
+        "label": null,
+        "name": "progress_bar",
+        "persisted": false,
+        "role": "DISPLAY"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "any",
+        "description": "Start the countdown, or pause/resume it while running.",
+        "effect": "start_pause",
+        "enabled": true,
+        "kind": "action",
+        "label": "Start",
+        "name": "btn_start_pause",
+        "on_click": "start_pause",
+        "persisted": false,
+        "role": "ACTION"
+      },
+      {
+        "datatype": "any",
+        "description": "Stop the countdown and reset it to idle.",
+        "effect": "stop",
+        "enabled": false,
+        "kind": "action",
+        "label": "Stop",
+        "name": "btn_stop",
+        "on_click": "stop",
+        "persisted": false,
+        "role": "ACTION"
+      }
+    ],
+    "effects": {
+      "cost": "moderate",
+      "deterministic": false
     },
-    "params": {
-     "duration": 2.5
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {},
+        "outputs": {
+          "finished": false,
+          "progress": 0.0,
+          "remaining": 2.5
+        },
+        "params": {
+          "duration": 2.5
+        },
+        "title": "Idle timer reports its duration",
+        "tolerance": 1e-09
+      }
+    ],
+    "execution": "threaded_manual",
+    "format": "weave-declaration-2",
+    "kind": "CountdownTimer",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "timer",
+        "countdown",
+        "clock",
+        "progress timer",
+        "demo"
+      ],
+      "class": "Demo",
+      "description": "Streams remaining time and progress for a configurable duration while it runs; Start/Pause and Stop actions control the countdown.",
+      "icon": "stopwatch",
+      "name": "Countdown Timer",
+      "subclass": "Utility",
+      "summary": "Run a countdown timer with streaming progress.",
+      "supersedes": [],
+      "tags": [
+        "timer",
+        "countdown",
+        "manual",
+        "threaded",
+        "streaming"
+      ],
+      "title": "Countdown Timer",
+      "version": null
     },
-    "title": "Idle timer reports its duration",
-    "tolerance": 1e-09
-   }
-  ],
-  "execution": "threaded_manual",
-  "format": "weave-declaration-2",
-  "kind": "CountdownTimerNode",
-  "language": "python",
-  "meta": {
-   "aliases": [
-    "timer",
-    "countdown",
-    "clock",
-    "progress timer",
-    "demo"
-   ],
-   "class": "Demo",
-   "description": "Streams remaining time and progress for a configurable duration while it runs; Start/Pause and Stop actions control the countdown.",
-   "icon": "stopwatch",
-   "name": "Countdown Timer",
-   "subclass": "Utility",
-   "summary": "Run a countdown timer with streaming progress.",
-   "supersedes": [],
-   "tags": [
-    "timer",
-    "countdown",
-    "manual",
-    "threaded",
-    "streaming"
-   ],
-   "title": "Countdown Timer",
-   "version": null
-  },
-  "module": "weave.library.countdown_timer",
-  "native_kernel": null,
-  "ports": {
-   "inputs": [
-    {
-     "description": "Countdown duration in seconds; falls back to the duration control.",
-     "fallback": "control:duration",
-     "name": "duration",
-     "required": false,
-     "type": "float"
+    "module": "weave.library.countdown_timer",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Countdown duration in seconds; falls back to the duration control.",
+          "fallback": "control:duration",
+          "name": "duration",
+          "required": false,
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Seconds remaining in the countdown.",
+          "name": "remaining",
+          "streams": false,
+          "type": "float"
+        },
+        {
+          "description": "Completed fraction from 0 to 1.",
+          "name": "progress",
+          "streams": false,
+          "type": "float"
+        },
+        {
+          "description": "True once the countdown reaches zero.",
+          "name": "finished",
+          "streams": false,
+          "type": "bool"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:3c69a6b805e6f58eefaf1593ee95f89d2ecaca7444f8f0909465218abb30bd8d"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
     }
-   ],
-   "outputs": [
-    {
-     "description": "Seconds remaining in the countdown.",
-     "name": "remaining",
-     "streams": false,
-     "type": "float"
-    },
-    {
-     "description": "Completed fraction from 0 to 1.",
-     "name": "progress",
-     "streams": false,
-     "type": "float"
-    },
-    {
-     "description": "True once the countdown reaches zero.",
-     "name": "finished",
-     "streams": false,
-     "type": "bool"
-    }
-   ]
-  },
-  "provider": "python",
-  "state": {
-   "api": 2,
-   "signature": "sha256:3c69a6b805e6f58eefaf1593ee95f89d2ecaca7444f8f0909465218abb30bd8d"
-  },
-  "structure": {
-   "dynamic": false,
-   "keys": []
   }
- }
 ]
