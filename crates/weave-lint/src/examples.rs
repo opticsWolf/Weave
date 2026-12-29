@@ -3,7 +3,7 @@
 
 //! Tier 2 of the declaration lint: run every example through the bundled
 //! native engine/kernel and compare the outputs with the example's expected
-//! values, within its `tolerance`.
+//! values, within its `tolerance` (or confirm its expected `error` message).
 //!
 //! A dynamic kind's example `facts` are applied first: its structure is
 //! computed for those facts and spliced into the declaration, giving the
@@ -54,7 +54,9 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 /// The same, with an explicit catalog (a test can supply its own kernels).
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
-    let needs_temp = decls.iter().any(|d| d.kind == "ExcelWriter" && !d.examples.is_empty());
+    let needs_temp = decls
+        .iter()
+        .any(|d| matches!(d.kind.as_str(), "ExcelWriter" | "CsvWriter") && !d.examples.is_empty());
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
         let Some(entry) = catalog.get(&decl.kind).or_else(|| catalog.for_class(&decl.kind)) else {
@@ -138,6 +140,46 @@ fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &
             }
         },
     };
+    let expected_error = match example_obj.get("error") {
+        None | Some(J::Null) => None,
+        Some(J::String(s)) => Some(s.as_str()),
+        Some(other) => {
+            out.push(facility_finding(
+                opts,
+                &decl.kind,
+                format!("{at}.error"),
+                "WL201",
+                format!("error {other} is not a string"),
+            ));
+            return out;
+        }
+    };
+    if let Some(want_err) = expected_error {
+        match compute_example(decl, entry, example_obj) {
+            Ok(outputs) => {
+                out.push(facility_finding(
+                    opts,
+                    &decl.kind,
+                    at,
+                    "WL202",
+                    format!("expected error {want_err:?}, got outputs {outputs:?}"),
+                ));
+            }
+            Err(why) => {
+                let got = why.strip_prefix("kernel error: ").unwrap_or(&why);
+                if got != want_err {
+                    out.push(facility_finding(
+                        opts,
+                        &decl.kind,
+                        at,
+                        "WL202",
+                        format!("expected error {want_err:?}, got {got:?}"),
+                    ));
+                }
+            }
+        }
+        return out;
+    }
     let outputs = match compute_example(decl, entry, example_obj) {
         Ok(outputs) => outputs,
         Err(why) => {

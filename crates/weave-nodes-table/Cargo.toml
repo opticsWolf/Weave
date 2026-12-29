@@ -16,6 +16,10 @@ serde_json.workspace = true
 calamine = "0.38.0"
 # Writing xlsx: rust_xlsxwriter, the library V6's rustpy-xlsxwriter binds.
 rust_xlsxwriter = "0.99.0"
+# CSV decoding/encoding (UTF-8, UTF-16 LE/BE, Windows-1252).
+encoding_rs = "0.8"
+# Fast delimiter/quote/newline scanning in streaming CSV parsing.
+memchr = "2"
 
 [dev-dependencies]
 indexmap.workspace = true

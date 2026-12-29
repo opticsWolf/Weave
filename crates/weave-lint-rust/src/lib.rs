@@ -339,16 +339,48 @@ fn is_error_display_text(text: &str) -> bool {
         || lower.contains(" failed:")
 }
 
-fn extract_display_error_text(expr: &syn::Expr) -> Option<String> {
+fn is_fallback_error_text(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    is_error_display_text(&lower)
+        || [
+            "conversion error",
+            "parse error",
+            "render error",
+            "format error",
+            "read error",
+            "write error",
+            "decode error",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+fn first_str_in_if(expr: &syn::Expr) -> Option<String> {
+    let syn::Expr::If(e) = expr else { return None };
+    let then_val = match e.then_branch.stmts.last() {
+        Some(syn::Stmt::Expr(ex, None)) => first_str_lit(ex),
+        _ => None,
+    };
+    let else_val = e.else_branch.as_ref().and_then(|(_, ex)| first_str_lit(ex));
+    for cand in [then_val, else_val].into_iter().flatten() {
+        let lower = cand.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "error" | "failed") {
+            return Some(format!("{cand}:"));
+        }
+    }
+    None
+}
+
+fn extract_text_matching(expr: &syn::Expr, pred: fn(&str) -> bool) -> Option<String> {
     match expr {
-        syn::Expr::Reference(r) => extract_display_error_text(&r.expr),
-        syn::Expr::Paren(p) => extract_display_error_text(&p.expr),
-        syn::Expr::Group(g) => extract_display_error_text(&g.expr),
+        syn::Expr::Reference(r) => extract_text_matching(&r.expr, pred),
+        syn::Expr::Paren(p) => extract_text_matching(&p.expr, pred),
+        syn::Expr::Group(g) => extract_text_matching(&g.expr, pred),
         syn::Expr::MethodCall(m)
             if matches!(m.method.to_string().as_str(), "into" | "to_string" | "to_owned")
                 && m.args.is_empty() =>
         {
-            extract_display_error_text(&m.receiver)
+            extract_text_matching(&m.receiver, pred)
         }
         syn::Expr::Call(c) => {
             if let syn::Expr::Path(p) = &*c.func {
@@ -356,22 +388,29 @@ fn extract_display_error_text(expr: &syn::Expr) -> Option<String> {
                 if (ends_with(&text, "Value::str") || ends_with(&text, "String::from"))
                     && let Some(arg) = c.args.first()
                 {
-                    return extract_display_error_text(arg);
+                    return extract_text_matching(arg, pred);
                 }
             }
             None
         }
         syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => {
             let val = s.value();
-            is_error_display_text(&val).then_some(val)
+            pred(&val).then_some(val)
         }
         syn::Expr::Macro(m) => {
             if ends_with(&path_text(&m.mac.path), "format") {
                 let tokens = m.mac.tokens.clone();
-                if let Ok(lit) = syn::parse2::<FirstLitStr>(tokens)
-                    && is_error_display_text(&lit.0)
-                {
-                    return Some(lit.0);
+                if let Ok(parsed) = syn::parse2::<FormatArgs>(tokens) {
+                    if pred(&parsed.fmt) {
+                        return Some(parsed.fmt);
+                    }
+                    if parsed.fmt.trim_start().starts_with("{}:")
+                        && let Some(first_arg) = parsed.args.first()
+                        && let Some(prefix) = first_str_in_if(first_arg)
+                        && pred(&prefix)
+                    {
+                        return Some(parsed.fmt);
+                    }
                 }
             }
             None
@@ -380,14 +419,36 @@ fn extract_display_error_text(expr: &syn::Expr) -> Option<String> {
     }
 }
 
-struct FirstLitStr(String);
+fn extract_display_error_text(expr: &syn::Expr) -> Option<String> {
+    extract_text_matching(expr, is_error_display_text)
+}
 
-impl syn::parse::Parse for FirstLitStr {
+fn extract_fallback_error_text(expr: &syn::Expr) -> Option<String> {
+    extract_text_matching(expr, is_fallback_error_text)
+}
+
+struct FormatArgs {
+    fmt: String,
+    args: Vec<syn::Expr>,
+}
+
+impl syn::parse::Parse for FormatArgs {
     fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
         let lit: syn::LitStr = input.parse()?;
-        // Ignore the remaining format arguments.
-        let _ = input.parse::<proc_macro2::TokenStream>()?;
-        Ok(FirstLitStr(lit.value()))
+        let mut args = Vec::new();
+        while input.peek(syn::Token![,]) {
+            let _: syn::Token![,] = input.parse()?;
+            if input.is_empty() {
+                break;
+            }
+            if let Ok(expr) = input.parse::<syn::Expr>() {
+                args.push(expr);
+            } else {
+                let _ = input.parse::<proc_macro2::TokenStream>()?;
+                break;
+            }
+        }
+        Ok(FormatArgs { fmt: lit.value(), args })
     }
 }
 
@@ -455,6 +516,10 @@ struct ComputeVisitor<'a> {
     flavor: TraitFlavor,
     /// Checking a lifecycle hook (not compute): the host waits on it.
     hook: bool,
+    /// Inside the closure passed to `.map_err(...)`: its return value is the error.
+    in_err_closure: bool,
+    /// Helper function calls seen inside `compute`.
+    calls: Vec<String>,
     out: Vec<Finding>,
 }
 
@@ -561,7 +626,7 @@ impl ComputeVisitor<'_> {
 
 impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
-        if !self.hook {
+        if !self.hook && !self.in_err_closure {
             for (i, stmt) in block.stmts.iter().enumerate() {
                 let syn::Stmt::Expr(expr, _) = stmt else { continue };
                 let Some((span, text)) = display_error_arg(expr, self.flavor) else { continue };
@@ -588,6 +653,13 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
             }
         }
         syn::visit::visit_block(self, block);
+    }
+
+    fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+        let prev = self.in_err_closure;
+        self.in_err_closure = false;
+        syn::visit::visit_expr_closure(self, c);
+        self.in_err_closure = prev;
     }
 
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
@@ -618,6 +690,9 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
         if let syn::Expr::Path(p) = &*e.func {
             self.check_path(&p.path, p.span(), true);
+            if !self.hook {
+                self.calls.push(path_text(&p.path));
+            }
         }
         syn::visit::visit_expr_call(self, e);
     }
@@ -638,6 +713,27 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 "return Err(...) with `?` so the node says why",
             );
         }
+        if !self.hook && !self.in_err_closure {
+            let fallback = if method == "unwrap_or" {
+                e.args.first().and_then(extract_fallback_error_text)
+            } else if method == "unwrap_or_else" {
+                e.args.first().and_then(|arg| match arg {
+                    syn::Expr::Closure(c) => extract_fallback_error_text(&c.body),
+                    _ => None,
+                })
+            } else {
+                None
+            };
+            if let Some(text) = fallback {
+                self.push(
+                    "WL518",
+                    "warning",
+                    e.method.span(),
+                    format!("compute returns error text {text:?} as a normal output fallback"),
+                    self.error_return_fix(),
+                );
+            }
+        }
         if matches!(method.as_str(), "lock" | "write" | "borrow_mut" | "set" | "get_or_init")
             && let syn::Expr::Path(p) = &*e.receiver
             && p.path.segments.len() == 1
@@ -653,6 +749,20 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 );
             }
         }
+        if method == "map_err" {
+            self.visit_expr(&e.receiver);
+            for arg in &e.args {
+                if let syn::Expr::Closure(c) = arg {
+                    let prev = self.in_err_closure;
+                    self.in_err_closure = true;
+                    syn::visit::visit_expr_closure(self, c);
+                    self.in_err_closure = prev;
+                } else {
+                    self.visit_expr(arg);
+                }
+            }
+            return;
+        }
         syn::visit::visit_expr_method_call(self, e);
     }
 }
@@ -664,6 +774,7 @@ struct SourceScan<'a> {
     statics: &'a Statics,
     nodes_seen: HashSet<String>,
     hooks_seen: HashSet<String>,
+    calls_by_kind: Vec<(String, Vec<String>)>,
     out: Vec<Finding>,
 }
 
@@ -725,9 +836,14 @@ impl SourceScan<'_> {
                     statics: self.statics,
                     flavor,
                     hook: name != "compute",
+                    in_err_closure: false,
+                    calls: Vec::new(),
                     out: Vec::new(),
                 };
                 v.visit_block(&f.block);
+                if name == "compute" && !v.calls.is_empty() {
+                    self.calls_by_kind.push((kind.clone(), v.calls));
+                }
                 if name != "compute" {
                     let place = format!("the {name} hook");
                     for finding in &mut v.out {
@@ -743,23 +859,116 @@ impl SourceScan<'_> {
     }
 }
 
-/// Tier-3 findings and node count for the Rust *source* of one file.
-pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport {
+/// A free function in a file that takes a `Context` parameter and returns a
+/// normal output (not `KernelError`) after displaying an error text.
+#[derive(Clone, Debug)]
+struct HelperErrorDisplay {
+    name: String,
+    file: String,
+    location: String,
+    text: String,
+    fix: String,
+}
+
+fn returns_output_not_error(sig: &syn::Signature) -> bool {
+    let syn::ReturnType::Type(_, ty) = &sig.output else { return false };
+    let syn::Type::Path(p) = &**ty else { return false };
+    let Some(last) = p.path.segments.last() else { return false };
+    if last.ident == "KernelOutput" {
+        return true;
+    }
+    if last.ident == "Result"
+        && let syn::PathArguments::AngleBracketed(args) = &last.arguments
+        && let Some(syn::GenericArgument::Type(syn::Type::Path(ok_ty))) = args.args.first()
+        && let Some(ok_last) = ok_ty.path.segments.last()
+    {
+        return ok_last.ident == "KernelOutput";
+    }
+    false
+}
+
+fn has_context_param(sig: &syn::Signature) -> bool {
+    sig.inputs.iter().any(|arg| {
+        let syn::FnArg::Typed(pt) = arg else { return false };
+        let syn::Type::Reference(r) = &*pt.ty else { return false };
+        let syn::Type::Path(tp) = &*r.elem else { return false };
+        tp.path.segments.last().is_some_and(|s| s.ident == "Context" || s.ident == "Ctx")
+    })
+}
+
+fn collect_helper_wl518(file: &syn::File, path: &str, statics: &Statics) -> Vec<HelperErrorDisplay> {
+    let mut found = Vec::new();
+    fn walk(items: &[syn::Item], path: &str, statics: &Statics, out: &mut Vec<HelperErrorDisplay>) {
+        for item in items {
+            match item {
+                syn::Item::Mod(m) if !is_cfg_test(&m.attrs) => {
+                    if let Some((_, inner)) = &m.content {
+                        walk(inner, path, statics, out);
+                    }
+                }
+                syn::Item::Fn(f)
+                    if !is_cfg_test(&f.attrs)
+                        && has_context_param(&f.sig)
+                        && returns_output_not_error(&f.sig) =>
+                {
+                    let mut v = ComputeVisitor {
+                        path,
+                        plugin: "",
+                        kind: f.sig.ident.to_string(),
+                        statics,
+                        flavor: TraitFlavor::Core,
+                        hook: false,
+                        in_err_closure: false,
+                        calls: Vec::new(),
+                        out: Vec::new(),
+                    };
+                    v.visit_block(&f.block);
+                    for finding in v.out {
+                        if finding.rule == "WL518" {
+                            out.push(HelperErrorDisplay {
+                                name: f.sig.ident.to_string(),
+                                file: path.to_string(),
+                                location: finding.location,
+                                text: finding.message,
+                                fix: finding.fix.unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(&file.items, path, statics, &mut found);
+    found
+}
+
+struct FileScan {
+    report: CrateReport,
+    calls_by_kind: Vec<(String, Vec<String>)>,
+    helpers: Vec<HelperErrorDisplay>,
+}
+
+fn scan_file(source: &str, path: &str, plugin: &str) -> FileScan {
     let file = match syn::parse_file(source) {
         Ok(f) => f,
         Err(e) => {
             let at = e.span().start();
-            return CrateReport {
-                nodes: 0,
-                findings: vec![Finding {
-                    rule: "WL510".into(),
-                    severity: "error".into(),
-                    plugin: plugin.into(),
-                    kind: None,
-                    location: format!("{path}:{}:{}", at.line, at.column + 1),
-                    message: format!("does not parse: {e}"),
-                    fix: None,
-                }],
+            return FileScan {
+                report: CrateReport {
+                    nodes: 0,
+                    findings: vec![Finding {
+                        rule: "WL510".into(),
+                        severity: "error".into(),
+                        plugin: plugin.into(),
+                        kind: None,
+                        location: format!("{path}:{}:{}", at.line, at.column + 1),
+                        message: format!("does not parse: {e}"),
+                        fix: None,
+                    }],
+                },
+                calls_by_kind: Vec::new(),
+                helpers: Vec::new(),
             };
         }
     };
@@ -774,11 +983,36 @@ pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport
         statics: &st,
         nodes_seen: HashSet::new(),
         hooks_seen: HashSet::new(),
+        calls_by_kind: Vec::new(),
         out: Vec::new(),
     };
     scan.walk_items(&file.items);
+    let helpers = collect_helper_wl518(&file, path, &st);
     let nodes = if !scan.nodes_seen.is_empty() { scan.nodes_seen.len() } else { scan.hooks_seen.len() };
-    CrateReport { nodes, findings: scan.out }
+    FileScan { report: CrateReport { nodes, findings: scan.out }, calls_by_kind: scan.calls_by_kind, helpers }
+}
+
+/// Tier-3 findings and node count for the Rust *source* of one file.
+pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport {
+    let mut scan = scan_file(source, path, plugin);
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for (kind, calls) in &scan.calls_by_kind {
+        for helper in &scan.helpers {
+            let called = calls.iter().any(|c| c == &helper.name || ends_with(c, &helper.name));
+            if called && seen.insert((kind.clone(), helper.location.clone())) {
+                scan.report.findings.push(Finding {
+                    rule: "WL518".into(),
+                    severity: "warning".into(),
+                    plugin: plugin.into(),
+                    kind: Some(kind.clone()),
+                    location: helper.location.clone(),
+                    message: format!("helper `{}` called by compute: {}", helper.name, helper.text),
+                    fix: (!helper.fix.is_empty()).then(|| helper.fix.clone()),
+                });
+            }
+        }
+    }
+    scan.report
 }
 
 /// Tier-3 findings for the Rust *source* of one file of a kernel crate.
@@ -827,11 +1061,39 @@ pub fn sources(dir: &Path) -> Vec<PathBuf> {
 pub fn lint_crate_report(dir: &Path, plugin: &str) -> CrateReport {
     let mut nodes = 0usize;
     let mut out = Vec::new();
+    let mut all_calls: Vec<(String, String, Vec<String>)> = Vec::new();
+    let mut all_helpers: Vec<HelperErrorDisplay> = Vec::new();
     for f in sources(dir) {
         if let Ok(text) = std::fs::read_to_string(&f) {
-            let report = lint_source_report(&text, &f.display().to_string(), plugin);
-            nodes += report.nodes;
-            out.extend(report.findings);
+            let path = f.display().to_string();
+            let scan = scan_file(&text, &path, plugin);
+            nodes += scan.report.nodes;
+            out.extend(scan.report.findings);
+            for (kind, calls) in scan.calls_by_kind {
+                all_calls.push((path.clone(), kind, calls));
+            }
+            all_helpers.extend(scan.helpers);
+        }
+    }
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for (caller_file, kind, calls) in &all_calls {
+        for helper in &all_helpers {
+            let helper_stem = Path::new(&helper.file).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let qualified = format!("{helper_stem}::{}", helper.name);
+            let same_file = caller_file == &helper.file;
+            let called =
+                calls.iter().any(|c| if same_file { c == &helper.name } else { ends_with(c, &qualified) });
+            if called && seen.insert((kind.clone(), helper.location.clone())) {
+                out.push(Finding {
+                    rule: "WL518".into(),
+                    severity: "warning".into(),
+                    plugin: plugin.into(),
+                    kind: Some(kind.clone()),
+                    location: helper.location.clone(),
+                    message: format!("helper `{}` called by compute: {}", helper.name, helper.text),
+                    fix: (!helper.fix.is_empty()).then(|| helper.fix.clone()),
+                });
+            }
         }
     }
     if nodes == 0 {
@@ -1199,6 +1461,78 @@ impl Kernel for Good {
     }
 
     #[test]
+    fn wl518_allows_map_err_closure_and_catches_fallback_error() {
+        let good = r#"
+pub struct WasmFn;
+impl Kernel for WasmFn {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        run_inner().map_err(|why| {
+            ctx.display("status", Value::str(format!("Failed: {why}")));
+            KernelError::new(why)
+        })
+    }
+}
+"#;
+        assert!(lint_source(good, "wasm.rs", "").is_empty());
+
+        let bad = r#"
+pub struct BadFallback;
+impl Kernel for BadFallback {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let html = render().unwrap_or_else(|_| "<p>Conversion Error</p>".into());
+        out([("html", Value::str(html))])
+    }
+}
+pub struct BadUnwrapOr;
+impl Kernel for BadUnwrapOr {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let s = render().unwrap_or("Error: bad input");
+        out([("text", Value::str(s))])
+    }
+}
+"#;
+        let found = lint_source(bad, "fallback.rs", "");
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found.iter().all(|f| f.rule == "WL518"));
+    }
+
+    #[test]
+    fn wl518_flags_helper_with_error_display_and_allows_error_helper() {
+        let src = r#"
+fn bad_helper(ctx: &mut Context, lower: bool) -> Result<KernelOutput, KernelError> {
+    match Err::<i32, _>("boom") {
+        Ok(v) => out([("result", Value::Int(v))]),
+        Err(e) => {
+            ctx.display("status", format!("{}: {e}", if lower { "error" } else { "Error" }));
+            out([("result", Value::Int(0))])
+        }
+    }
+}
+fn ok_error_helper(ctx: &mut Context, why: String) -> KernelError {
+    ctx.display("status", format!("Failed: {why}"));
+    KernelError::new(why)
+}
+pub struct UsesBad;
+impl Kernel for UsesBad {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        bad_helper(ctx, false)
+    }
+}
+pub struct UsesOk;
+impl Kernel for UsesOk {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Err(ok_error_helper(ctx, "nope".into()))
+    }
+}
+"#;
+        let found = lint_source(src, "helpers.rs", "");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule, "WL518");
+        assert_eq!(found[0].kind.as_deref(), Some("UsesBad"));
+        assert!(found[0].message.contains("bad_helper"), "{:?}", found[0]);
+    }
+
+    #[test]
     fn real_builtin_node_crates_have_nodes_found() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for rel in [
@@ -1206,6 +1540,7 @@ impl Kernel for Good {
             "crates/weave-stdlib",
             "crates/weave-nodes-array",
             "crates/weave-nodes-table",
+            "crates/weave-provider",
         ] {
             let report = lint_crate_report(&root.join(rel), rel);
             assert!(report.nodes > 0, "expected nodes in {rel}, found 0");

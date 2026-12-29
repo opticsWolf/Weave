@@ -19,6 +19,7 @@
   ],
   "examples": [
    {
+    "error": "Index 5 is out of bounds for axis 0 of length 2.",
     "facts": {
      "shape": [
       2,
@@ -44,17 +45,7 @@
       }
      }
     },
-    "outputs": {
-     "result": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "idx_0": 5,
      "idx_1": 0,

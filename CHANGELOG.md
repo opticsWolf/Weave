@@ -23,6 +23,53 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   errors (including NaN, infinity, out-of-range integers, unknown methods, and
   a step of zero) instead of returning `0` or an empty list.
 
+### CSV Reader and CSV Writer
+
+- Added **CSV Reader** (`CsvReader`, Table / Read) and **CSV Writer**
+  (`CsvWriter`, Table / Write) in `crates/weave-nodes-table`.
+- **CSV Reader** streams delimited files in two low-memory passes with
+  automatic or manual encoding (UTF-8, UTF-16 LE/BE, Windows-1252), separator
+  (comma, semicolon, tab, pipe, plus Excel `sep=` directives), header row,
+  decimal sign (point or comma, unambiguous thousands grouping only), line
+  skipping, read-as-text, and keep-going on long rows. Whole-column typing
+  preserves original text on late type changes, leading zeros, leading `+`
+  integers, unsigned-exponent part numbers, oversized integers (and mixed
+  float/`>2^53` integer columns), mixed `Z`/non-`Z` date-times, and ambiguous
+  regional dates. It skips empty lines in multi-column files, reads quotes
+  inside unquoted fields as text, distinguishes empty cells from quoted empty
+  text, flags late bad bytes after valid non-ASCII UTF-8 instead of falling
+  back silently, and reports detected settings, UTC notes, and warnings on
+  `info` and in the node status display.
+- **CSV Writer** saves tables on Save with configurable separator, encoding
+  (UTF-8, UTF-8 with BOM, UTF-16 LE, Windows-1252), decimal sign, header,
+  quoting, and line ending. It writes to a temporary file beside the target and
+  renames it into place, rejects unencodable characters by name, keeps floats
+  exact for round trips, and documents that leading `=`, `+`, `-`, or `@`
+  characters are written verbatim.
+
+### Real node errors
+
+- Built-in array, statistics, signal, text file and Markdown Display nodes now
+  fail with a real error instead of showing `Error: ...` in their status text
+  and passing empty or fallback values downstream. Error messages are written
+  in plain English without NumPy or Python wording and use everyday type names
+  (`text`, `number`, `true/false value`, `dictionary`, `list`).
+- Array, statistics and signal nodes now return no value while waiting for an
+  unconnected input (or on a cancelled run) instead of emitting empty arrays
+  that turned downstream nodes red; a connected empty list `[]` still produces
+  an empty array.
+- `ArrayReduce` now computes **Trace** over the first two axes (keeping both
+  axes as size `1`, matching the node's other reductions) and reports a clear
+  error for 0-D and 1-D input.
+- `BasicStatistics` and `AxisStatistics` now compute **Variance** and
+  **Product** when **Ignore NaN** is turned off instead of failing with a
+  missing-attribute error.
+- `weave-lint-rust` (WL518) now recognizes error displays inside `map_err`,
+  flags error-displaying helper functions returning normal outputs, and flags
+  error-text fallbacks in `unwrap_or` / `unwrap_or_else`; CI enforces WL518 as
+  an error on all built-in node crates except `weave-core` (pending task A1)
+  and now checks `weave-provider`.
+
 ### Markdown
 
 - Markdown fields and displays in the window (on nodes, in the inspector, in

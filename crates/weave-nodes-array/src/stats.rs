@@ -15,12 +15,11 @@
 use num_complex::Complex64 as C;
 use statrs::function::beta::beta_reg;
 use statrs::function::erf::{erfc, erfc_inv};
-use weave_array::DType;
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::math::{empty, input};
+use crate::math::input;
 use crate::nd::{self, Fam, Nd, fam};
 use crate::{entry, get_str, out};
 
@@ -75,7 +74,7 @@ pub(crate) fn lane_sets(arrays: &[&Nd], axis: usize) -> Result<LaneSets, String>
     for a in arrays {
         let a = if a.ndim() == 0 { a.ravel() } else { (*a).clone() };
         if axis >= a.ndim() {
-            return Err(format!("axis {axis} is out of bounds for array of dimension {}", a.ndim()));
+            return Err(format!("Axis {axis} is out of range for a {}-D array.", a.ndim()));
         }
         moved.push(nd::move_axis_last(&a, axis));
     }
@@ -123,13 +122,17 @@ pub(crate) fn floats(shape: Vec<usize>, v: Vec<f64>) -> Value {
     Nd::floats(shape, v).to_value()
 }
 
-pub(crate) fn empties(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
-    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), empty(DType::F64))).collect::<ValueMap>()))
+pub(crate) fn nones(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), Value::None)).collect::<ValueMap>()))
+}
+
+pub(crate) fn cancelled() -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(ValueMap::new()))
 }
 
 pub(crate) fn waiting(ctx: &mut Context, text: &str, outputs: &[&str]) -> Result<KernelOutput, KernelError> {
     ctx.display("status", text);
-    empties(outputs)
+    nones(outputs)
 }
 
 /// The `×`-joined dimensions of *shape* (`scalar` for none).
@@ -152,7 +155,7 @@ struct Rows {
 
 fn rows_of(m: &Nd, rowvar: bool) -> Result<Rows, String> {
     if m.ndim() > 2 {
-        return Err("m has more than 2 dimensions".into());
+        return Err("Input array has more than 2 dimensions. Provide a 1-D or 2-D array.".into());
     }
     let (r, c) = match m.ndim() {
         0 => (1, 1),
@@ -168,9 +171,7 @@ fn rows_of(m: &Nd, rowvar: bool) -> Result<Rows, String> {
 }
 
 fn concat_error(a: usize, b: usize) -> String {
-    format!(
-        "all the input array dimensions except for the concatenation axis must match exactly, but along dimension 1, the array at index 0 has size {a} and the array at index 1 has size {b}"
-    )
+    format!("Inputs A and B must have the same number of observations (got {a} and {b}).")
 }
 
 /// `np.cov(m, y, rowvar, bias)`: the matrix, squeezed (one variable: 0-d).
@@ -275,7 +276,7 @@ fn rankdata(x: &[f64]) -> Vec<f64> {
 fn pearson(x: &[f64], y: &[f64]) -> Result<(f64, f64), String> {
     let n = x.len();
     if n < 2 {
-        return Err("`x` and `y` must have length at least 2.".into());
+        return Err("Correlation requires at least 2 values in both A and B.".into());
     }
     if x.iter().chain(y).any(|v| v.is_nan()) {
         return Ok((f64::NAN, f64::NAN));
@@ -468,7 +469,11 @@ impl Correlation {
             let Some(b) = b else { return Ok(Err("Pairwise requires A & B".into())) };
             let (x, y) = (a.ravel().to_f64(), b.ravel().to_f64());
             if x.len() != y.len() {
-                return Ok(Err(format!("Mismatch: {} vs {}", x.len(), y.len())));
+                return Err(format!(
+                    "Inputs A and B must have the same length (got {} and {}).",
+                    x.len(),
+                    y.len()
+                ));
             }
             let (s, p) = if op == "pearson" {
                 pearson(&x, &y)?
@@ -487,7 +492,7 @@ impl Correlation {
         }
         if op == "spearman_matrix" {
             if a.ndim() > 2 || b.as_ref().is_some_and(|b| b.ndim() > 2) {
-                return Err("spearmanr only handles 1-D or 2-D arrays".into());
+                return Err("Spearman correlation matrix only supports 1-D or 2-D arrays.".into());
             }
             let mut rows = rows_f64(&a);
             match &b {
@@ -500,20 +505,22 @@ impl Correlation {
                     rows.extend(more);
                 }
                 None if a.ndim() < 2 => {
-                    return Err("`spearmanr` needs at least 2 variables to compare".into());
+                    return Err(
+                        "Spearman correlation matrix requires at least 2 variables to compare.".into()
+                    );
                 }
                 None => {}
             }
             return spearman_rows(rows).map(Ok);
         }
-        Ok(Ok((Nd::empty(DType::F64), Nd::empty(DType::F64))))
+        Err(format!("Unknown correlation method '{op}'."))
     }
 }
 impl Kernel for Correlation {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["statistic", "p_value"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
@@ -521,7 +528,7 @@ impl Kernel for Correlation {
                 ctx.display("status", format!("Shape: ({})\nTest Complete", shape_str(&s.shape)));
                 out([("statistic", s.to_value()), ("p_value", p.to_value())])
             }
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
@@ -533,7 +540,7 @@ impl Kernel for Covariance {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["covariance"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -548,7 +555,7 @@ impl Kernel for Covariance {
                 ctx.display("status", format!("Shape: ({})", shape_str(&c.shape)));
                 out([("covariance", c.to_value())])
             }
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
@@ -584,10 +591,10 @@ fn correlation_lags(n1: usize, n2: usize, mode: &str) -> Vec<i64> {
 /// (every method computed directly: `fft` only rounds differently).
 fn correlate(a: &Nd, b: &Nd, mode: &str, method: &str) -> Result<(Nd, Vec<i64>), String> {
     if !matches!(method, "auto" | "fft" | "direct") {
-        return Err("Acceptable method flags are 'auto', 'direct', or 'fft'.".into());
+        return Err("Unknown method. Choose 'auto', 'direct' or 'fft'.".into());
     }
     if !matches!(mode, "full" | "same" | "valid") {
-        return Err("acceptable mode flags are 'valid', 'same', or 'full'".into());
+        return Err("Unknown mode. Choose 'valid', 'same' or 'full'.".into());
     }
     let (n1, n2) = (a.size(), b.size());
     let d = nd::result_type(a.dtype, b.dtype);
@@ -644,7 +651,7 @@ impl Kernel for CrossCorrelation {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["correlation", "lags"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         let result = (|| -> Result<Option<(Nd, Vec<i64>)>, String> {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };
@@ -663,7 +670,7 @@ impl Kernel for CrossCorrelation {
                 let n = lags.len();
                 out([("correlation", c.to_value()), ("lags", Nd::ints(vec![n], lags).to_value())])
             }
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }

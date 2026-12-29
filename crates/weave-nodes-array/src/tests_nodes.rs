@@ -19,7 +19,7 @@ use weave_core::value::ValueMap;
 use crate::math::input;
 use crate::nd::{self, Nd};
 use crate::stats::{
-    empties, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
+    cancelled, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
 };
 use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
 
@@ -35,7 +35,7 @@ fn test_axis(a: &Nd, axis_val: i64) -> Result<Option<usize>, String> {
     let v = axis_val.min((nd - 1).max(0));
     let ax = if v < 0 { v + nd } else { v };
     if ax < 0 || ax >= nd.max(1) {
-        return Err(format!("axis {v} is out of bounds for array of dimension {nd}"));
+        return Err(format!("Axis {v} is out of range for a {nd}-D array."));
     }
     Ok(Some(ax as usize))
 }
@@ -137,7 +137,7 @@ impl TTest {
 impl Kernel for TTest {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, text, OUTS),
@@ -145,7 +145,7 @@ impl Kernel for TTest {
                 let status = format!("Shape: ({})\nTest Complete", shape_str(&t.0));
                 report(ctx, status, t)
             }
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -292,7 +292,7 @@ impl NormalityTest {
         if get_str(inputs, "op", "shapiro_wilk") == "shapiro_wilk" {
             let flat = a.ravel().to_f64();
             if flat.len() < 3 {
-                return Ok(Err("Shapiro requires >=3 elements".into()));
+                return Err(format!("Shapiro-Wilk test requires at least 3 values (got {}).", flat.len()));
             }
             let (w, p) = shapiro(&flat);
             return Ok(Ok((Vec::new(), vec![w], vec![p])));
@@ -303,7 +303,9 @@ impl NormalityTest {
             Some(ax) => a.shape.get(ax).copied().unwrap_or(1),
         };
         if obs < 8 {
-            return Ok(Err(format!("D'Agostino requires >=8 obs (Found {obs})")));
+            return Err(format!(
+                "D'Agostino test requires at least 8 observations along the tested axis (got {obs})."
+            ));
         }
         let (arrays, ax) = along(&[&a], axis);
         per_lane(&arrays, ax, |l| normaltest(&l[0])).map(Ok)
@@ -312,7 +314,7 @@ impl NormalityTest {
 impl Kernel for NormalityTest {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
@@ -320,7 +322,7 @@ impl Kernel for NormalityTest {
                 let p = if t.2.len() == 1 { weave_stdlib::py::float_repr(t.2[0]) } else { "Array".into() };
                 report(ctx, format!("P-Value: {p}"), t)
             }
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -385,12 +387,12 @@ impl Anova {
 impl Kernel for Anova {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
             Ok(Ok((t, k))) => report(ctx, format!("Analyzed {k} groups"), t),
-            Err(e) => waiting(ctx, &format!("Error: {e}"), OUTS),
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {

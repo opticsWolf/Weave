@@ -17,7 +17,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::nd::{self, Data, Fam, Nd, broadcast_index, broadcast_shapes, lanes, result_type, shape_repr};
+use crate::nd::{self, Data, Fam, Nd, broadcast_index, broadcast_shapes, result_type, shape_repr};
 use crate::reduce::{self, Axis};
 use crate::ufunc::{self, Bin, Un};
 use crate::{entry, get, get_str, out};
@@ -71,7 +71,7 @@ pub fn out_dtype(inputs: &ValueMap) -> Result<Option<DType>, String> {
     if name == "auto" {
         return Ok(None);
     }
-    DType::from_name(&name).map(Some).ok_or_else(|| format!("data type '{name}' not understood"))
+    DType::from_name(&name).map(Some).ok_or_else(|| format!("Unknown data type '{name}'."))
 }
 
 /// The status line V6 shows for a result: `{shape}: (...)\n{dtype}: ...`.
@@ -81,18 +81,17 @@ pub fn shape_status(nd: &Nd, lower: bool) -> String {
 }
 
 /// The common body of the math nodes: `A` (and `B`) read, *op* applied,
-/// the `dtype` cast, the status shown; an error shown as `error:` /
-/// `Error:` with an empty result of *empty_dtype*.
+/// the `dtype` cast, the status shown; errors fail the node, waiting gives
+/// `None`, and cancellation returns no outputs.
 fn run(
     inputs: &ValueMap,
     ctx: &mut Context,
     lower: bool,
-    empty_dtype: DType,
     waiting: &str,
     op: impl FnOnce(&ValueMap) -> Result<Option<Res>, String>,
 ) -> Result<KernelOutput, KernelError> {
     if ctx.is_cancelled() {
-        return out([("result", empty(empty_dtype))]);
+        return Ok(KernelOutput::Map(ValueMap::new()));
     }
     let result = op(inputs).and_then(|r| match r {
         None => Ok(None),
@@ -106,16 +105,13 @@ fn run(
     match result {
         Ok(None) => {
             ctx.display("status", waiting);
-            out([("result", empty(empty_dtype))])
+            out([("result", Value::None)])
         }
         Ok(Some(r)) => {
             ctx.display("status", shape_status(&r.nd, lower));
             out([("result", r.to_value())])
         }
-        Err(e) => {
-            ctx.display("status", format!("{}: {e}", if lower { "error" } else { "Error" }));
-            out([("result", empty(empty_dtype))])
-        }
+        Err(e) => Err(KernelError::new(e)),
     }
 }
 
@@ -138,11 +134,11 @@ fn unknown(op: &str) -> String {
 pub struct Arithmetic;
 impl Kernel for Arithmetic {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, true, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, true, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = match inputs.get("B") {
                 Some(v) => Nd::from_value(v)?,
-                None => return Err("'B'".into()),
+                None => return Err("Input B is missing.".into()),
             };
             let op = get_str(inputs, "op", "add");
             let bin = match op.as_str() {
@@ -184,7 +180,7 @@ fn angle(a: &Nd) -> Result<Nd, String> {
 pub struct UnaryMath;
 impl Kernel for UnaryMath {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sin");
             let un = match op.as_str() {
@@ -243,7 +239,7 @@ impl Kernel for UnaryMath {
 pub struct Logic;
 impl Kernel for Logic {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::Bool, "Waiting for input A", |inputs| {
+        run(inputs, ctx, false, "Waiting for input A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = Nd::from_value(&crate::get_or(inputs, "B", Value::Float(1.0)))?;
             let op = get_str(inputs, "op", "equal");
@@ -314,12 +310,12 @@ fn sort(a: &Nd, arg: bool) -> Result<Nd, String> {
         if arg {
             return Ok(Nd::ints(vec![1], vec![0]));
         }
-        return Err("axis -1 is out of bounds for array of dimension 0".into());
+        return Err("Cannot sort a 0-D (scalar) array. Provide at least a 1-D array.".into());
     }
     let axis = a.ndim() - 1;
     let mut take = vec![0; a.size()];
     let mut args = vec![0i64; a.size()];
-    for lane in lanes(&a.shape, axis) {
+    for lane in nd::lanes(&a.shape, axis) {
         for (k, p) in order(a, &lane).into_iter().enumerate() {
             take[lane[k]] = lane[p];
             args[lane[k]] = p as i64;
@@ -399,7 +395,7 @@ fn cumulate(a: &Nd, prod: bool) -> Nd {
 pub struct ArrayOps;
 impl Kernel for ArrayOps {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sort");
             Ok(Some(match op.as_str() {
@@ -408,7 +404,7 @@ impl Kernel for ArrayOps {
                 "flip" => Res::ufunc(flip_axes(&a, &vec![true; a.ndim()])),
                 "flip_lr" => {
                     if a.ndim() < 2 {
-                        return Err("Input must be >= 2-d.".into());
+                        return Err("flip_lr requires at least a 2-D array.".into());
                     }
                     let mut f = vec![false; a.ndim()];
                     f[1] = true;
@@ -416,7 +412,7 @@ impl Kernel for ArrayOps {
                 }
                 "flip_ud" => {
                     if a.ndim() < 1 {
-                        return Err("Input must be >= 1-d.".into());
+                        return Err("flip_ud requires at least a 1-D array.".into());
                     }
                     let mut f = vec![false; a.ndim()];
                     f[0] = true;
@@ -462,7 +458,7 @@ fn norm(a: &Nd) -> Nd {
 pub struct Reduction;
 impl Kernel for Reduction {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sum");
             let all: Axis = None;
@@ -483,7 +479,7 @@ impl Kernel for Reduction {
                 "variance" => reduce::var(&a, all, true, false),
                 "nan_var" => reduce::nanvar(&a, all, true, false),
                 "norm" => norm(&a),
-                "trace" => return Err("trace() got an unexpected keyword argument 'keepdims'".into()),
+                "trace" => reduce::trace(&a, true)?,
                 "any" => reduce::any_all(&a, all, true, false),
                 "all" => reduce::any_all(&a, all, true, true),
                 other => return Err(unknown(other)),
@@ -590,9 +586,9 @@ fn dot(a: &Nd, b: &Nd) -> Result<Res, String> {
     let kb = if b.ndim() == 1 { 0 } else { b.ndim() - 2 };
     if a.shape[ka] != b.shape[kb] {
         return Err(format!(
-            "shapes {} and {} not aligned: {} (dim {ka}) != {} (dim {kb})",
-            shape_repr(&a.shape).replace(' ', ""),
-            shape_repr(&b.shape).replace(' ', ""),
+            "Cannot take dot product of shapes {} and {}: dimension {ka} (size {}) does not match dimension {kb} (size {}).",
+            shape_repr(&a.shape),
+            shape_repr(&b.shape),
             a.shape[ka],
             b.shape[kb]
         ));
@@ -603,11 +599,11 @@ fn dot(a: &Nd, b: &Nd) -> Result<Res, String> {
 
 /// `np.matmul(a, b)`.
 fn matmul(a: &Nd, b: &Nd) -> Result<Res, String> {
-    const SIG: &str = "(n?,k),(k,m?)->(n?,m?)";
     for (k, x) in [a, b].iter().enumerate() {
         if x.ndim() == 0 {
             return Err(format!(
-                "matmul: Input operand {k} does not have enough dimensions (has 0, gufunc core with signature {SIG} requires 1)"
+                "Matrix multiplication requires at least 1-D arrays, but input {} is 0-D (scalar).",
+                if k == 0 { "A" } else { "B" }
             ));
         }
     }
@@ -617,7 +613,9 @@ fn matmul(a: &Nd, b: &Nd) -> Result<Res, String> {
     let (k2, m) = (b2.shape[b2.ndim() - 2], b2.shape[b2.ndim() - 1]);
     if k != k2 {
         return Err(format!(
-            "matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature {SIG} (size {k2} is different from {k})"
+            "Cannot multiply shapes {} and {}: inner dimensions {k} and {k2} do not match.",
+            shape_repr(&a.shape),
+            shape_repr(&b.shape)
         ));
     }
     let batch = broadcast_shapes(&[&a2.shape[..a2.ndim() - 2], &b2.shape[..b2.ndim() - 2]])?;
@@ -659,7 +657,7 @@ fn cross(a: &Nd, b: &Nd) -> Result<Res, String> {
     if a.ndim() == 0 || b.ndim() == 0 || na != 3 || nb != 3 {
         let dims = |x: &Nd| x.shape.last().copied().unwrap_or(0);
         return Err(format!(
-            "Both input arrays must be (arrays of) 3-dimensional vectors, but they are {} and {} dimensional instead.",
+            "Cross product requires 3-element vectors along the last axis, but inputs have {} and {}.",
             dims(a),
             dims(b)
         ));
@@ -704,7 +702,11 @@ fn cross(a: &Nd, b: &Nd) -> Result<Res, String> {
 /// `np.tensordot(a, b, axes=1)`.
 fn tensordot(a: &Nd, b: &Nd) -> Result<Res, String> {
     if a.ndim() == 0 || b.ndim() == 0 || a.shape[a.ndim() - 1] != b.shape[0] {
-        return Err("shape-mismatch for sum".into());
+        return Err(format!(
+            "Cannot compute tensordot of shapes {} and {}: the last dimension of A must equal the first dimension of B.",
+            shape_repr(&a.shape),
+            shape_repr(&b.shape)
+        ));
     }
     Ok(Res::array(contract(a, b, a.ndim() - 1, 0)))
 }
@@ -714,7 +716,7 @@ fn tensordot(a: &Nd, b: &Nd) -> Result<Res, String> {
 pub struct Linalg;
 impl Kernel for Linalg {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A and B", |inputs| {
+        run(inputs, ctx, false, "Waiting for A and B", |inputs| {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };
             let op = get_str(inputs, "op", "dot");
             Ok(Some(match op.as_str() {

@@ -145,6 +145,7 @@
   ],
   "examples": [
    {
+    "error": "Cannot sort a 0-D (scalar) array. Provide at least a 1-D array.",
     "facts": {},
     "inputs": {
      "A": {
@@ -157,17 +158,7 @@
       }
      }
     },
-    "outputs": {
-     "result": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "dtype": "auto",
      "op": "sort"
@@ -209,6 +200,7 @@
     "tolerance": 1e-12
    },
    {
+    "error": "flip_lr requires at least a 2-D array.",
     "facts": {},
     "inputs": {
      "A": {
@@ -221,17 +213,7 @@
       }
      }
     },
-    "outputs": {
-     "result": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "dtype": "auto",
      "op": "flip_lr"
