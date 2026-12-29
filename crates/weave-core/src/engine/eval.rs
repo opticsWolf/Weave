@@ -274,9 +274,13 @@ impl Evaluator {
         }
         let run_gen = start_run(ctx.topo.n_mut(id), false)?;
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
-        let compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
+        let mut compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
         let mut visited = HashSet::from([id]);
         let gathered = self.gather_inputs(ctx, fx, id, Some(&mut visited), Some(&overrides));
+        let gathered = gathered.map(|(inputs, wired)| {
+            compute.wired_inputs = wired;
+            inputs
+        });
         ctx.topo.n_mut(id).rerun = false; // (see prepare_in)
         let owner = label.map(str::to_string).unwrap_or_else(|| ctx.topo.owner_label(id));
         let token = self.fence.acquire_node(ctx.topo.n(id).uid.clone(), owner);
@@ -317,7 +321,9 @@ impl Evaluator {
     ) -> Option<Job> {
         let run_gen = start_run(ctx.topo.n_mut(id), false)?;
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
-        let compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
+        let wired: Vec<String> =
+            ctx.topo.n(id).inputs.iter().filter(|p| p.source.is_some()).map(|p| p.name.clone()).collect();
+        let compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names).with_wired_inputs(wired);
         let owner = label.map(str::to_string).unwrap_or_else(|| ctx.topo.owner_label(id));
         let kernel = ctx.topo.n_mut(id).kernel.take();
         let (mode, result) = match kernel {
@@ -365,8 +371,12 @@ impl Evaluator {
         }
         let run_gen = start_run(ctx.topo.n_mut(id), true)?;
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
-        let compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
+        let mut compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(ctx, fx, id, visited, None);
+        let gathered = gathered.map(|(inputs, wired)| {
+            compute.wired_inputs = wired;
+            inputs
+        });
         // Upstream evaluated by this gather dirtied the node on its way out:
         // that is the input this job reads, not an edit that makes it stale.
         ctx.topo.n_mut(id).rerun = false;
@@ -619,25 +629,26 @@ impl Evaluator {
         id: NodeId,
         mut visited: Option<&mut HashSet<NodeId>>,
         overrides: Option<&ValueMap>,
-    ) -> Result<ValueMap, KernelError> {
+    ) -> Result<(ValueMap, Vec<String>), KernelError> {
         let ports: Vec<(String, TypeId, Option<Wire>)> =
             ctx.topo.n(id).inputs.iter().map(|p| (p.name.clone(), p.ty, p.source.clone())).collect();
         let mut gathered = ValueMap::new();
+        let mut wired = Vec::new();
         for (name, ty, source) in ports {
             let mut value = match overrides.and_then(|o| o.get(&name)) {
                 // The host pulled this one itself (a source it evaluates).
                 Some(v) => v.clone(),
                 None => self.resolve_port_input(ctx, fx, source, ty, visited.as_deref_mut())?,
             };
-            if value.is_none()
-                && let Some(backing) = ctx.topo.n(id).store.backing(&name)
-            {
+            if !value.is_none() {
+                wired.push(name.clone());
+            } else if let Some(backing) = ctx.topo.n(id).store.backing(&name) {
                 value = backing.clone();
             }
             gathered.insert(name, value);
         }
         ctx.topo.n(id).store.add_internals(&mut gathered);
-        Ok(gathered)
+        Ok((gathered, wired))
     }
 
     /// What an input of type *ty* wired from *source* receives: its source

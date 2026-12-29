@@ -417,7 +417,7 @@ fn set_param(s: &mut dyn Session, p: &Fields<'_>, coalesce: Coalesce) -> Result<
         }
         kind_name = eng.node(id)?.class_name().to_string();
         facts = eng.node(id)?.facts().to_json().unwrap_or(J::Null);
-        same = param.value == value;
+        same = std::mem::discriminant(&param.value) == std::mem::discriminant(&value) && param.value == value;
         Ok(())
     })?;
     super::check_choice(s, &kind_name, &facts, &name, &value)?;

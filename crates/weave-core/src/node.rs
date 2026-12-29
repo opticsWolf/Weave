@@ -411,12 +411,24 @@ pub struct Context {
     pub(crate) streams: Vec<(String, Value)>,
     pub(crate) progress: Option<i32>,
     pub(crate) output_names: Vec<String>,
+    pub(crate) wired_inputs: Vec<String>,
     pub(crate) live: Option<(crate::engine::NodeId, u64, std::sync::mpsc::Sender<LiveFrame>)>,
 }
 
 impl Context {
     pub fn new(cancel: Arc<AtomicBool>, output_names: Vec<String>) -> Self {
         Context { cancel, output_names, ..Default::default() }
+    }
+    /// Record which input ports delivered a value from a wire (rather than
+    /// falling back to a backing control).
+    pub fn with_wired_inputs(mut self, wired: Vec<String>) -> Self {
+        self.wired_inputs = wired;
+        self
+    }
+    /// Whether input port *name* received its value from a wire (or host
+    /// override) instead of a backing control on the node.
+    pub fn is_input_wired(&self, name: &str) -> bool {
+        self.wired_inputs.iter().any(|w| w == name)
     }
     /// Attach a non-blocking live sink for mid-compute `display`, `stream`,
     /// and `progress` updates tagged with `(node, run_gen)`.
