@@ -84,6 +84,7 @@ gpui-kit = { version = "=1.0.0", default-features = false }
 # a field and the submenu delays; v0.5.7 a scrollbar in long menus, and v0.5.9 the
 # window's title bar and the dialogs.
 lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.9" }
+lace-markdown = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.9", default-features = false }
 lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.9" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
