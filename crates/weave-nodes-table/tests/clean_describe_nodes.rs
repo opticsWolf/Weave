@@ -72,7 +72,7 @@ fn rename_columns_swap_unfinished_missing_col_duplicate_and_waiting() {
     );
     let out = table_of(&res.unwrap());
     assert_eq!(out.names(), ["b", "a"]);
-    assert_eq!(status_of(&disp), "2 columns renamed");
+    assert_eq!(status_of(&disp), "2 renamed");
 
     // Empty new name is unfinished and skipped (not an error).
     let (res, disp) = run_node(
@@ -86,7 +86,7 @@ fn rename_columns_swap_unfinished_missing_col_duplicate_and_waiting() {
         false,
     );
     assert_eq!(table_of(&res.unwrap()).names(), ["a", "b"]);
-    assert_eq!(status_of(&disp), "No columns renamed (1 unfinished pair ignored)");
+    assert_eq!(status_of(&disp), "0 renamed (1 unfinished)");
 
     // Saved missing column errors even with empty new name.
     let (res, _) = run_node(
@@ -127,7 +127,7 @@ fn rename_columns_swap_unfinished_missing_col_duplicate_and_waiting() {
         false,
     );
     assert_eq!(table_of(&res.unwrap()).names(), ["alpha", "b"]);
-    assert!(status_of(&disp).contains("1 column renamed"), "{}", status_of(&disp));
+    assert!(status_of(&disp).contains("1 renamed"), "{}", status_of(&disp));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn change_column_type_decimal_bool_words_missing_error_and_waiting() {
     );
     let out = table_of(&res.unwrap());
     assert_eq!(out.columns()[0].as_ref(), &Column::Float(vec![Some(1.5), Some(2.25), None]));
-    assert_eq!(status_of(&disp), "Changed \"price\" to Float (1 cell became missing)");
+    assert_eq!(status_of(&disp), "1 missing (to Float)");
 
     // Custom boolean words.
     let (res, _) = run_node(
@@ -224,7 +224,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
     let Column::Float(vals) = out.columns()[0].as_ref() else { panic!("expected float") };
     assert!(vals[2].unwrap().is_nan());
     let st = status_of(&disp);
-    assert_eq!(st, "1 cell filled · skipped: s0, s1, s2, s3, s4, and 2 more");
+    assert_eq!(st, "1 filled · skip: s0, s1, s2, s3, s4, and 2 more");
 
     // Fill above, below, value, drop_any, drop_all.
     let small = Table::new(
@@ -248,7 +248,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
         table_of(&res.unwrap()).columns()[0].as_ref(),
         &Column::Int(vec![Some(1), Some(1), Some(1), Some(4)])
     );
-    assert_eq!(status_of(&disp), "2 cells filled");
+    assert_eq!(status_of(&disp), "2 filled");
 
     let (res, disp) = run_node(
         &mut node,
@@ -263,7 +263,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
         table_of(&res.unwrap()).columns()[1].as_ref(),
         &Column::Int(vec![Some(2), Some(2), Some(5), Some(5)])
     );
-    assert_eq!(status_of(&disp), "2 cells filled");
+    assert_eq!(status_of(&disp), "2 filled");
 
     let (res, disp) = run_node(
         &mut node,
@@ -274,7 +274,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
         ]),
         false,
     );
-    assert_eq!(status_of(&disp), "4 cells filled");
+    assert_eq!(status_of(&disp), "4 filled");
     assert_eq!(
         table_of(&res.unwrap()).columns()[0].as_ref(),
         &Column::Int(vec![Some(1), Some(0), Some(0), Some(4)])
@@ -286,7 +286,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
         false,
     );
     assert_eq!(table_of(&res.unwrap()).height(), 1);
-    assert_eq!(status_of(&disp), "3 rows dropped (1 row kept)");
+    assert_eq!(status_of(&disp), "3 dropped (1 kept)");
 
     let (res, disp) = run_node(
         &mut node,
@@ -294,7 +294,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
         false,
     );
     assert_eq!(table_of(&res.unwrap()).height(), 3);
-    assert_eq!(status_of(&disp), "1 row dropped (3 rows kept)");
+    assert_eq!(status_of(&disp), "1 dropped (3 kept)");
 
     // Missing saved column errors.
     let (res, _) = run_node(
@@ -340,7 +340,7 @@ fn remove_duplicates_key_rules_and_keep_modes() {
         table_of(&res.unwrap()).columns()[1].as_ref(),
         &Column::Int(vec![Some(1), Some(3), Some(5), Some(7)])
     );
-    assert_eq!(status_of(&disp), "3 rows removed (4 rows kept)");
+    assert_eq!(status_of(&disp), "3 removed (4 kept)");
 
     // Last.
     let (res, _) = run_node(
@@ -392,7 +392,7 @@ fn describe_table_normal_waiting_and_cancel() {
     let out = table_of(&res.unwrap());
     assert_eq!(out.height(), 1);
     assert_eq!(out.width(), 11);
-    assert_eq!(status_of(&disp), "1 column · 4 rows");
+    assert_eq!(status_of(&disp), "1 col · 4 rows");
 
     let (res, _) = run_node(&mut node, map([("table", t.into_value())]), true);
     assert!(res.unwrap().is_empty());

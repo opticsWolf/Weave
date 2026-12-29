@@ -62,14 +62,7 @@ impl Kernel for TakeRows {
         let rows_in = table.height();
         let result = take_rows(&table, mode, &cancel_flag(ctx)).map_err(map_calc_err)?;
         let rows_out = result.height();
-        ctx.display(
-            "status",
-            Value::str(format!(
-                "{} in · {} out",
-                plural(rows_in, "row", "rows"),
-                plural(rows_out, "row", "rows")
-            )),
-        );
+        ctx.display("status", Value::str(format!("{} of {rows_in} kept", plural(rows_out, "row", "rows"))));
         out([("table", result.into_value())])
     }
 }

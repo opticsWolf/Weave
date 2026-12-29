@@ -80,7 +80,7 @@
    ],
    "class": "Table",
    "description": "Produces one summary row per column showing its name, type, row count, missing count, NaN count (Float only), distinct values, smallest, largest, average, median, and sample standard deviation.",
-   "icon": "table",
+   "icon": "report-analytics",
    "name": "Describe Table",
    "subclass": "Transform",
    "summary": "Summarize every column of a table.",

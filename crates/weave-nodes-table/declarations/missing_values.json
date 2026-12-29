@@ -182,7 +182,7 @@
    ],
    "class": "Table",
    "description": "Fills missing cells with a value, the cell above, the cell below, or the column average, or drops rows with any or all chosen columns missing. NaN is not treated as missing. Columns without missing cells are left untouched.",
-   "icon": "filter",
+   "icon": "eraser",
    "name": "Missing Values",
    "subclass": "Transform",
    "summary": "Fill missing cells or drop rows with missing cells.",

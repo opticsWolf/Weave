@@ -92,7 +92,7 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
     assert_eq!(out.columns()[3].as_ref(), &Column::Int(vec![Some(1), Some(3)]));
     let Column::Float(y) = out.columns()[2].as_ref() else { panic!("expected float") };
     assert!(y[0].is_none() && y[1].unwrap().is_nan());
-    assert_eq!(status_of(&disp), "Appended 2 tables · 2 rows");
+    assert_eq!(status_of(&disp), "2 tables · 2 rows");
 
     // Source column name uses typed names and defaults blank to table_N.
     let (res, _) = run_node(
@@ -158,7 +158,7 @@ fn take_rows_all_modes_zero_rows_bad_types_and_random_seed() {
     let out = table_of(&res.unwrap());
     assert_eq!(out.names(), ["n"]);
     assert_eq!(out.height(), 0);
-    assert_eq!(status_of(&disp), "10 rows in · 0 rows out");
+    assert_eq!(status_of(&disp), "0 rows of 10 kept");
 
     // Last 1 row (singular wording).
     let (res, disp) = run_node(
@@ -167,7 +167,7 @@ fn take_rows_all_modes_zero_rows_bad_types_and_random_seed() {
         false,
     );
     assert_eq!(table_of(&res.unwrap()).columns()[0].as_ref(), &Column::Int(vec![Some(10)]));
-    assert_eq!(status_of(&disp), "10 rows in · 1 row out");
+    assert_eq!(status_of(&disp), "1 row of 10 kept");
 
     // Range 2..=4 (1-based inclusive).
     let (res, _) = run_node(

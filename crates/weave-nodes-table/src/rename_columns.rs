@@ -12,7 +12,7 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape,
 use weave_core::value::{Value, ValueMap};
 
 use crate::clean::rename_columns_strict;
-use crate::table_node::{clamped_count, plural, str_param, take_table_input};
+use crate::table_node::{clamped_count, str_param, take_table_input};
 use crate::{declaration, entry, out};
 
 pub const RENAME_MIN: i64 = 1;
@@ -109,22 +109,17 @@ impl Kernel for RenameColumns {
         }
 
         if pairs.is_empty() {
-            let status = if unfinished == 1 {
-                "No columns renamed (1 unfinished pair ignored)".into()
-            } else {
-                format!("No columns renamed ({unfinished} unfinished pairs ignored)")
-            };
+            let status = format!("0 renamed ({unfinished} unfinished)");
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
         }
 
         let refs: Vec<(&str, &str)> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let renamed = rename_columns_strict(&table, &refs).map_err(KernelError::new)?;
-        let done = plural(pairs.len(), "column", "columns");
+        let n = pairs.len();
         let status = match unfinished {
-            0 => format!("{done} renamed"),
-            1 => format!("{done} renamed (1 unfinished pair ignored)"),
-            k => format!("{done} renamed ({k} unfinished pairs ignored)"),
+            0 => format!("{n} renamed"),
+            k => format!("{n} renamed ({k} skipped)"),
         };
         ctx.display("status", Value::str(status));
         out([("table", renamed.into_value())])

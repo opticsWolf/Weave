@@ -12,7 +12,7 @@ use weave_core::value::{Value, ValueMap};
 use crate::clean::{CastOnError, CastOptions, change_column_type};
 use crate::csv_io::DecimalSign;
 use crate::filter_rows::parse_csv_list;
-use crate::table_node::{cancel_flag, map_calc_err, plural, str_param, take_table_input};
+use crate::table_node::{cancel_flag, map_calc_err, str_param, take_table_input};
 use crate::{entry, out};
 
 fn parse_target_type(raw: &str) -> Result<ColumnType, KernelError> {
@@ -83,13 +83,9 @@ impl Kernel for ChangeColumnType {
         let result =
             change_column_type(&table, &column, target, &opts, &cancel_flag(ctx)).map_err(map_calc_err)?;
         let status = if result.became_missing == 0 {
-            format!("Changed \"{column}\" to {}", target.label())
+            format!("Changed to {}", target.label())
         } else {
-            format!(
-                "Changed \"{column}\" to {} ({} became missing)",
-                target.label(),
-                plural(result.became_missing, "cell", "cells")
-            )
+            format!("{} missing (to {})", result.became_missing, target.label())
         };
         ctx.display("status", Value::str(status));
         out([("table", result.table.into_value())])

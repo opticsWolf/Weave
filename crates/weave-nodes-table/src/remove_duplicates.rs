@@ -40,13 +40,9 @@ impl Kernel for RemoveDuplicates {
         let refs: Vec<&str> = cols.iter().map(String::as_str).collect();
         let result = remove_duplicates(&table, &refs, keep, &cancel_flag(ctx)).map_err(map_calc_err)?;
         let status = if result.removed == 0 {
-            format!("No duplicate rows found ({})", plural(result.table.height(), "row", "rows"))
+            format!("0 removed ({})", plural(result.table.height(), "row", "rows"))
         } else {
-            format!(
-                "{} removed ({} kept)",
-                plural(result.removed, "row", "rows"),
-                plural(result.table.height(), "row", "rows")
-            )
+            format!("{} removed ({} kept)", result.removed, result.table.height())
         };
         ctx.display("status", Value::str(status));
         out([("table", result.table.into_value())])

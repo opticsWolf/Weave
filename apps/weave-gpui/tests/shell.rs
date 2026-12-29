@@ -6436,3 +6436,78 @@ fn real_csv_filter_table_view_window_updates_and_marks_missing_column(cx: &mut T
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui_kit::test]
+fn real_csv_pivot_table_view_and_missing_values_visibility(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1f-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let csv_file = dir.join("sales.csv");
+    std::fs::write(&csv_file, "item,kind,qty\napple,a,2\napple,b,3\npear,a,5\n").expect("write csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": csv_file.to_string_lossy()}));
+    let piv = add(&mut s, "Pivot", [380.0, 40.0], json!({}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": piv, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": piv, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Limits folding section starts closed.
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{piv}:limits/limits:section"))).is_some(),
+        "Pivot Limits section header missing"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{piv}:max_new_cols"))).is_none(),
+        "Pivot max_new_cols should start hidden inside closed Limits section"
+    );
+
+    // Configure Pivot and verify TableView displays 2 rows x 3 cols (item, a, b).
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&piv, "stay_columns", json!(["item"])).expect("stay_columns");
+        w.canvas.set_param(&piv, "column_names", json!("kind")).expect("column_names");
+        w.canvas.set_param(&piv, "values", json!("qty")).expect("values");
+        w.canvas.set_param(&piv, "calculation", json!("sum")).expect("calculation");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("2 rows × 3 cols"));
+
+    // MissingValues shows value/decimal for fill_value and hides them for fill_above.
+    let mv = add(&mut s, "MissingValues", [380.0, 420.0], json!({}));
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_some(),
+        "MissingValues value field should show for fill_value"
+    );
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&mv, "action", json!("fill_above")).expect("action fill_above");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_none(),
+        "MissingValues value field should hide for fill_above"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:decimal"))).is_none(),
+        "MissingValues decimal field should hide for fill_above"
+    );
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&mv, "action", json!("fill_value")).expect("action fill_value");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_some(),
+        "MissingValues value field should return for fill_value"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -11,7 +11,7 @@ use weave_core::value::{Value, ValueMap};
 use crate::change_column_type::parse_decimal;
 use crate::clean::{MissingAction, handle_missing};
 use crate::table_node::{
-    cancel_flag, column_list, format_skipped_names, map_calc_err, plural, str_param, take_table_input,
+    cancel_flag, column_list, format_skipped_names, map_calc_err, str_param, take_table_input,
 };
 use crate::{entry, out};
 
@@ -49,24 +49,15 @@ impl Kernel for MissingValues {
         let result = handle_missing(&table, &refs, &action, &cancel_flag(ctx)).map_err(map_calc_err)?;
 
         let mut status = if is_drop {
-            if result.changed == 0 {
-                format!("No rows dropped ({} kept)", plural(result.table.height(), "row", "rows"))
-            } else {
-                format!(
-                    "{} dropped ({} kept)",
-                    plural(result.changed, "row", "rows"),
-                    plural(result.table.height(), "row", "rows")
-                )
-            }
-        } else if result.changed == 0 {
-            "No cells filled".into()
+            let kept = result.table.height();
+            format!("{} dropped ({kept} kept)", result.changed)
         } else {
-            format!("{} filled", plural(result.changed, "cell", "cells"))
+            format!("{} filled", result.changed)
         };
 
         if !result.skipped.is_empty() {
             let names = format_skipped_names(&result.skipped);
-            status.push_str(&format!(" · skipped: {names}"));
+            status.push_str(&format!(" · skip: {names}"));
         }
 
         ctx.display("status", Value::str(status));

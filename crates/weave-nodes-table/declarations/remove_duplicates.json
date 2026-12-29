@@ -107,7 +107,7 @@
    ],
    "class": "Table",
    "description": "Removes duplicate rows comparing the chosen columns (or all columns when empty). Keeps the first, last, or no copy of repeated rows while preserving row order. Missing equals missing, NaN values share one key, and -0.0 equals +0.0.",
-   "icon": "filter",
+   "icon": "copy-off",
    "name": "Remove Duplicates",
    "subclass": "Transform",
    "summary": "Keep first, last, or unique rows by key.",

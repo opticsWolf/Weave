@@ -73,12 +73,14 @@ fn saved_state_matches_the_v6_manifest() {
             "ExcelWriter",
             "FilterRows",
             "MissingValues",
+            "Pivot",
             "RemoveDuplicates",
             "RenameColumns",
             "SelectColumns",
             "SortRows",
             "TableView",
             "TakeRows",
+            "Unpivot",
         ]
     );
     let v6_kinds = ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"];
@@ -94,11 +96,13 @@ fn saved_state_matches_the_v6_manifest() {
         "DescribeTable",
         "FilterRows",
         "MissingValues",
+        "Pivot",
         "RemoveDuplicates",
         "RenameColumns",
         "SelectColumns",
         "SortRows",
         "TakeRows",
+        "Unpivot",
     ] {
         let d = weave_nodes_table::declaration(k);
         assert_eq!(d.state.signature, d.signature(), "{k}: declaration signature");

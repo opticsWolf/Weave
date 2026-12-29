@@ -220,7 +220,7 @@
    ],
    "class": "Table",
    "description": "Keeps the first rows, last rows, a 1-based inclusive range, every n-th row, or a deterministic random sample without repetition, always in original row order.",
-   "icon": "filter",
+   "icon": "crop",
    "name": "Take Rows",
    "subclass": "Transform",
    "summary": "Keep a slice or random sample of rows.",

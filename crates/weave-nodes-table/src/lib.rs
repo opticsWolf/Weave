@@ -39,6 +39,7 @@ pub mod filter_rows;
 pub mod group;
 pub mod join;
 pub mod missing_values;
+pub mod pivot;
 pub mod remove_duplicates;
 pub mod rename_columns;
 pub mod reshape;
@@ -46,6 +47,7 @@ pub mod select_columns;
 pub mod sort_rows;
 pub(crate) mod table_node;
 pub mod take_rows;
+pub mod unpivot;
 
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/append_tables.json"),
@@ -55,12 +57,14 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/excel.json"),
     include_str!("../declarations/filter_rows.json"),
     include_str!("../declarations/missing_values.json"),
+    include_str!("../declarations/pivot.json"),
     include_str!("../declarations/remove_duplicates.json"),
     include_str!("../declarations/rename_columns.json"),
     include_str!("../declarations/select_columns.json"),
     include_str!("../declarations/sort_rows.json"),
     include_str!("../declarations/tableview.json"),
     include_str!("../declarations/take_rows.json"),
+    include_str!("../declarations/unpivot.json"),
 ];
 
 fn table() -> &'static HashMap<String, Arc<Declaration>> {
@@ -120,6 +124,8 @@ pub fn entries() -> Vec<Entry> {
     out.extend(describe_table::entries());
     out.extend(append_tables::entries());
     out.extend(take_rows::entries());
+    out.extend(pivot::entries());
+    out.extend(unpivot::entries());
     out.push(entry::<TableView>("TableView"));
     out
 }

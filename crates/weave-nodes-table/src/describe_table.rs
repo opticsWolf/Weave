@@ -32,7 +32,7 @@ impl Kernel for DescribeTable {
             "status",
             Value::str(format!(
                 "{} · {}",
-                plural(table.width(), "column", "columns"),
+                plural(table.width(), "col", "cols"),
                 plural(table.height(), "row", "rows")
             )),
         );

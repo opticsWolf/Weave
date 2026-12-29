@@ -222,7 +222,7 @@
    ],
    "class": "Table",
    "description": "Changes the type of one column to Integer, Float, True/False, Text, Date, or Date and time. Values that do not fit either stop with an error naming the column, row, and text, or become missing.",
-   "icon": "columns",
+   "icon": "transform",
    "name": "Change Column Type",
    "subclass": "Transform",
    "summary": "Convert one column to another table type.",

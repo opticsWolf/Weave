@@ -189,7 +189,7 @@
    ],
    "class": "Table",
    "description": "Stacks two to eight tables one below another, matching columns by name. Unconnected inputs are skipped while preserving the visible 1-based input numbers in messages and the optional source column.",
-   "icon": "table",
+   "icon": "row-insert-bottom",
    "name": "Append Tables",
    "subclass": "Transform",
    "summary": "Stack two to eight tables one below another.",

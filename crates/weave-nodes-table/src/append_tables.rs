@@ -149,7 +149,7 @@ impl Kernel for AppendTables {
         ctx.display(
             "status",
             Value::str(format!(
-                "Appended {} · {}",
+                "{} · {}",
                 plural(connected.len(), "table", "tables"),
                 plural(result.height(), "row", "rows")
             )),
