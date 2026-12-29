@@ -44,6 +44,31 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Plot nodes and chart displays
 
+- Charts (line, scatter, bar, histogram, heatmap, box, and legacy plots) now support full
+  mouse interaction in the inspector, mirror panels, and canvas nodes:
+  - In a panel, wheel and drag belong to the chart immediately. In a node on the canvas, wheel
+    and drag stay with the canvas until you click the chart (highlighting it with a focus
+    frame); clicking elsewhere, pressing Escape, or deselecting the node hands them back.
+    Hover tooltips continue to work without clicking.
+  - Wheel and pinch zoom around the pointer (over X or Y axis labels, only that axis), left
+    drag draws a zoom frame (left to right zooms in, right to left zooms out; under 4 px is a
+    click), middle drag or Shift + left drag pans, Ctrl + left drag stretches one axis around
+    the pressed point, double-click resets to the whole data, and clicking a legend entry hides
+    or shows that series (remembered by name; the legend remains when everything is hidden).
+  - View state (ranges, hidden series, crosshair, tooltips, grid, legend) belongs to the node
+    field and stays in sync across the node, its mirror, and the inspector. New data keeps
+    user-set ranges that still overlap it and resets otherwise or when the chart kind changes.
+    Category axes zoom in whole categories, log axes stay positive, zoom-out stops at 10x the
+    data, and all drawing is strictly clipped to the plot area.
+  - Right-click opens Weave's menu with Tabler icons: **Reset view**, **Zoom in**, **Zoom
+    out**, **Reset X axis**, **Reset Y axis**, **Show crosshair**, **Show tooltips**, **Show
+    grid**, **Show legend** (when present), **Copy values at pointer**, **Copy data** (visible
+    series as tab-separated text with a header row and full numeric precision), and **Copy
+    value** (the full JSON value).
+  - Line, scatter, bar, histogram, heatmap, and box layouts cull off-screen data before layout
+    (keeping one neighbour on each side for lines) and decimate large sorted line segments so
+    100,000-point line zooms stay fast.
+
 - Updated the six built-in chart nodes (**Line Chart**, **Scatter Chart**, **Bar Chart**,
   **Histogram Chart**, **Heatmap**, **Box Plot**):
   - Numeric inputs (`x`, `y`, `colour`, `values`, and **Line Chart**'s extra `y2`–`y8`) now use
