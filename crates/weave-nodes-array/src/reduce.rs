@@ -156,6 +156,37 @@ pub fn prod(a: &Nd, axis: Axis, keepdims: bool) -> Nd {
     Nd::new(d, shape, data)
 }
 
+/// `np.trace(a)` over the first two axes (`offset=0`).
+/// When `keepdims` is true, the two summed axes remain as size `1`.
+pub fn trace(a: &Nd, keepdims: bool) -> Result<Nd, String> {
+    if a.ndim() < 2 {
+        return Err(format!("Cannot compute trace of a {}-D array. Provide at least a 2-D array.", a.ndim()));
+    }
+    let d = sum_dtype(a.dtype);
+    let diag = a.shape[0].min(a.shape[1]);
+    let rest = &a.shape[2..];
+    let inner: usize = rest.iter().product();
+    let s1 = a.shape[1] * inner;
+    let mut idx = Vec::with_capacity(diag * inner);
+    for i in 0..diag {
+        let base = i * (s1 + inner);
+        idx.extend(base..base + inner);
+    }
+    let out_shape = if keepdims {
+        let mut s = vec![1, 1];
+        s.extend_from_slice(rest);
+        s
+    } else {
+        rest.to_vec()
+    };
+    if diag == 0 {
+        return Ok(Nd::new(d, out_shape, Data::Float(vec![0.0; inner])));
+    }
+    let taken = a.take(&idx, vec![diag, inner]);
+    let summed = sum(&taken, Some(0), false, Some(d));
+    Ok(summed.reshaped(out_shape))
+}
+
 /// `np.min` / `np.max` (`max`: true), NaN propagating; an empty lane is
 /// NumPy's error.
 pub fn extreme(a: &Nd, axis: Axis, keepdims: bool, max: bool, skip_nan: bool) -> Result<Nd, String> {
@@ -163,7 +194,6 @@ pub fn extreme(a: &Nd, axis: Axis, keepdims: bool, max: bool, skip_nan: bool) ->
     let (lanes, _) = reduction_lanes(&a.shape, axis);
     if lanes.iter().any(|l| l.is_empty()) || lanes.is_empty() && a.size() == 0 {
         let name = if max { "maximum" } else { "minimum" };
-        let _ = skip_nan;
         return Err(format!("Cannot compute {name} of an empty array."));
     }
     let data = match &a.data {

@@ -130,6 +130,21 @@ pub fn result_type(a: DType, b: DType) -> DType {
     pick_loop(&LOOPS, &[a, b]).unwrap_or(DType::C128)
 }
 
+/// A plain-English name for a value's type, used in array error messages.
+pub fn value_type_name(v: &Value) -> String {
+    match v {
+        Value::None => "empty value".into(),
+        Value::Bool(_) => "true/false value".into(),
+        Value::Int(_) | Value::Float(_) => "number".into(),
+        Value::Str(_) => "text".into(),
+        Value::List(_) => "list".into(),
+        Value::Map(_) => "dictionary".into(),
+        Value::Bytes(_) => "bytes".into(),
+        Value::Array(_) => "array".into(),
+        Value::Opaque(o) => o.type_name(),
+    }
+}
+
 /// Plain-English error when an operation does not support the input dtype(s).
 pub fn not_supported(name: &str, dtypes: &[DType]) -> String {
     let list = match dtypes {
@@ -278,10 +293,10 @@ impl Nd {
             Value::List(_) => from_list(v),
             Value::Opaque(_) => match v.as_array() {
                 Some(a) => Ok(Nd::from_array(&a)),
-                None => Err(format!("cannot read {} as an array", v.kind())),
+                None => Err(format!("Cannot read {} as an array.", value_type_name(v))),
             },
-            Value::Str(_) => Err("the input is a string, not an array".into()),
-            other => Err(format!("cannot read {} as an array", other.kind())),
+            Value::Str(_) => Err("The input is text, not an array.".into()),
+            other => Err(format!("Cannot read {} as an array.", value_type_name(other))),
         }
     }
 
@@ -568,7 +583,7 @@ fn flatten(v: &Value, out: &mut Vec<Nd>) -> Result<(), String> {
         Value::Str(s) => Err(format!(
             "Cannot use text '{s}' as a number. Remove text entries or convert them to numbers first."
         )),
-        other => Err(format!("cannot read {} as a number", other.kind())),
+        other => Err(format!("Cannot read {} as a number.", value_type_name(other))),
     }
 }
 

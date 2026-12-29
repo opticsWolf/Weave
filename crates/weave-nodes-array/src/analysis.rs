@@ -21,7 +21,7 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
 use crate::create::linspace_f64;
-use crate::math::{empty, input};
+use crate::math::input;
 use crate::nd::{self, Data, Fam, Nd, fam, round_f};
 use crate::reduce::{self, Axis};
 use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
@@ -82,11 +82,15 @@ fn set_where(a: &mut Nd, mask: &[bool], fill: impl Fn(usize) -> f64) {
 
 fn waiting(ctx: &mut Context, text: &str, outputs: &[&str]) -> Result<KernelOutput, KernelError> {
     ctx.display("status", text);
-    empties(outputs)
+    nones(outputs)
 }
 
-fn empties(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
-    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), empty(DType::F64))).collect::<ValueMap>()))
+fn nones(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), Value::None)).collect::<ValueMap>()))
+}
+
+fn cancelled() -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(ValueMap::new()))
 }
 
 fn ignore_nan(inputs: &ValueMap) -> bool {
@@ -127,7 +131,7 @@ pub struct BasicStatistics;
 impl Kernel for BasicStatistics {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(&["result"]);
+            return cancelled();
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -155,7 +159,7 @@ pub struct AdvancedStatistics;
 impl Kernel for AdvancedStatistics {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(&["result"]);
+            return cancelled();
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -449,7 +453,7 @@ impl Kernel for Histogram {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["counts", "bin_edges"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(None) => waiting(ctx, "Waiting for A", OUTS),
@@ -577,7 +581,7 @@ impl Kernel for Unique {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["values", "counts", "inverse_indices"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         let result = (|| -> Result<Option<(Nd, Nd, Nd)>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -699,7 +703,7 @@ impl<const IQR: bool> Kernel for OutlierFilter<IQR> {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["filtered", "outlier_mask"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(None) => waiting(ctx, "Waiting for A", OUTS),
@@ -761,7 +765,7 @@ impl Kernel for NaNHandler {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["cleaned", "mask"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(None) => waiting(ctx, "Waiting for A", OUTS),
@@ -907,7 +911,7 @@ impl MovingAverage {
 impl Kernel for MovingAverage {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(&["result"]);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(None) => waiting(ctx, "Waiting for input A", &["result"]),
@@ -962,7 +966,7 @@ impl RollingAggregation {
 impl Kernel for RollingAggregation {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(&["result"]);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(None) => waiting(ctx, "Waiting for A", &["result"]),

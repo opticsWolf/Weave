@@ -7864,15 +7864,7 @@
   },
   "kind": "ArrayMath",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -24865,8 +24857,9 @@
   "random": false
  },
  {
-  "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "displays": {
+   "status": "Shape: (1×1)\nDtype: float64"
+  },
   "inputs": {
    "A": {
     "__array__": {
@@ -24889,12 +24882,25 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {},
+  "outputs": {
+   "result": {
+    "__array__": {
+     "data": [
+      -5.5
+     ],
+     "dtype": "float64",
+     "shape": [
+      1,
+      1
+     ]
+    }
+   }
+  },
   "random": false
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -24918,7 +24924,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -24942,7 +24948,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -24966,7 +24972,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -24990,7 +24996,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25023,7 +25029,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 1-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25050,7 +25056,7 @@
  },
  {
   "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "error": "Cannot compute trace of a 0-D array. Provide at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25069,8 +25075,9 @@
   "random": false
  },
  {
-  "displays": {},
-  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+  "displays": {
+   "status": "Shape: (1×1×4)\nDtype: float64"
+  },
   "inputs": {
    "A": {
     "__array__": {
@@ -25112,7 +25119,24 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {},
+  "outputs": {
+   "result": {
+    "__array__": {
+     "data": [
+      -3.0,
+      -1.0,
+      1.0,
+      3.0
+     ],
+     "dtype": "float64",
+     "shape": [
+      1,
+      1,
+      4
+     ]
+    }
+   }
+  },
   "random": false
  },
  {
@@ -37761,15 +37785,7 @@
   },
   "kind": "LinearAlgebra",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -38125,15 +38141,7 @@
   },
   "kind": "LinearAlgebra",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -38656,15 +38664,7 @@
   },
   "kind": "LinearAlgebra",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -39045,15 +39045,7 @@
   },
   "kind": "LinearAlgebra",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -39439,15 +39431,7 @@
   },
   "kind": "LinearAlgebra",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },
@@ -44360,7 +44344,7 @@
  },
  {
   "displays": {},
-  "error": "Expected a list or array, got str.",
+  "error": "Expected a list or array, got text.",
   "inputs": {
    "dtype": "auto",
    "list": "text"
@@ -44371,7 +44355,7 @@
  },
  {
   "displays": {},
-  "error": "Expected a list or array, got int.",
+  "error": "Expected a list or array, got number.",
   "inputs": {
    "dtype": "auto",
    "list": 5
@@ -44473,15 +44457,7 @@
   },
   "kind": "ListToArray",
   "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "array": null
   },
   "random": false
  },
@@ -63599,24 +63575,8 @@
   },
   "kind": "Histogram",
   "outputs": {
-   "bin_edges": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "counts": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "bin_edges": null,
+   "counts": null
   },
   "random": false
  },
@@ -73708,24 +73668,8 @@
   },
   "kind": "Correlation",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -74293,24 +74237,8 @@
   },
   "kind": "Correlation",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -74878,24 +74806,8 @@
   },
   "kind": "Correlation",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -75544,24 +75456,8 @@
   },
   "kind": "Correlation",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -80900,24 +80796,8 @@
   },
   "kind": "TTest",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -81751,24 +81631,8 @@
   },
   "kind": "TTest",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -93118,24 +92982,8 @@
   },
   "kind": "OneWayAnova",
   "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "p_value": null,
+   "statistic": null
   },
   "random": false
  },
@@ -93646,15 +93494,7 @@
   "inputs": {},
   "kind": "ArraySlice",
   "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
+   "result": null
   },
   "random": false
  },

@@ -10,7 +10,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::math::{empty, input, shape_status};
+use crate::math::{input, shape_status};
 use crate::nd::{Nd, strides};
 use crate::{DynamicHooks, entry, get, out};
 
@@ -251,7 +251,7 @@ impl Kernel for Slicer {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         use weave_core::value::Value as V;
         if ctx.is_cancelled() {
-            return out([("result", empty(weave_array::DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -277,7 +277,7 @@ impl Kernel for Slicer {
         match result {
             Ok(None) => {
                 ctx.display("status", "Waiting for input...");
-                out([("result", empty(weave_array::DType::F64))])
+                out([("result", V::None)])
             }
             Ok(Some(r)) => {
                 ctx.display("status", shape_status(&r, false));

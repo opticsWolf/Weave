@@ -19,7 +19,7 @@ use weave_core::value::ValueMap;
 use crate::math::input;
 use crate::nd::{self, Nd};
 use crate::stats::{
-    empties, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
+    cancelled, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
 };
 use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
 
@@ -137,7 +137,7 @@ impl TTest {
 impl Kernel for TTest {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, text, OUTS),
@@ -314,7 +314,7 @@ impl NormalityTest {
 impl Kernel for NormalityTest {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
@@ -387,7 +387,7 @@ impl Anova {
 impl Kernel for Anova {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),

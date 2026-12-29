@@ -170,7 +170,7 @@
   ],
   "examples": [
    {
-    "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
+    "error": "Cannot compute trace of a 0-D array. Provide at least a 2-D array.",
     "facts": {},
     "inputs": {
      "A": {

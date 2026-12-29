@@ -81,17 +81,17 @@ pub fn shape_status(nd: &Nd, lower: bool) -> String {
 }
 
 /// The common body of the math nodes: `A` (and `B`) read, *op* applied,
-/// the `dtype` cast, the status shown; errors fail the node.
+/// the `dtype` cast, the status shown; errors fail the node, waiting gives
+/// `None`, and cancellation returns no outputs.
 fn run(
     inputs: &ValueMap,
     ctx: &mut Context,
     lower: bool,
-    empty_dtype: DType,
     waiting: &str,
     op: impl FnOnce(&ValueMap) -> Result<Option<Res>, String>,
 ) -> Result<KernelOutput, KernelError> {
     if ctx.is_cancelled() {
-        return out([("result", empty(empty_dtype))]);
+        return Ok(KernelOutput::Map(ValueMap::new()));
     }
     let result = op(inputs).and_then(|r| match r {
         None => Ok(None),
@@ -105,7 +105,7 @@ fn run(
     match result {
         Ok(None) => {
             ctx.display("status", waiting);
-            out([("result", empty(empty_dtype))])
+            out([("result", Value::None)])
         }
         Ok(Some(r)) => {
             ctx.display("status", shape_status(&r.nd, lower));
@@ -134,7 +134,7 @@ fn unknown(op: &str) -> String {
 pub struct Arithmetic;
 impl Kernel for Arithmetic {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, true, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, true, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = match inputs.get("B") {
                 Some(v) => Nd::from_value(v)?,
@@ -180,7 +180,7 @@ fn angle(a: &Nd) -> Result<Nd, String> {
 pub struct UnaryMath;
 impl Kernel for UnaryMath {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sin");
             let un = match op.as_str() {
@@ -239,7 +239,7 @@ impl Kernel for UnaryMath {
 pub struct Logic;
 impl Kernel for Logic {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::Bool, "Waiting for input A", |inputs| {
+        run(inputs, ctx, false, "Waiting for input A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = Nd::from_value(&crate::get_or(inputs, "B", Value::Float(1.0)))?;
             let op = get_str(inputs, "op", "equal");
@@ -395,7 +395,7 @@ fn cumulate(a: &Nd, prod: bool) -> Nd {
 pub struct ArrayOps;
 impl Kernel for ArrayOps {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sort");
             Ok(Some(match op.as_str() {
@@ -458,7 +458,7 @@ fn norm(a: &Nd) -> Nd {
 pub struct Reduction;
 impl Kernel for Reduction {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
+        run(inputs, ctx, false, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let op = get_str(inputs, "op", "sum");
             let all: Axis = None;
@@ -479,11 +479,7 @@ impl Kernel for Reduction {
                 "variance" => reduce::var(&a, all, true, false),
                 "nan_var" => reduce::nanvar(&a, all, true, false),
                 "norm" => norm(&a),
-                "trace" => {
-                    return Err(
-                        "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.".into(),
-                    );
-                }
+                "trace" => reduce::trace(&a, true)?,
                 "any" => reduce::any_all(&a, all, true, false),
                 "all" => reduce::any_all(&a, all, true, true),
                 other => return Err(unknown(other)),
@@ -720,7 +716,7 @@ fn tensordot(a: &Nd, b: &Nd) -> Result<Res, String> {
 pub struct Linalg;
 impl Kernel for Linalg {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        run(inputs, ctx, false, DType::F64, "Waiting for A and B", |inputs| {
+        run(inputs, ctx, false, "Waiting for A and B", |inputs| {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };
             let op = get_str(inputs, "op", "dot");
             Ok(Some(match op.as_str() {

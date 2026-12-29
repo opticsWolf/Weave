@@ -15,12 +15,11 @@
 use num_complex::Complex64 as C;
 use statrs::function::beta::beta_reg;
 use statrs::function::erf::{erfc, erfc_inv};
-use weave_array::DType;
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::math::{empty, input};
+use crate::math::input;
 use crate::nd::{self, Fam, Nd, fam};
 use crate::{entry, get_str, out};
 
@@ -123,13 +122,17 @@ pub(crate) fn floats(shape: Vec<usize>, v: Vec<f64>) -> Value {
     Nd::floats(shape, v).to_value()
 }
 
-pub(crate) fn empties(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
-    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), empty(DType::F64))).collect::<ValueMap>()))
+pub(crate) fn nones(outputs: &[&str]) -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(outputs.iter().map(|k| (k.to_string(), Value::None)).collect::<ValueMap>()))
+}
+
+pub(crate) fn cancelled() -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(ValueMap::new()))
 }
 
 pub(crate) fn waiting(ctx: &mut Context, text: &str, outputs: &[&str]) -> Result<KernelOutput, KernelError> {
     ctx.display("status", text);
-    empties(outputs)
+    nones(outputs)
 }
 
 /// The `×`-joined dimensions of *shape* (`scalar` for none).
@@ -510,14 +513,14 @@ impl Correlation {
             }
             return spearman_rows(rows).map(Ok);
         }
-        Ok(Ok((Nd::empty(DType::F64), Nd::empty(DType::F64))))
+        Err(format!("Unknown correlation method '{op}'."))
     }
 }
 impl Kernel for Correlation {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["statistic", "p_value"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
@@ -537,7 +540,7 @@ impl Kernel for Covariance {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["covariance"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -648,7 +651,7 @@ impl Kernel for CrossCorrelation {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         const OUTS: &[&str] = &["correlation", "lags"];
         if ctx.is_cancelled() {
-            return empties(OUTS);
+            return cancelled();
         }
         let result = (|| -> Result<Option<(Nd, Vec<i64>)>, String> {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };

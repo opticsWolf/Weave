@@ -94,7 +94,7 @@ impl ArrayNode {
 impl Kernel for ArrayNode {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
@@ -163,7 +163,7 @@ pub struct Constant<const SCI: bool>;
 impl<const SCI: bool> Kernel for Constant<SCI> {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("value", Value::Float(0.0))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let table = if SCI { SCIENCE } else { MATH };
         let key = get_str(inputs, "constant", table[0].0);
@@ -328,7 +328,7 @@ pub struct Range1D;
 impl Kernel for Range1D {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let (start, stop, step, num) = range_inputs(inputs, "").map_err(KernelError::new)?;
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64")).map_err(KernelError::new)?;
@@ -367,7 +367,7 @@ impl Range2D {
 impl Kernel for Range2D {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let a = Self::build(inputs).map_err(KernelError::new)?;
         ctx.display("status", range_status(&a));
@@ -441,7 +441,7 @@ impl RangeND {
 impl Kernel for RangeND {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
@@ -511,7 +511,7 @@ fn trim(node: &Value, shape: &[usize], depth: usize) -> Value {
 /// `ListNormalizer.convert`: the array, or `None` when the list is empty.
 fn convert(raw: &Value, over: &str) -> Result<Option<Nd>, String> {
     let Value::List(items) = raw else {
-        return Err(format!("Expected a list or array, got {}.", raw.kind()));
+        return Err(format!("Expected a list or array, got {}.", nd::value_type_name(raw)));
     };
     if items.is_empty() {
         return Ok(None);
@@ -537,35 +537,36 @@ fn convert(raw: &Value, over: &str) -> Result<Option<Nd>, String> {
 #[derive(Default)]
 pub struct ListToArray;
 impl ListToArray {
-    fn build(inputs: &ValueMap) -> Result<(Nd, String), String> {
+    fn build(inputs: &ValueMap) -> Result<(Value, String), String> {
         let over = get_str(inputs, "dtype", "auto");
         let raw = get(inputs, "list");
         if matches!(raw, Value::None) {
-            return Ok((Nd::empty(DType::F64), "Waiting for input".into()));
+            return Ok((Value::None, "Waiting for input".into()));
         }
         if !matches!(raw, Value::List(_)) && raw.as_array().is_some() {
             let a = Nd::from_value(raw)?;
             let a = if over == "auto" { a } else { a.astype(dtype_of(&over)?) };
             let status = format!("Cast: {}\n{}", a.shape_repr(), a.dtype.name());
-            return Ok((a, status));
+            return Ok((a.to_value(), status));
         }
         match convert(raw, &over)? {
             Some(a) => {
                 let status = format!("Shape: {}\nDtype: {}", a.shape_repr(), a.dtype.name());
-                Ok((a, status))
+                Ok((a.to_value(), status))
             }
-            None => Ok((Nd::empty(DType::F64), "Empty list".into())),
+            // A connected empty list `[]` is a real value, not a missing input.
+            None => Ok((empty(DType::F64), "Empty list".into())),
         }
     }
 }
 impl Kernel for ListToArray {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let (a, status) = Self::build(inputs).map_err(KernelError::new)?;
         ctx.display("status", status);
-        out([("array", a.to_value())])
+        out([("array", a)])
     }
 }
 
@@ -683,7 +684,7 @@ impl ComplexCombiner {
 impl Kernel for ComplexCombiner {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::C128))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
@@ -868,9 +869,8 @@ impl<const TWO_D: bool> SignalGenerator<TWO_D> {
 }
 impl<const TWO_D: bool> Kernel for SignalGenerator<TWO_D> {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let empty_signal = || if TWO_D { Nd::floats(vec![0, 0], Vec::new()) } else { Nd::empty(DType::F64) };
         if ctx.is_cancelled() {
-            return out([("signal", empty_signal().to_value()), ("time", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok((t, sig, status)) => {
