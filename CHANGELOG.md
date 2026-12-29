@@ -5,6 +5,26 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Find in Files
+
+- Rebuilt **Find in Files** on ripgrep's libraries (`ignore`, `globset`,
+  `grep-searcher`, `grep-regex`, `grep-matcher`) with no external program.
+  Searches files and folders recursively with text or regular expression mode
+  (with size limits), whole word, match case (off by default), include and
+  exclude glob patterns (`"*.rs, *.md"`), `.gitignore` and hidden-file rules
+  for folders (direct files are always searched), configurable context lines,
+  match limit, and file size limit.
+- Outputs `matches` (list of `{file, line, column, text, match}` dictionaries
+  ready for Table View, with 1-based line and character column numbers),
+  `passages` (merged touching/overlapping context passages), and `summary`
+  (counts, skipped reasons `binary` / `too_large` / `not_readable`,
+  `unreadable_files`, and `limit_reached`).
+- Supports UTF-8 (with or without BOM), UTF-16 LE/BE with BOM, and Windows-1252
+  fallback; skips binary files; cuts very long lines around hits; cancels
+  promptly inside large files; runs deterministically within the engine thread
+  budget; and reports invalid regexes, patterns, or missing paths as node
+  errors (while an empty query returns a hint and no value).
+
 ### CSV Reader and CSV Writer
 
 - Added **CSV Reader** (`CsvReader`, Table / Read) and **CSV Writer**

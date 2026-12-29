@@ -305,55 +305,6 @@ fn the_converter_reports_as_v6() {
 }
 
 #[test]
-fn the_keyword_search_cuts_passages_as_v6() {
-    use weave_stdlib::files::{extract_context, truncate_to_words};
-    // Recorded from V6's `extract_context` and `truncate_to_words`.
-    let prose = format!(
-        "{}{}{}",
-        "The first sentence is long enough to count as prose for sure. ".repeat(3),
-        "Here the Keyword appears!  And then more text follows here. ",
-        "Another sentence? Yes indeed. Final words with keyword again. ".repeat(2),
-    );
-    assert_eq!(
-        extract_context(&prose, "keyword", 80),
-        [
-            "The first sentence is long enough to count as prose for sure. The first [...]",
-            "Another sentence? Yes indeed. Final words with keyword again. Another sentence? [...]",
-            "Another sentence? Yes indeed. Final words with keyword again. ",
-        ]
-    );
-    let code = "import os\nx = 1\n\ndef keyword():\n    pass\ny = 2\nz = 3\nprint(keyword)\n";
-    assert_eq!(
-        extract_context(code, "KEYWORD", 2000),
-        ["x = 1\n\ndef keyword():\n    pass\ny = 2", "y = 2\nz = 3\nprint(keyword)"]
-    );
-    assert_eq!(truncate_to_words("abcdefghij", 5), "abcde [...]");
-    assert_eq!(truncate_to_words("ab cd ef", 6), "ab cd [...]");
-
-    let dir = std::env::temp_dir().join(format!("weave-stdlib-kw-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (hit, miss, binary) = (dir.join("hit.txt"), dir.join("miss.txt"), dir.join("bin.dat"));
-    std::fs::write(&hit, "alpha\r\nbeta needle\r\ngamma\r\n").unwrap();
-    std::fs::write(&miss, "nothing here\n").unwrap();
-    std::fs::write(&binary, b"needle\0\x01").unwrap();
-    let files = Value::list(
-        [&hit, &miss, &binary, &dir.join("gone.txt")]
-            .iter()
-            .map(|p| Value::str(p.display().to_string()))
-            .collect(),
-    );
-    let (o, d) = run("FindInFiles", &[("files", files), ("keyword", Value::str(" Needle "))]);
-    let Value::Map(results) = &o["results"] else { panic!("{:?}", o["results"]) };
-    assert_eq!(results.keys().collect::<Vec<_>>(), [&hit.display().to_string()]);
-    assert_eq!(results[0], Value::list(vec![Value::str("alpha\nbeta needle\ngamma")]));
-    assert_eq!(d["status"], Value::str("Search complete."));
-    assert_eq!(d["progress"], Value::Float(1.0));
-    let (_, d) = run("FindInFiles", &[("keyword", Value::str("x"))]);
-    assert_eq!(d["status"], Value::str("No files or keyword provided."));
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn file_access_nodes_narrow_as_v6() {
     let rule = |p: &str, m: &str| {
         let mut e = ValueMap::new();
