@@ -57,7 +57,7 @@ pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Option
     let needs_temp = decls.iter().any(|d| d.kind == "ExcelWriter" && !d.examples.is_empty());
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
-        let Some(entry) = catalog.get(&decl.kind) else {
+        let Some(entry) = catalog.get(&decl.kind).or_else(|| catalog.for_class(&decl.kind)) else {
             for (i, _) in decl.examples.iter().enumerate() {
                 out.push(facility_finding(
                     opts,
@@ -201,14 +201,19 @@ fn compute_example(decl: &Declaration, entry: &Entry, example: &Map<String, J>) 
             inputs.insert(name.clone(), decode(value));
         }
     }
+    let mut wired = Vec::new();
     if let Some(ports) = example.get("inputs").and_then(J::as_object) {
         for (name, value) in ports {
-            inputs.insert(name.clone(), decode(value));
+            let decoded = decode(value);
+            if !decoded.is_none() {
+                wired.push(name.clone());
+            }
+            inputs.insert(name.clone(), decoded);
         }
     }
     let mut kernel = (entry.make)();
     let output_names: Vec<String> = active.outputs.iter().map(|p| p.name.clone()).collect();
-    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), output_names);
+    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), output_names).with_wired_inputs(wired);
     let output = kernel.compute(&inputs, &mut ctx).map_err(|e| format!("kernel error: {e}"))?;
     match output {
         KernelOutput::Map(map) => Ok(map),
@@ -503,5 +508,32 @@ mod tests {
         assert!(decode_array(&json!({"dtype": "int64", "shape": [1.5], "data": []})).is_none());
         assert!(decode_array(&json!({"dtype": "int64", "shape": ["2"], "data": []})).is_none());
         assert!(decode_array(&json!({"dtype": "int64", "shape": [2], "data": [1, 2]})).is_some());
+    }
+
+    #[test]
+    fn core_native_kernels_run_examples_by_class_and_mark_wired_inputs() {
+        let catalog = bundled_catalog();
+        let math_entry = catalog.for_class("ScalarMath").expect("ScalarMath is bundled");
+        let decl = math_entry.declaration.clone();
+        let findings = run_examples_with(std::slice::from_ref(&decl), &catalog, &Options::default());
+        assert!(findings.is_empty(), "{findings:#?}");
+
+        // Wired B = 2.0 must keep its float type (not coerce to A's integer type).
+        let outputs = compute_example(
+            &decl,
+            math_entry,
+            json!({"inputs": {"A": 5, "B": 2.0}, "params": {"op": "add"}}).as_object().unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(outputs["result"], Value::Float(x) if x == 7.0), "{outputs:?}");
+
+        // Unwired B = 2.0 takes A's integer type.
+        let outputs = compute_example(
+            &decl,
+            math_entry,
+            json!({"inputs": {"A": 5}, "params": {"B": 2.0, "op": "add"}}).as_object().unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(outputs["result"], Value::Int(7)), "{outputs:?}");
     }
 }
