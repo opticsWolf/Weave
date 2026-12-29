@@ -16,7 +16,7 @@ use lace_viz::px::interaction::{
     ChartInteraction, MIN_BOX_ZOOM_PIXELS, axis_zoom_factors, box_zoom_domains, pinch_zoom_factor,
     scale_domain_around,
 };
-use lace_viz::px::layout::{PixelScale, ScaleType, auto_domain, format_tick};
+use lace_viz::px::layout::{FrameLayout, PixelScale, ScaleType, auto_domain, format_tick};
 use weave_view::chart::{BarStackMode, ChartData, ChartScale};
 
 /// Maximum zoom-out factor relative to the full data span.
@@ -1227,6 +1227,77 @@ pub fn format_pointer_coords(
         format_tick(dx)
     };
     Some(format!("{x_str}, {}", format_tick(dy)))
+}
+
+/// A window-space pointer position mapped into chart-local coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalPoint {
+    pub screen: [f32; 2],
+    pub logical: [f32; 2],
+    pub canvas: [f32; 2],
+    pub inside: bool,
+}
+
+/// Maps `window_pos` into chart-local screen and logical coordinates.
+pub fn local_point(window_pos: [f32; 2], origin: [f32; 2], size: [f32; 2], scale: f32) -> LocalPoint {
+    let s = scale.max(0.1);
+    let lx = window_pos[0] - origin[0];
+    let ly = window_pos[1] - origin[1];
+    let inside = lx >= 0.0 && ly >= 0.0 && lx <= size[0] && ly <= size[1];
+    let canvas = [(size[0] / s).max(1.0), (size[1] / s).max(1.0)];
+    LocalPoint { screen: [lx, ly], logical: [lx / s, ly / s], canvas, inside }
+}
+
+/// True when the pointer moved less than the box-zoom drag threshold.
+pub fn is_click(start: [f32; 2], end: [f32; 2]) -> bool {
+    (end[0] - start[0]).hypot(end[1] - start[1]) < MIN_BOX_ZOOM_PIXELS
+}
+
+/// Converts smooth-scroll pixels into whole wheel notches, retaining the remainder in `rest`.
+pub fn wheel_notches_from_pixels(rest: &mut f32, dy: f32, notch_px: f32) -> f32 {
+    let total = *rest + dy;
+    let n = (total / notch_px).trunc();
+    *rest = total - n * notch_px;
+    n
+}
+
+/// Classifies chart-local logical coordinate `pt` into a [`ChartZone`].
+pub fn classify_zone(frame: &FrameLayout, pt: [f32; 2]) -> ChartZone {
+    if let Some(legend) = &frame.legend {
+        for slot in &legend.items {
+            let x0 = slot.marker.x.min(slot.label_rect.x) - 2.0;
+            let x1 = slot.marker.right().max(slot.label_rect.right()) + 2.0;
+            let y0 = slot.marker.y.min(slot.label_rect.y) - 1.0;
+            let y1 = slot.marker.bottom().max(slot.label_rect.bottom()) + 1.0;
+            if pt[0] >= x0 && pt[0] <= x1 && pt[1] >= y0 && pt[1] <= y1 {
+                return ChartZone::Legend(slot.series);
+            }
+        }
+    }
+    let p = frame.plot;
+    if pt[0] >= p.x && pt[0] <= p.right() && pt[1] >= p.y && pt[1] <= p.bottom() {
+        ChartZone::Plot
+    } else if pt[0] >= p.x && pt[0] <= p.right() && pt[1] > p.bottom() {
+        ChartZone::XAxis
+    } else if pt[1] >= p.y && pt[1] <= p.bottom() && pt[0] < p.x {
+        ChartZone::YAxis
+    } else {
+        ChartZone::Outside
+    }
+}
+
+/// Per-series non-decreasing X flags for sorted line culling.
+pub fn line_series_sorted(data: &ChartData) -> Vec<bool> {
+    match data {
+        ChartData::Line { series, .. } => series
+            .iter()
+            .map(|s| match &s.x {
+                None => true,
+                Some(xs) => xs.windows(2).all(|w| w[0].is_nan() || w[1].is_nan() || w[0] <= w[1]),
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Read-only snapshot of a chart passed to the right-click menu builder.
