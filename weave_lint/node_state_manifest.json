@@ -511,17 +511,17 @@
    "suite": "weave.plugins.numpy.nodes.rolling"
   },
   "ScalarFunction": {
-   "declaration_signature": "sha256:f2b741167a6cfd9ca10078aaf209c36cde03fdc6a3fa82e9445ee196336a9767",
+   "declaration_signature": "sha256:5e43c8894494cbf063fbcd5333c3b683b1b4e3f1c4c5d8a361a943f3aa6206a4",
    "file": "weave/library/python_math.py",
    "signature": "sha256:90aa53833e126c86ada1bd3470b4ff5a5c980c8366ca0e8fdea116d77897bc28",
-   "state_api": 2,
+   "state_api": 3,
    "suite": "weave.library.python_math"
   },
   "ScalarMath": {
-   "declaration_signature": "sha256:fb712d0f4e81133e154065f91c8cfad5982cc829187c405a8bf69036c76c25f8",
+   "declaration_signature": "sha256:b2a6f12d6c4d40881c58b0957ec95acce2a593ea4907ef59e18d6dd25e6958d2",
    "file": "weave/library/python_math.py",
    "signature": "sha256:3498dae61804870e41a7f1731a2f414528489eda21ab15d57efa7e2abf9f5c7b",
-   "state_api": 2,
+   "state_api": 3,
    "suite": "weave.library.python_math"
   },
   "ScientificConstant": {

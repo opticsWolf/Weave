@@ -5,6 +5,24 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Exact integer math and real node errors
+
+- `ScalarMath` and `ScalarFunction` now keep 64-bit integers exact for add,
+  subtract, multiply, floor divide, modulo, minimum, maximum, GCD, LCM,
+  non-negative powers, abs, floor, ceil, trunc, round, and factorial. True
+  divide always gives a float, booleans count as 0 or 1, and any float input
+  produces a float result. When `ScalarMath.B` is not wired, a whole number in
+  its field up to `2^53` takes the type of `A`; a wired `B` keeps its own type.
+- Integer overflow, division by zero, invalid domains, float overflow,
+  non-numeric text, and unknown operations now fail the node with a plain
+  English error instead of outputting `0.0`, so downstream nodes no longer
+  compute with a made-up zero. `ScalarMath` and `ScalarFunction` now use
+  `number` ports, connecting to `float`, `int`, `string`, and `ndarray` inputs
+  while keeping integers exact where accepted.
+- `FloatToInteger`, `IntegerRange`, and `FloatRange` now fail the node on
+  errors (including NaN, infinity, out-of-range integers, unknown methods, and
+  a step of zero) instead of returning `0` or an empty list.
+
 ### Standard node names
 
 - All 81 built-in nodes now use clean names without `Node` suffixes or unused

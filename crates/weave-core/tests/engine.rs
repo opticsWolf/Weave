@@ -75,7 +75,7 @@ fn an_unconnected_input_falls_back_to_its_parameter() {
     let e = catalog.get("weave.math.arithmetic").unwrap();
     let n = eng.add_node(&e.spec, (e.make)());
     // A unconnected and without a parameter: "Waiting for input".
-    assert_eq!(eng.request(n, "result").unwrap(), Value::Float(0.0));
+    assert_eq!(eng.request(n, "result").unwrap(), Value::None);
     assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Waiting for input"));
     let c = catalog.get("weave.core.constant").unwrap();
     let a = eng.add_node(&c.spec, (c.make)());
@@ -431,8 +431,20 @@ fn a_graph_saved_by_python_runs_here() {
     eng.run(None);
     assert_eq!(eng.node(ids[2]).unwrap().cached("result"), Value::Float(4.0));
     assert_eq!(eng.node(ids[2]).unwrap().displays()["status"], Value::str("Result: 4.000000"));
-    // And it saves back to what Python wrote.
-    assert_eq!(serial::save(&eng, None).unwrap(), data);
+    // The old Python file saved float ports; loading binds them to the native
+    // kernel's number ports, and saving writes those.
+    let mut expected = data;
+    for node in expected["nodes"].as_array_mut().unwrap() {
+        if matches!(node["class"].as_str(), Some("ScalarMath" | "ScalarFunction")) {
+            for port in node["inputs"].as_array_mut().unwrap() {
+                port[1] = serde_json::json!("number");
+            }
+            for port in node["outputs"].as_array_mut().unwrap() {
+                port[1] = serde_json::json!("number");
+            }
+        }
+    }
+    assert_eq!(serial::save(&eng, None).unwrap(), expected);
 }
 
 // ── a host that gathers inputs and applies results itself (the canvas) ──
@@ -1393,4 +1405,112 @@ mod detached {
         assert_eq!(runs.load(Ordering::SeqCst), 1);
         assert_eq!(DetachedRun { token: "t".into(), run_gen: 3 }.token, "t");
     }
+}
+
+fn typed_source(eng: &mut Engine, ty: &str, value: Value) -> NodeId {
+    let spec = NodeSpec::new("TypedSrc").output("out", ty).param("v", Role::Internal, value);
+    eng.add_node(&spec, Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["v"].clone()))))
+}
+
+#[test]
+fn a_failing_math_node_leaves_downstream_without_a_value() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let f_entry = catalog.get("weave.math.unary").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(0));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    let next = eng.add_node(&f_entry.spec, (f_entry.make)());
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.set_param(next, "op", Value::str("abs")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+    eng.connect(div, "result", next, "val", true).unwrap();
+
+    let res = eng.request(next, "result").unwrap();
+    assert_eq!(res, Value::None, "downstream receives None instead of 0.0");
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(div).unwrap().last_error().unwrap().message, "Cannot divide by zero");
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+}
+
+#[test]
+fn math_number_output_connects_to_float_int_string_and_array_ports() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let big = (1_i64 << 53) + 1;
+
+    let a = typed_source(&mut eng, "int", Value::Int(big));
+    let b = typed_source(&mut eng, "int", Value::Int(1));
+    let add = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.connect(a, "out", add, "A", true).unwrap();
+    eng.connect(b, "out", add, "B", true).unwrap();
+
+    let echo = |ty: &str| NodeSpec::new("Echo").input("x", ty).output("y", ty);
+    let passthrough = |i: &ValueMap, _: &mut Context| out("y", i["x"].clone());
+    let to_int = eng.add_node(&echo("int"), Box::new(FnKernel(passthrough)));
+    let to_float = eng.add_node(&echo("float"), Box::new(FnKernel(passthrough)));
+    let to_str = eng.add_node(&echo("string"), Box::new(FnKernel(passthrough)));
+    let to_arr = eng.add_node(&echo("ndarray"), Box::new(FnKernel(passthrough)));
+
+    eng.connect(add, "result", to_int, "x", true).unwrap();
+    eng.connect(add, "result", to_float, "x", true).unwrap();
+    eng.connect(add, "result", to_str, "x", true).unwrap();
+    eng.connect(add, "result", to_arr, "x", true).unwrap();
+
+    assert!(matches!(eng.request(to_int, "y").unwrap(), Value::Int(x) if x == big + 1));
+    assert!(matches!(eng.request(to_float, "y").unwrap(), Value::Float(_)));
+    assert_eq!(eng.request(to_str, "y").unwrap(), Value::str("9007199254740994"));
+    let Value::Array(arr) = eng.request(to_arr, "y").unwrap() else { panic!("expected 0-d array") };
+    assert_eq!(arr.as_slice::<i64>().unwrap(), &[big + 1]);
+}
+
+#[test]
+fn unwired_b_takes_type_of_a_while_wired_b_keeps_its_type_across_save_and_load() {
+    let catalog = Catalog::builtin();
+    let big = (1_i64 << 53) + 1;
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let c_entry = catalog.get("weave.core.constant").unwrap();
+
+    // Unwired B = 2.0 with integer A gives exact integer result.
+    let mut eng = Engine::new();
+    let a = eng.add_node(&c_entry.spec, (c_entry.make)());
+    let add_unwired = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(a, "value", Value::Int(big)).unwrap();
+    eng.set_param(add_unwired, "B", Value::Float(2.0)).unwrap();
+    eng.connect(a, "out", add_unwired, "A", false).unwrap();
+    assert!(matches!(eng.request(add_unwired, "result").unwrap(), Value::Int(x) if x == big + 2));
+    assert_eq!(eng.node(add_unwired).unwrap().displays()["status"], Value::str("Result: 9007199254740995"));
+
+    // Unwired B = 2.0 with float A gives float result.
+    eng.set_param(a, "value", Value::Float(5.0)).unwrap();
+    assert!(matches!(eng.request(add_unwired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Wired B = 2.0 with integer A keeps float type -> float result.
+    let b_float = eng.add_node(&c_entry.spec, (c_entry.make)());
+    let add_wired = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(a, "value", Value::Int(5)).unwrap();
+    eng.set_param(b_float, "value", Value::Float(2.0)).unwrap();
+    eng.connect(a, "out", add_wired, "A", false).unwrap();
+    eng.connect(b_float, "out", add_wired, "B", false).unwrap();
+    assert!(matches!(eng.request(add_wired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Save and reload keeps Int(5) and Float(2.0) distinct.
+    let saved = serial::save(&eng, None).unwrap();
+    let mut loaded = Engine::new();
+    let (ids, warnings) = serial::load(&mut loaded, &saved, &catalog).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (loaded_a, loaded_unwired, loaded_b, loaded_wired) = (ids[0], ids[1], ids[2], ids[3]);
+    assert!(matches!(loaded.node(loaded_a).unwrap().params()["value"].value, Value::Int(5)));
+    assert!(matches!(loaded.node(loaded_b).unwrap().params()["value"].value, Value::Float(x) if x == 2.0));
+    assert!(matches!(loaded.node(loaded_unwired).unwrap().params()["B"].value, Value::Float(x) if x == 2.0));
+    assert!(matches!(loaded.request(loaded_unwired, "result").unwrap(), Value::Int(7)));
+    assert!(matches!(loaded.request(loaded_wired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Wired B = Int(2) with integer A gives exact integer result.
+    loaded.set_param(loaded_b, "value", Value::Int(2)).unwrap();
+    assert!(matches!(loaded.request(loaded_wired, "result").unwrap(), Value::Int(7)));
 }
