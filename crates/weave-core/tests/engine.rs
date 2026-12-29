@@ -1436,11 +1436,41 @@ fn a_failing_math_node_leaves_downstream_without_a_value() {
     let root_err = eng.node(div).unwrap().last_error().unwrap();
     assert_eq!(root_err.message, "Cannot divide by zero");
     assert!(!root_err.upstream);
-    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
     assert_eq!(eng.node(next).unwrap().state(), NodeState::Error);
     let next_err = eng.node(next).unwrap().last_error().unwrap();
     assert_eq!(next_err.message, "No value for val: \"Divide\" failed");
     assert!(next_err.upstream);
+    assert_eq!(eng.node(next).unwrap().displays()["status"], Value::str(""));
+}
+
+#[test]
+fn scalar_math_division_by_zero_clears_status_instead_of_showing_waiting_for_input() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(2));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+
+    assert_eq!(eng.request(div, "result").unwrap(), Value::Float(5.0));
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Result: 5.000000"));
+
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    let _ = eng.request(div, "result").unwrap();
+    assert!(!eng.node(div).unwrap().cache_entry("result").unwrap().valid);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(div).unwrap().last_error().unwrap().message, "Cannot divide by zero");
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+
+    eng.set_param(b, "v", Value::Int(5)).unwrap();
+    assert_eq!(eng.request(div, "result").unwrap(), Value::Float(2.0));
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Result: 2.000000"));
 }
 
 #[test]
@@ -1611,6 +1641,7 @@ fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths(
             .param("status", Role::Display, "Waiting for input")
             .param("detail", Role::Display, "")
             .param("content", Role::Display, "")
+            .param("count", Role::Display, 0_i64)
             .param("kept", Role::Display, "init");
         spec.params.iter_mut().find(|p| p.name == "kept").unwrap().persist = true;
         spec
@@ -1624,6 +1655,7 @@ fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths(
             ctx.display("status", "Shape: (3)");
             ctx.display("detail", "ok");
             ctx.display("content", "# Heading");
+            ctx.display("count", Value::Int(7));
             ctx.display("kept", "keep me");
             let x = match i.get("x") {
                 Some(Value::Int(v)) => *v,
@@ -1650,16 +1682,19 @@ fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths(
     let _ = eng.events().take_events();
     eng.run(None);
     let events = eng.events().take_events();
-    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str(""));
     assert_eq!(eng.node(n).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(n).unwrap().displays()["count"], Value::Int(0));
     assert_eq!(eng.node(n).unwrap().displays()["detail"], Value::str("Failed: bad input"));
     assert_eq!(eng.node(n).unwrap().displays()["kept"], Value::str("keep me"));
     assert!(events.contains(&Event::Display(n, "status".into())));
     assert!(events.contains(&Event::Display(n, "content".into())));
-    // Downstream blocked by upstream failure resets all its unwritten non-persisted displays.
-    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert!(events.contains(&Event::Display(n, "count".into())));
+    // Downstream blocked by upstream failure clears unwritten text displays and resets others.
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str(""));
     assert_eq!(eng.node(down).unwrap().displays()["detail"], Value::str(""));
     assert_eq!(eng.node(down).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["count"], Value::Int(0));
     assert_eq!(eng.node(down).unwrap().displays()["kept"], Value::str("keep me"));
     assert!(events.contains(&Event::Display(down, "status".into())));
 
@@ -1698,8 +1733,9 @@ fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths(
     let _ = eng2.events().take_events();
     run_live(&mut eng2, m, &tx, &rx);
     let events = eng2.events().take_events();
-    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str(""));
     assert_eq!(eng2.node(m).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng2.node(m).unwrap().displays()["count"], Value::Int(0));
     assert_eq!(eng2.node(m).unwrap().displays()["detail"], Value::str("Failed: bad input"));
     assert_eq!(eng2.node(m).unwrap().displays()["kept"], Value::str("keep me"));
     assert!(events.contains(&Event::Display(m, "status".into())));
@@ -1814,10 +1850,7 @@ fn build_failing_fanout(
     let mut prev = fail;
     for k in 0..downstream_count {
         let d = eng.add_node(
-            &NodeSpec::new("Pass")
-                .input("x", "int")
-                .output("out", "int")
-                .param("x", Role::Input, 1_i64),
+            &NodeSpec::new("Pass").input("x", "int").output("out", "int").param("x", Role::Input, 1_i64),
             Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
         );
         eng.set_title(d, &format!("D{k}")).unwrap();
@@ -2008,10 +2041,7 @@ fn failing_node_with_two_failing_inputs_and_recovery_edges() {
         })),
     );
     let det_down = eng3.add_node(
-        &NodeSpec::new("DetDown")
-            .input("x", "int")
-            .output("out", "int")
-            .param("x", Role::Input, 1_i64),
+        &NodeSpec::new("DetDown").input("x", "int").output("out", "int").param("x", Role::Input, 1_i64),
         Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
     );
     eng3.connect(det, "out", det_down, "x", true).unwrap();

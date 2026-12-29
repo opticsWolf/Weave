@@ -100,11 +100,8 @@ impl Effects {
                         d.rerun = true;
                     }
                 }
-                let cleared_failure = if clear_failure {
-                    std::mem::take(&mut d.failed_unchanged)
-                } else {
-                    false
-                };
+                let cleared_failure =
+                    if clear_failure { std::mem::take(&mut d.failed_unchanged) } else { false };
                 if !d.dirty || cleared_failure {
                     if !d.dirty {
                         d.dirty = true;
@@ -431,8 +428,10 @@ impl Effects {
     }
 
     /// Reset every non-persisted display that the current run did not write
-    /// itself back to its declared default, emitting `Event::Display` for
-    /// each one that changed.
+    /// itself: text displays become empty text (so defaults such as "Waiting
+    /// for input", "Ready" or "Idle" never appear beside an error), and all
+    /// other displays go back to their declared default. Emits
+    /// `Event::Display` for each one that changed.
     pub(super) fn reset_unwritten_displays(&mut self, topo: &mut Topology, id: NodeId) {
         let reset: Vec<String> = {
             let node = topo.n_mut(id);
@@ -441,15 +440,18 @@ impl Effects {
                 if param.role != Role::Display || param.persist || node.displays_written.contains(name) {
                     continue;
                 }
-                let default = param.default.clone();
+                let target = match &param.default {
+                    Value::Str(_) => Value::str(""),
+                    other => other.clone(),
+                };
                 let changed = match node.store.displays.get(name) {
                     Some(cur) => {
-                        std::mem::discriminant(cur) != std::mem::discriminant(&default) || *cur != default
+                        std::mem::discriminant(cur) != std::mem::discriminant(&target) || *cur != target
                     }
                     None => true,
                 };
                 if changed {
-                    node.store.displays.insert(name.clone(), default);
+                    node.store.displays.insert(name.clone(), target);
                     out.push(name.clone());
                 }
             }

@@ -184,7 +184,7 @@ fn on_finished_runs_after_a_success_only() {
     shared.lock().unwrap().fail_compute = true;
     eng.trigger(id).unwrap();
     assert!(shared.lock().unwrap().finished_seen.is_empty(), "not after a failure");
-    assert_eq!(eng.node(id).unwrap().displays()["status"], Value::str("Idle"));
+    assert_eq!(eng.node(id).unwrap().displays()["status"], Value::str(""));
     shared.lock().unwrap().fail_compute = false;
     eng.trigger(id).unwrap();
     assert_eq!(shared.lock().unwrap().finished_seen, vec![Value::Float(0.0)]);

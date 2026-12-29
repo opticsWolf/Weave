@@ -67,8 +67,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `weave-lint-rust` (WL518) now recognizes error displays inside `map_err`,
   flags error-displaying helper functions returning normal outputs, and flags
   error-text fallbacks in `unwrap_or` / `unwrap_or_else`; CI enforces WL518 as
-  an error on all built-in node crates except `weave-core` (pending task A1)
-  and now checks `weave-provider`.
+  an error on all built-in node crates and now checks `weave-provider`.
 
 ### Markdown
 

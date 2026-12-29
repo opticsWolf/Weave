@@ -161,13 +161,8 @@ jobs:
           failed=0
           for crate in crates/weave-core crates/weave-stdlib crates/weave-nodes-array crates/weave-nodes-table crates/weave-provider; do
             echo "::group::weave-lint-rust $crate"
-            flags=(--no-clippy)
-            # Remove this exception once task A1 fixes WL518 on ScalarMath and ScalarFunction in weave-core.
-            if [ "$crate" != "crates/weave-core" ]; then
-              flags+=(--deny WL518)
-            fi
             set +e
-            cargo run -q -p weave-lint-rust --bin weave-lint-rust -- "${flags[@]}" "$crate"
+            cargo run -q -p weave-lint-rust --bin weave-lint-rust -- --no-clippy --deny WL518 "$crate"
             rc=$?
             set -e
             echo "::endgroup::"
