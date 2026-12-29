@@ -1,593 +1,595 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "mean",
-        "description": "Statistic to compute along the selected axis.",
-        "kind": "choice",
-        "label": "Op",
-        "name": "op",
-        "options": [
-          {
-            "doc": "Arithmetic mean.",
-            "label": "Mean",
-            "value": "mean"
-          },
-          {
-            "doc": "Middle value of the sorted data.",
-            "label": "Median",
-            "value": "median"
-          },
-          {
-            "doc": "Population variance.",
-            "label": "Variance",
-            "value": "variance"
-          },
-          {
-            "doc": "Population standard deviation.",
-            "label": "Standard Deviation",
-            "value": "std"
-          },
-          {
-            "doc": "Smallest value.",
-            "label": "Min",
-            "value": "min"
-          },
-          {
-            "doc": "Largest value.",
-            "label": "Max",
-            "value": "max"
-          },
-          {
-            "doc": "Sum of values.",
-            "label": "Sum",
-            "value": "sum"
-          },
-          {
-            "doc": "Product of values.",
-            "label": "Product",
-            "value": "prod"
-          },
-          {
-            "doc": "Requested percentile (see the percentile control).",
-            "label": "Percentile",
-            "value": "percentile"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "datatype": "bool",
-        "debounce_ms": 0,
-        "default": true,
-        "description": "Skip NaN values instead of propagating them.",
-        "kind": "bool",
-        "label": null,
-        "name": "ignore_nan",
-        "persisted": true,
-        "role": "INTERNAL",
-        "text": "Ignore NaNs"
-      },
-      {
-        "kind": "dynamic"
-      },
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "false",
-        "description": "Keep reduced axes as length-one dimensions.",
-        "kind": "choice",
-        "label": "Keep Dims",
-        "name": "keepdims",
-        "options": [
-          {
-            "doc": "Remove the reduced axis from the result.",
-            "label": "False",
-            "value": "false"
-          },
-          {
-            "doc": "Keep the reduced axis with length one.",
-            "label": "True",
-            "value": "true"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      },
-      {
-        "datatype": "float",
-        "debounce_ms": 0,
-        "decimals": 2,
-        "default": 50.0,
-        "description": "Percentile rank (0–100) used when op is percentile.",
-        "kind": "float",
-        "label": "Percentile",
-        "maximum": 100.0,
-        "minimum": 0.0,
-        "name": "percentile",
-        "persisted": true,
-        "role": "INTERNAL",
-        "show_when": {
-          "control": "op",
-          "values": [
-            "percentile"
-          ]
-        },
-        "step": 1.0,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "datatype": "string",
-        "default": "--",
-        "description": "Last-run shape or error text shown on the node.",
-        "kind": "display",
-        "label": null,
-        "muted": true,
-        "name": "status",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "mean",
+    "description": "Statistic to compute along the selected axis.",
+    "kind": "choice",
+    "label": "Op",
+    "name": "op",
+    "options": [
+     {
+      "doc": "Arithmetic mean.",
+      "label": "Mean",
+      "value": "mean"
+     },
+     {
+      "doc": "Middle value of the sorted data.",
+      "label": "Median",
+      "value": "median"
+     },
+     {
+      "doc": "Population variance.",
+      "label": "Variance",
+      "value": "variance"
+     },
+     {
+      "doc": "Population standard deviation.",
+      "label": "Standard Deviation",
+      "value": "std"
+     },
+     {
+      "doc": "Smallest value.",
+      "label": "Min",
+      "value": "min"
+     },
+     {
+      "doc": "Largest value.",
+      "label": "Max",
+      "value": "max"
+     },
+     {
+      "doc": "Sum of values.",
+      "label": "Sum",
+      "value": "sum"
+     },
+     {
+      "doc": "Product of values.",
+      "label": "Product",
+      "value": "prod"
+     },
+     {
+      "doc": "Requested percentile (see the percentile control).",
+      "label": "Percentile",
+      "value": "percentile"
+     }
     ],
-    "examples": [
-      {
-        "facts": {
-          "ndim": 1
-        },
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "params": {
-          "axis": 0,
-          "ignore_nan": true,
-          "keepdims": "false",
-          "op": "mean",
-          "percentile": 50.0
-        },
-        "title": "Advanced Statistics — op: Mean; keepdims: False",
-        "tolerance": 1e-12
-      },
-      {
-        "facts": {
-          "ndim": 1
-        },
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "params": {
-          "axis": 0,
-          "ignore_nan": true,
-          "keepdims": "false",
-          "op": "median",
-          "percentile": 50.0
-        },
-        "title": "Advanced Statistics — op: Median; keepdims: False",
-        "tolerance": 1e-12
-      },
-      {
-        "facts": {
-          "ndim": 1
-        },
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "params": {
-          "axis": 0,
-          "ignore_nan": true,
-          "keepdims": "false",
-          "op": "min",
-          "percentile": 50.0
-        },
-        "title": "Advanced Statistics — op: Min; keepdims: False",
-        "tolerance": 1e-12
-      }
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "Skip NaN values instead of propagating them.",
+    "kind": "bool",
+    "label": null,
+    "name": "ignore_nan",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore NaNs"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "false",
+    "description": "Keep reduced axes as length-one dimensions.",
+    "kind": "choice",
+    "label": "Keep Dims",
+    "name": "keepdims",
+    "options": [
+     {
+      "doc": "Remove the reduced axis from the result.",
+      "label": "False",
+      "value": "false"
+     },
+     {
+      "doc": "Keep the reduced axis with length one.",
+      "label": "True",
+      "value": "true"
+     }
     ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "AxisStatistics",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "statistics",
-        "axis stats",
-        "aggregate",
-        "mean",
-        "std",
-        "percentile"
-      ],
-      "class": "Statistics",
-      "description": "Evaluates mean, median, variance, standard deviation, extrema, sum, product, or a percentile along the chosen axis, with optional NaN ignoring and dimension keeping.",
-      "icon": "chart-covariate",
-      "name": "Statistics by Axis",
-      "subclass": "Describe",
-      "summary": "Compute statistics along a selected axis with NaN handling.",
-      "supersedes": [],
-      "tags": [
-        "statistics",
-        "axis",
-        "nan",
-        "dimension"
-      ],
-      "title": "Statistics by Axis",
-      "version": null
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 50.0,
+    "description": "Percentile rank (0–100) used when op is percentile.",
+    "kind": "float",
+    "label": "Percentile",
+    "maximum": 100.0,
+    "minimum": 0.0,
+    "name": "percentile",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "percentile"
+     ]
     },
-    "module": "weave.plugins.numpy.nodes.statistics",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Array to summarize along the selected axis.",
-          "name": "A",
-          "required": true,
-          "type": "ndarray"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Array or scalar statistic result.",
-          "name": "result",
-          "streams": false,
-          "type": "ndarray"
-        }
-      ]
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "--",
+    "description": "Last-run shape or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:51fb86e72eea9d8ed6a308269edc705139551c5624c61cc84bfcdcc302bcfe80"
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
     },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": 1,
-          "doc": "Dimensionality of input A (at least 1).",
-          "from": "input:A",
-          "minimum": 1,
-          "name": "ndim",
-          "type": "int"
-        }
-      ],
-      "keys": [
-        "A"
-      ],
-      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
-    }
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "mean",
+     "percentile": 50.0
+    },
+    "title": "Statistics by Axis — op: Mean; keepdims: False",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "median",
+     "percentile": 50.0
+    },
+    "title": "Statistics by Axis — op: Median; keepdims: False",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "min",
+     "percentile": 50.0
+    },
+    "title": "Statistics by Axis — op: Min; keepdims: False",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "AxisStatistics",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "statistics",
+    "axis stats",
+    "aggregate",
+    "mean",
+    "std",
+    "percentile",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Evaluates mean, median, variance, standard deviation, extrema, sum, product, or a percentile along the chosen axis, with optional NaN ignoring and dimension keeping.",
+   "icon": "chart-covariate",
+   "name": "Statistics by Axis",
+   "subclass": "Describe",
+   "summary": "Compute statistics along a selected axis with NaN handling.",
+   "supersedes": [],
+   "tags": [
+    "statistics",
+    "axis",
+    "nan",
+    "dimension"
+   ],
+   "title": "Statistics by Axis",
+   "version": null
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "mean",
-        "description": "Statistic to compute over the flattened array.",
-        "kind": "choice",
-        "label": "Op",
-        "name": "op",
-        "options": [
-          {
-            "doc": "Arithmetic mean.",
-            "label": "Mean",
-            "value": "mean"
-          },
-          {
-            "doc": "Middle value of the sorted data.",
-            "label": "Median",
-            "value": "median"
-          },
-          {
-            "doc": "Population variance.",
-            "label": "Variance",
-            "value": "variance"
-          },
-          {
-            "doc": "Population standard deviation.",
-            "label": "Standard Deviation",
-            "value": "std"
-          },
-          {
-            "doc": "Smallest value.",
-            "label": "Min",
-            "value": "min"
-          },
-          {
-            "doc": "Largest value.",
-            "label": "Max",
-            "value": "max"
-          },
-          {
-            "doc": "Sum of values.",
-            "label": "Sum",
-            "value": "sum"
-          },
-          {
-            "doc": "Product of values.",
-            "label": "Product",
-            "value": "prod"
-          },
-          {
-            "doc": "Requested percentile (see the percentile control).",
-            "label": "Percentile",
-            "value": "percentile"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "datatype": "bool",
-        "debounce_ms": 0,
-        "default": true,
-        "description": "Skip NaN values instead of propagating them.",
-        "kind": "bool",
-        "label": null,
-        "name": "ignore_nan",
-        "persisted": true,
-        "role": "INTERNAL",
-        "text": "Ignore NaNs"
-      },
-      {
-        "datatype": "float",
-        "debounce_ms": 0,
-        "decimals": 2,
-        "default": 50.0,
-        "description": "Percentile rank (0–100) used when op is percentile.",
-        "kind": "float",
-        "label": "Percentile",
-        "maximum": 100.0,
-        "minimum": 0.0,
-        "name": "percentile",
-        "persisted": true,
-        "role": "INTERNAL",
-        "show_when": {
-          "control": "op",
-          "values": [
-            "percentile"
-          ]
-        },
-        "step": 1.0,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "datatype": "string",
-        "default": "--",
-        "description": "Last-run value or error text shown on the node.",
-        "kind": "display",
-        "label": null,
-        "muted": true,
-        "name": "status",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [],
-              "dtype": "float64",
-              "shape": [
-                0
-              ]
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [],
-              "dtype": "float64",
-              "shape": [
-                0
-              ]
-            }
-          }
-        },
-        "params": {
-          "ignore_nan": true,
-          "op": "max",
-          "percentile": 50.0
-        },
-        "title": "Basic Statistics — op: Max",
-        "tolerance": 1e-12
-      },
-      {
-        "facts": {},
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "params": {
-          "ignore_nan": true,
-          "op": "mean",
-          "percentile": 30.0
-        },
-        "title": "Basic Statistics — op: Mean",
-        "tolerance": 1e-12
-      },
-      {
-        "facts": {},
-        "inputs": {
-          "A": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "outputs": {
-          "result": {
-            "__array__": {
-              "data": [
-                2.5
-              ],
-              "dtype": "float64",
-              "shape": []
-            }
-          }
-        },
-        "params": {
-          "ignore_nan": true,
-          "op": "median",
-          "percentile": 30.0
-        },
-        "title": "Basic Statistics — op: Median",
-        "tolerance": 1e-12
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "BasicStatistics",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "statistics",
-        "basic stats",
-        "mean",
-        "median",
-        "std",
-        "percentile"
-      ],
-      "class": "Statistics",
-      "description": "Computes mean, median, variance, standard deviation, extrema, sum, product, or a percentile over the entire flattened array with optional NaN ignoring.",
-      "icon": "chart-covariate",
-      "name": "Basic Statistics",
-      "subclass": "Describe",
-      "summary": "Compute basic statistics over a flattened array.",
-      "supersedes": [],
-      "tags": [
-        "statistics",
-        "mean",
-        "median",
-        "nan"
-      ],
-      "title": "Basic Statistics",
-      "version": null
-    },
-    "module": "weave.plugins.numpy.nodes.statistics",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Array to reduce over all elements.",
-          "name": "A",
-          "required": true,
-          "type": "ndarray"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Scalar statistic result as an array.",
-          "name": "result",
-          "streams": false,
-          "type": "ndarray"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:949652acb03c31daafb1b6cc45376e41ec66a6e33bfa51983d763299dec8cddf"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+  "module": "weave.plugins.numpy.nodes.statistics",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Array to summarize along the selected axis.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Array or scalar statistic result.",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:51fb86e72eea9d8ed6a308269edc705139551c5624c61cc84bfcdcc302bcfe80"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "A"
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "mean",
+    "description": "Statistic to compute over the flattened array.",
+    "kind": "choice",
+    "label": "Op",
+    "name": "op",
+    "options": [
+     {
+      "doc": "Arithmetic mean.",
+      "label": "Mean",
+      "value": "mean"
+     },
+     {
+      "doc": "Middle value of the sorted data.",
+      "label": "Median",
+      "value": "median"
+     },
+     {
+      "doc": "Population variance.",
+      "label": "Variance",
+      "value": "variance"
+     },
+     {
+      "doc": "Population standard deviation.",
+      "label": "Standard Deviation",
+      "value": "std"
+     },
+     {
+      "doc": "Smallest value.",
+      "label": "Min",
+      "value": "min"
+     },
+     {
+      "doc": "Largest value.",
+      "label": "Max",
+      "value": "max"
+     },
+     {
+      "doc": "Sum of values.",
+      "label": "Sum",
+      "value": "sum"
+     },
+     {
+      "doc": "Product of values.",
+      "label": "Product",
+      "value": "prod"
+     },
+     {
+      "doc": "Requested percentile (see the percentile control).",
+      "label": "Percentile",
+      "value": "percentile"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "Skip NaN values instead of propagating them.",
+    "kind": "bool",
+    "label": null,
+    "name": "ignore_nan",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore NaNs"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 50.0,
+    "description": "Percentile rank (0–100) used when op is percentile.",
+    "kind": "float",
+    "label": "Percentile",
+    "maximum": 100.0,
+    "minimum": 0.0,
+    "name": "percentile",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "percentile"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "--",
+    "description": "Last-run value or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "max",
+     "percentile": 50.0
+    },
+    "title": "Basic Statistics — op: Max",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "mean",
+     "percentile": 30.0
+    },
+    "title": "Basic Statistics — op: Mean",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "median",
+     "percentile": 30.0
+    },
+    "title": "Basic Statistics — op: Median",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "BasicStatistics",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "statistics",
+    "basic stats",
+    "mean",
+    "median",
+    "std",
+    "percentile",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Computes mean, median, variance, standard deviation, extrema, sum, product, or a percentile over the entire flattened array with optional NaN ignoring.",
+   "icon": "chart-covariate",
+   "name": "Basic Statistics",
+   "subclass": "Describe",
+   "summary": "Compute basic statistics over a flattened array.",
+   "supersedes": [],
+   "tags": [
+    "statistics",
+    "mean",
+    "median",
+    "nan"
+   ],
+   "title": "Basic Statistics",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.statistics",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Array to reduce over all elements.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Scalar statistic result as an array.",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:949652acb03c31daafb1b6cc45376e41ec66a6e33bfa51983d763299dec8cddf"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
 ]

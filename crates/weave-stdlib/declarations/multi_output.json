@@ -1,502 +1,502 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "int",
-        "debounce_ms": 0,
-        "default": 2,
-        "description": "Number of float outputs to create (1–32).",
-        "kind": "int",
-        "label": "Count",
-        "maximum": 32,
-        "minimum": 1,
-        "name": "count",
-        "persisted": true,
-        "role": "BIDIRECTIONAL",
-        "step": 1,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "kind": "dynamic"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {
-          "count": 2
-        },
-        "inputs": {},
-        "outputs": {
-          "float_0": 1.5,
-          "float_1": -2.25
-        },
-        "params": {
-          "count": 2,
-          "internal_float_0": 1.5,
-          "internal_float_1": -2.25
-        },
-        "title": "Two float outputs",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "count": 1
-        },
-        "inputs": {},
-        "outputs": {
-          "float_0": 0.25
-        },
-        "params": {
-          "count": 1,
-          "internal_float_0": 0.25
-        },
-        "title": "One float output",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "active",
-    "format": "weave-declaration-2",
-    "kind": "MultiFloat",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "multi float",
-        "multi output",
-        "fan out",
-        "dynamic outputs",
-        "generator"
-      ],
-      "class": "Input",
-      "description": "Creates count float output ports named float_<i>, each backed by a matching internal float control.",
-      "icon": "decimal",
-      "name": "Multi Float",
-      "subclass": "Multiple",
-      "summary": "Emit a dynamic number of float outputs.",
-      "supersedes": [],
-      "tags": [
-        "dynamic",
-        "float",
-        "multi",
-        "generator"
-      ],
-      "title": "Multi Float",
-      "version": null
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of float outputs to create (1–32).",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
     },
-    "module": "weave.library.multi_output",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Number of float outputs; drives the dynamic ports and controls.",
-          "fallback": "control:count",
-          "name": "count",
-          "required": false,
-          "type": "int"
-        }
-      ],
-      "outputs": []
+    "inputs": {},
+    "outputs": {
+     "float_0": 1.5,
+     "float_1": -2.25
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+    "params": {
+     "count": 2,
+     "internal_float_0": 1.5,
+     "internal_float_1": -2.25
     },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": 2,
-          "doc": "Number of float outputs.",
-          "from": "control:count",
-          "maximum": 32,
-          "minimum": 1,
-          "name": "count",
-          "type": "int"
-        }
-      ],
-      "keys": [
-        "count"
-      ],
-      "shape_doc": "One float output port `float_<i>` and matching value control `internal_float_<i>` for each i from 0 to count - 1."
-    }
+    "title": "Two float outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "float_0": 0.25
+    },
+    "params": {
+     "count": 1,
+     "internal_float_0": 0.25
+    },
+    "title": "One float output",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "MultiFloat",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "multi float",
+    "multi output",
+    "fan out",
+    "dynamic outputs",
+    "generator"
+   ],
+   "class": "Input",
+   "description": "Creates count float output ports named float_<i>, each backed by a matching internal float control.",
+   "icon": "decimal",
+   "name": "Multi Float",
+   "subclass": "Multiple",
+   "summary": "Emit a dynamic number of float outputs.",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "float",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Float",
+   "version": null
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "int",
-        "debounce_ms": 0,
-        "default": 2,
-        "description": "Number of integer outputs to create (1–32).",
-        "kind": "int",
-        "label": "Count",
-        "maximum": 32,
-        "minimum": 1,
-        "name": "count",
-        "persisted": true,
-        "role": "BIDIRECTIONAL",
-        "step": 1,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "kind": "dynamic"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {
-          "count": 2
-        },
-        "inputs": {},
-        "outputs": {
-          "int_0": 3,
-          "int_1": -4
-        },
-        "params": {
-          "count": 2,
-          "internal_int_0": 3,
-          "internal_int_1": -4
-        },
-        "title": "Two int outputs",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "count": 1
-        },
-        "inputs": {},
-        "outputs": {
-          "int_0": 9
-        },
-        "params": {
-          "count": 1,
-          "internal_int_0": 9
-        },
-        "title": "One int output",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "active",
-    "format": "weave-declaration-2",
-    "kind": "MultiInteger",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "multi int",
-        "multi output",
-        "fan out",
-        "dynamic outputs",
-        "generator"
-      ],
-      "class": "Input",
-      "description": "Creates count int output ports named int_<i>, each backed by a matching internal int control.",
-      "icon": "number-123",
-      "name": "Multi Integer",
-      "subclass": "Multiple",
-      "summary": "Emit a dynamic number of integer outputs.",
-      "supersedes": [],
-      "tags": [
-        "dynamic",
-        "int",
-        "multi",
-        "generator"
-      ],
-      "title": "Multi Integer",
-      "version": null
-    },
-    "module": "weave.library.multi_output",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Number of integer outputs; drives the dynamic ports and controls.",
-          "fallback": "control:count",
-          "name": "count",
-          "required": false,
-          "type": "int"
-        }
-      ],
-      "outputs": []
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": 2,
-          "doc": "Number of int outputs.",
-          "from": "control:count",
-          "maximum": 32,
-          "minimum": 1,
-          "name": "count",
-          "type": "int"
-        }
-      ],
-      "keys": [
-        "count"
-      ],
-      "shape_doc": "One int output port `int_<i>` and matching value control `internal_int_<i>` for each i from 0 to count - 1."
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Number of float outputs; drives the dynamic ports and controls.",
+     "fallback": "control:count",
+     "name": "count",
+     "required": false,
+     "type": "int"
     }
+   ],
+   "outputs": []
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "int",
-        "debounce_ms": 0,
-        "default": 2,
-        "description": "Number of text outputs to create (1–32).",
-        "kind": "int",
-        "label": "Count",
-        "maximum": 32,
-        "minimum": 1,
-        "name": "count",
-        "persisted": true,
-        "role": "BIDIRECTIONAL",
-        "step": 1,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "kind": "dynamic"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {
-          "count": 2
-        },
-        "inputs": {},
-        "outputs": {
-          "text_0": "alpha",
-          "text_1": "beta"
-        },
-        "params": {
-          "count": 2,
-          "internal_text_0": "alpha",
-          "internal_text_1": "beta"
-        },
-        "title": "Two text outputs",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "count": 1
-        },
-        "inputs": {},
-        "outputs": {
-          "text_0": "solo"
-        },
-        "params": {
-          "count": 1,
-          "internal_text_0": "solo"
-        },
-        "title": "One text output",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "active",
-    "format": "weave-declaration-2",
-    "kind": "MultiText",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "multi text",
-        "multi string",
-        "multi output",
-        "fan out",
-        "dynamic outputs"
-      ],
-      "class": "Input",
-      "description": "Creates count string output ports named text_<i>, each backed by a matching internal text control.",
-      "icon": "abc",
-      "name": "Multi Text",
-      "subclass": "Multiple",
-      "summary": "Emit a dynamic number of text outputs.",
-      "supersedes": [],
-      "tags": [
-        "dynamic",
-        "string",
-        "multi",
-        "generator"
-      ],
-      "title": "Multi Text",
-      "version": null
-    },
-    "module": "weave.library.multi_output",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Number of text outputs; drives the dynamic ports and controls.",
-          "fallback": "control:count",
-          "name": "count",
-          "required": false,
-          "type": "int"
-        }
-      ],
-      "outputs": []
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": 2,
-          "doc": "Number of text outputs.",
-          "from": "control:count",
-          "maximum": 32,
-          "minimum": 1,
-          "name": "count",
-          "type": "int"
-        }
-      ],
-      "keys": [
-        "count"
-      ],
-      "shape_doc": "One string output port `text_<i>` and matching value control `internal_text_<i>` for each i from 0 to count - 1."
-    }
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "int",
-        "debounce_ms": 0,
-        "default": 2,
-        "description": "Number of boolean outputs to create (1–32).",
-        "kind": "int",
-        "label": "Count",
-        "maximum": 32,
-        "minimum": 1,
-        "name": "count",
-        "persisted": true,
-        "role": "BIDIRECTIONAL",
-        "step": 1,
-        "suffix": ""
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "kind": "dynamic"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {
-          "count": 2
-        },
-        "inputs": {},
-        "outputs": {
-          "bool_0": true,
-          "bool_1": false
-        },
-        "params": {
-          "count": 2,
-          "internal_bool_0": "true",
-          "internal_bool_1": "false"
-        },
-        "title": "Two bool outputs",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "count": 1
-        },
-        "inputs": {},
-        "outputs": {
-          "bool_0": true
-        },
-        "params": {
-          "count": 1,
-          "internal_bool_0": "true"
-        },
-        "title": "One bool output",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "active",
-    "format": "weave-declaration-2",
-    "kind": "MultiBoolean",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "multi bool",
-        "multi boolean",
-        "multi output",
-        "fan out",
-        "dynamic outputs"
-      ],
-      "class": "Input",
-      "description": "Creates count bool output ports named bool_<i>, each backed by a matching true/false choice control.",
-      "icon": "number-10",
-      "name": "Multi Boolean",
-      "subclass": "Multiple",
-      "summary": "Emit a dynamic number of boolean outputs.",
-      "supersedes": [],
-      "tags": [
-        "dynamic",
-        "bool",
-        "multi",
-        "generator"
-      ],
-      "title": "Multi Boolean",
-      "version": null
-    },
-    "module": "weave.library.multi_output",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Number of boolean outputs; drives the dynamic ports and controls.",
-          "fallback": "control:count",
-          "name": "count",
-          "required": false,
-          "type": "int"
-        }
-      ],
-      "outputs": []
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": 2,
-          "doc": "Number of bool outputs.",
-          "from": "control:count",
-          "maximum": 32,
-          "minimum": 1,
-          "name": "count",
-          "type": "int"
-        }
-      ],
-      "keys": [
-        "count"
-      ],
-      "shape_doc": "One bool output port `bool_<i>` and matching true/false choice control `internal_bool_<i>` for each i from 0 to count - 1."
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of float outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
     }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One float output port `float_<i>` and matching value control `internal_float_<i>` for each i from 0 to count - 1."
   }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of integer outputs to create (1–32).",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "int_0": 3,
+     "int_1": -4
+    },
+    "params": {
+     "count": 2,
+     "internal_int_0": 3,
+     "internal_int_1": -4
+    },
+    "title": "Two int outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "int_0": 9
+    },
+    "params": {
+     "count": 1,
+     "internal_int_0": 9
+    },
+    "title": "One int output",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "MultiInteger",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "multi int",
+    "multi output",
+    "fan out",
+    "dynamic outputs",
+    "generator"
+   ],
+   "class": "Input",
+   "description": "Creates count int output ports named int_<i>, each backed by a matching internal int control.",
+   "icon": "number-123",
+   "name": "Multi Integer",
+   "subclass": "Multiple",
+   "summary": "Emit a dynamic number of integer outputs.",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "int",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Integer",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Number of integer outputs; drives the dynamic ports and controls.",
+     "fallback": "control:count",
+     "name": "count",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": []
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of int outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One int output port `int_<i>` and matching value control `internal_int_<i>` for each i from 0 to count - 1."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of text outputs to create (1–32).",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "text_0": "alpha",
+     "text_1": "beta"
+    },
+    "params": {
+     "count": 2,
+     "internal_text_0": "alpha",
+     "internal_text_1": "beta"
+    },
+    "title": "Two text outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "text_0": "solo"
+    },
+    "params": {
+     "count": 1,
+     "internal_text_0": "solo"
+    },
+    "title": "One text output",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "MultiText",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "multi text",
+    "multi string",
+    "multi output",
+    "fan out",
+    "dynamic outputs"
+   ],
+   "class": "Input",
+   "description": "Creates count string output ports named text_<i>, each backed by a matching internal text control.",
+   "icon": "abc",
+   "name": "Multi Text",
+   "subclass": "Multiple",
+   "summary": "Emit a dynamic number of text outputs.",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "string",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Text",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Number of text outputs; drives the dynamic ports and controls.",
+     "fallback": "control:count",
+     "name": "count",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": []
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of text outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One string output port `text_<i>` and matching value control `internal_text_<i>` for each i from 0 to count - 1."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of boolean outputs to create (1–32).",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "bool_0": true,
+     "bool_1": false
+    },
+    "params": {
+     "count": 2,
+     "internal_bool_0": "true",
+     "internal_bool_1": "false"
+    },
+    "title": "Two bool outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "bool_0": true
+    },
+    "params": {
+     "count": 1,
+     "internal_bool_0": "true"
+    },
+    "title": "One bool output",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "MultiBoolean",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "multi bool",
+    "multi boolean",
+    "multi output",
+    "fan out",
+    "dynamic outputs"
+   ],
+   "class": "Input",
+   "description": "Creates count bool output ports named bool_<i>, each backed by a matching true/false choice control.",
+   "icon": "number-10",
+   "name": "Multi Boolean",
+   "subclass": "Multiple",
+   "summary": "Emit a dynamic number of boolean outputs.",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "bool",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Boolean",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Number of boolean outputs; drives the dynamic ports and controls.",
+     "fallback": "control:count",
+     "name": "count",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": []
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of bool outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One bool output port `bool_<i>` and matching true/false choice control `internal_bool_<i>` for each i from 0 to count - 1."
+  }
+ }
 ]

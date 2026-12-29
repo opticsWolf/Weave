@@ -1,449 +1,449 @@
 [
-  {
-    "capabilities": [],
-    "controls": [],
-    "examples": [
-      {
-        "facts": {
-          "language": "rust"
-        },
-        "inputs": {
-          "code": "fn main() {}",
-          "language": "rust"
-        },
-        "outputs": {
-          "code": "fn main() {}",
-          "language": "rust"
-        },
-        "params": {},
-        "title": "Display Rust code",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "language": "python"
-        },
-        "inputs": {
-          "code": "x = 1",
-          "language": "python"
-        },
-        "outputs": {
-          "code": "x = 1",
-          "language": "python"
-        },
-        "params": {},
-        "title": "Display Python code",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "CodeDisplay",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "code display",
-        "syntax highlight",
-        "view code",
-        "source viewer"
-      ],
-      "class": "Text",
-      "description": "Passes code and its language through while rendering a syntax-highlighted code display.",
-      "icon": "code",
-      "name": "Code Display",
-      "subclass": "Code",
-      "summary": "Display code with syntax highlighting.",
-      "supersedes": [],
-      "tags": [
-        "code",
-        "syntax",
-        "display",
-        "threaded"
-      ],
-      "title": "Code Display",
-      "version": null
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "rust"
     },
-    "module": "weave.library.code.nodes.code",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Source code text to display.",
-          "name": "code",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier used for syntax highlighting (for example rust or python).",
-          "name": "language",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Code text passed through unchanged.",
-          "name": "code",
-          "streams": false,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier passed through unchanged.",
-          "name": "language",
-          "streams": false,
-          "type": "string"
-        }
-      ]
+    "inputs": {
+     "code": "fn main() {}",
+     "language": "rust"
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:ca8e27b0e33614e492fa9c81aa2246c79f00227bfdde01432ae97123317255b1"
+    "outputs": {
+     "code": "fn main() {}",
+     "language": "rust"
     },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": "python",
-          "doc": "Resolved source language of the code control.",
-          "from": "input:language",
-          "name": "language",
-          "type": "string"
-        }
-      ],
-      "keys": [
-        "language"
-      ],
-      "shape_doc": "The `language` fact sets the language of the code display for rendered_code."
-    }
+    "params": {},
+    "title": "Display Rust code",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "outputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "params": {},
+    "title": "Display Python code",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CodeDisplay",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "code display",
+    "syntax highlight",
+    "view code",
+    "source viewer"
+   ],
+   "class": "Text",
+   "description": "Passes code and its language through while rendering a syntax-highlighted code display.",
+   "icon": "code",
+   "name": "Code Display",
+   "subclass": "Code",
+   "summary": "Display code with syntax highlighting.",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "syntax",
+    "display",
+    "threaded"
+   ],
+   "title": "Code Display",
+   "version": null
   },
-  {
-    "capabilities": [],
-    "controls": [],
-    "examples": [
-      {
-        "facts": {
-          "language": "python"
-        },
-        "inputs": {
-          "language": "python"
-        },
-        "outputs": {
-          "code": "x = 1",
-          "language": "python"
-        },
-        "params": {
-          "internal_code": "x = 1"
-        },
-        "title": "Emit Python source from the editor",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "language": "rust"
-        },
-        "inputs": {
-          "language": "rust"
-        },
-        "outputs": {
-          "code": "fn main() {}",
-          "language": "rust"
-        },
-        "params": {
-          "internal_code": "fn main() {}"
-        },
-        "title": "Emit Rust source from the editor",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "CodeInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "code input",
-        "source editor",
-        "code editor",
-        "write code"
-      ],
-      "class": "Text",
-      "description": "Provides an editable, syntax-highlighted code editor and emits its code and language.",
-      "icon": "code",
-      "name": "Code Input",
-      "subclass": "Code",
-      "summary": "Edit and emit source code.",
-      "supersedes": [],
-      "tags": [
-        "code",
-        "edit",
-        "source",
-        "input"
-      ],
-      "title": "Code Input",
-      "version": null
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Source code text to display.",
+     "name": "code",
+     "required": true,
+     "type": "string"
     },
-    "module": "weave.library.code.nodes.code",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Language identifier selecting the editor syntax.",
-          "name": "language",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Source code currently in the editor.",
-          "name": "code",
-          "streams": false,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier for the editor and code.",
-          "name": "language",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:32d2773f21c8199a44401110fb832e4ea452c3409cc977fcb45176b393af24fb"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": "python",
-          "doc": "Resolved source language of the code control.",
-          "from": "input:language",
-          "name": "language",
-          "type": "string"
-        }
-      ],
-      "keys": [
-        "language"
-      ],
-      "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
+    {
+     "description": "Language identifier used for syntax highlighting (for example rust or python).",
+     "name": "language",
+     "required": true,
+     "type": "string"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Code text passed through unchanged.",
+     "name": "code",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier passed through unchanged.",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
   },
-  {
-    "capabilities": [],
-    "controls": [],
-    "examples": [
-      {
-        "facts": {
-          "language": "python"
-        },
-        "inputs": {
-          "code_in": "x = 2\n",
-          "language": "python"
-        },
-        "outputs": {
-          "code_out": "x = 2\n",
-          "language": "python"
-        },
-        "params": {
-          "internal_code": "x = 1\n"
-        },
-        "title": "Upstream code overwrites the local editor",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "CodeEdit",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "code edit",
-        "edit code",
-        "overwrite code",
-        "code override"
-      ],
-      "class": "Text",
-      "description": "Shows an editable code field, but connecting code_in overwrites the local code and emits the upstream content on code_out.",
-      "icon": "code",
-      "name": "Code Edit",
-      "subclass": "Code",
-      "summary": "Edit code with upstream content overwriting the local editor.",
-      "supersedes": [],
-      "tags": [
-        "code",
-        "edit",
-        "input",
-        "overwrite"
-      ],
-      "title": "Code Edit",
-      "version": null
-    },
-    "module": "weave.library.code.nodes.code",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Upstream code that replaces the local editor content when connected.",
-          "name": "code_in",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier used for the editor and output.",
-          "name": "language",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Code emitted after applying upstream or local content.",
-          "name": "code_out",
-          "streams": false,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier passed through.",
-          "name": "language",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:856f42573d720801bd0f67e8e3a735ec3b4abe58515cfe78a4e5fd81c773e2ac"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": "python",
-          "doc": "Resolved source language of the code control.",
-          "from": "input:language",
-          "name": "language",
-          "type": "string"
-        }
-      ],
-      "keys": [
-        "language"
-      ],
-      "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
-    }
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:ca8e27b0e33614e492fa9c81aa2246c79f00227bfdde01432ae97123317255b1"
   },
-  {
-    "capabilities": [],
-    "controls": [],
-    "examples": [
-      {
-        "facts": {
-          "language": "rust"
-        },
-        "inputs": {
-          "language": "rust",
-          "new": "let a = 2;\n",
-          "old": "let a = 1;\n"
-        },
-        "outputs": {
-          "diff": "--- before\n+++ after\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;",
-          "language": "rust"
-        },
-        "params": {},
-        "title": "Unified diff of one changed Rust line",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "CodeDiff",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "code diff",
-        "diff",
-        "compare code",
-        "unified diff",
-        "changes"
-      ],
-      "class": "Text",
-      "description": "Compares old and new text and outputs a unified diff, rendered with the selected language highlighting.",
-      "icon": "code",
-      "name": "Code Diff",
-      "subclass": "Code",
-      "summary": "Compute and display a unified diff of two strings.",
-      "supersedes": [],
-      "tags": [
-        "code",
-        "diff",
-        "compare",
-        "display",
-        "threaded"
-      ],
-      "title": "Code Diff",
-      "version": null
-    },
-    "module": "weave.library.code.nodes.code",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Original text to compare from.",
-          "name": "old",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "description": "Updated text to compare against old.",
-          "name": "new",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier used to highlight the diff.",
-          "name": "language",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Unified diff text between old and new.",
-          "name": "diff",
-          "streams": false,
-          "type": "string"
-        },
-        {
-          "description": "Language identifier passed through for display.",
-          "name": "language",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:918f3a5e55a2c584dce5393dc8508269ad218610e06c08fe8caec388e690ee76"
-    },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": "python",
-          "doc": "Resolved source language of the code control.",
-          "from": "input:language",
-          "name": "language",
-          "type": "string"
-        }
-      ],
-      "keys": [
-        "language"
-      ],
-      "shape_doc": "The `language` fact sets the language of the diff display for rendered_diff."
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
     }
+   ],
+   "keys": [
+    "language"
+   ],
+   "shape_doc": "The `language` fact sets the language of the code display for rendered_code."
   }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "language": "python"
+    },
+    "outputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "params": {
+     "internal_code": "x = 1"
+    },
+    "title": "Emit Python source from the editor",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "language": "rust"
+    },
+    "inputs": {
+     "language": "rust"
+    },
+    "outputs": {
+     "code": "fn main() {}",
+     "language": "rust"
+    },
+    "params": {
+     "internal_code": "fn main() {}"
+    },
+    "title": "Emit Rust source from the editor",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CodeInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "code input",
+    "source editor",
+    "code editor",
+    "write code"
+   ],
+   "class": "Text",
+   "description": "Provides an editable, syntax-highlighted code editor and emits its code and language.",
+   "icon": "code",
+   "name": "Code Input",
+   "subclass": "Code",
+   "summary": "Edit and emit source code.",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "edit",
+    "source",
+    "input"
+   ],
+   "title": "Code Input",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Language identifier selecting the editor syntax.",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Source code currently in the editor.",
+     "name": "code",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier for the editor and code.",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:32d2773f21c8199a44401110fb832e4ea452c3409cc977fcb45176b393af24fb"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
+   "keys": [
+    "language"
+   ],
+   "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "code_in": "x = 2\n",
+     "language": "python"
+    },
+    "outputs": {
+     "code_out": "x = 2\n",
+     "language": "python"
+    },
+    "params": {
+     "internal_code": "x = 1\n"
+    },
+    "title": "Upstream code overwrites the local editor",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CodeEdit",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "code edit",
+    "edit code",
+    "overwrite code",
+    "code override"
+   ],
+   "class": "Text",
+   "description": "Shows an editable code field, but connecting code_in overwrites the local code and emits the upstream content on code_out.",
+   "icon": "code",
+   "name": "Code Edit",
+   "subclass": "Code",
+   "summary": "Edit code with upstream content overwriting the local editor.",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "edit",
+    "input",
+    "overwrite"
+   ],
+   "title": "Code Edit",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Upstream code that replaces the local editor content when connected.",
+     "name": "code_in",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier used for the editor and output.",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Code emitted after applying upstream or local content.",
+     "name": "code_out",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier passed through.",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:856f42573d720801bd0f67e8e3a735ec3b4abe58515cfe78a4e5fd81c773e2ac"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
+   "keys": [
+    "language"
+   ],
+   "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "rust"
+    },
+    "inputs": {
+     "language": "rust",
+     "new": "let a = 2;\n",
+     "old": "let a = 1;\n"
+    },
+    "outputs": {
+     "diff": "--- before\n+++ after\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;",
+     "language": "rust"
+    },
+    "params": {},
+    "title": "Unified diff of one changed Rust line",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CodeDiff",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "code diff",
+    "diff",
+    "compare code",
+    "unified diff",
+    "changes"
+   ],
+   "class": "Text",
+   "description": "Compares old and new text and outputs a unified diff, rendered with the selected language highlighting.",
+   "icon": "code",
+   "name": "Code Diff",
+   "subclass": "Code",
+   "summary": "Compute and display a unified diff of two strings.",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "diff",
+    "compare",
+    "display",
+    "threaded"
+   ],
+   "title": "Code Diff",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Original text to compare from.",
+     "name": "old",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Updated text to compare against old.",
+     "name": "new",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier used to highlight the diff.",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Unified diff text between old and new.",
+     "name": "diff",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Language identifier passed through for display.",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:918f3a5e55a2c584dce5393dc8508269ad218610e06c08fe8caec388e690ee76"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
+   "keys": [
+    "language"
+   ],
+   "shape_doc": "The `language` fact sets the language of the diff display for rendered_diff."
+  }
+ }
 ]

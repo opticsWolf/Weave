@@ -1,94 +1,94 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "list",
-        "debounce_ms": 0,
-        "default": [],
-        "description": "Per-path decisions applied within the incoming grant.",
-        "kind": "permission_tree",
-        "label": "Access",
-        "name": "ui_state",
-        "persisted": true,
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "permissions": null,
-          "selected_paths": []
-        },
-        "params": {},
-        "title": "Missing permissions give none and no selected paths",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "LimitPermissions",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "permissions",
-        "downselect",
-        "file access",
-        "sandbox",
-        "permission tree"
-      ],
-      "class": "File",
-      "description": "Takes an incoming file-permission structure and lets you keep, downgrade to read, or block each path. It never grants more than the incoming ceiling.",
-      "icon": "switch-2",
-      "name": "Limit Permissions",
-      "subclass": "Access",
-      "summary": "Narrow file permissions along a path tree.",
-      "supersedes": [],
-      "tags": [
-        "files",
-        "permissions",
-        "sandbox",
-        "downselect"
-      ],
-      "title": "Limit Permissions",
-      "version": null
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "list",
+    "debounce_ms": 0,
+    "default": [],
+    "description": "Per-path decisions applied within the incoming grant.",
+    "kind": "permission_tree",
+    "label": "Access",
+    "name": "ui_state",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "permissions": null,
+     "selected_paths": []
     },
-    "module": "weave.library.file_permission.nodes.file_permission",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Incoming file-permission structure to narrow.",
-          "name": "permissions",
-          "required": true,
-          "type": "file_permissions"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Narrowed permission structure with updated entries.",
-          "name": "permissions",
-          "streams": false,
-          "type": "file_permissions"
-        },
-        {
-          "description": "Paths whose resulting access is not blocked.",
-          "name": "selected_paths",
-          "streams": false,
-          "type": "list"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:bc437865953577c52750e68f23a4da8bc8c89ee647658e89eda105083884e832"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+    "params": {},
+    "title": "Missing permissions give none and no selected paths",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "LimitPermissions",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "permissions",
+    "downselect",
+    "file access",
+    "sandbox",
+    "permission tree"
+   ],
+   "class": "File",
+   "description": "Takes an incoming file-permission structure and lets you keep, downgrade to read, or block each path. It never grants more than the incoming ceiling.",
+   "icon": "switch-2",
+   "name": "Limit Permissions",
+   "subclass": "Access",
+   "summary": "Narrow file permissions along a path tree.",
+   "supersedes": [],
+   "tags": [
+    "files",
+    "permissions",
+    "sandbox",
+    "downselect"
+   ],
+   "title": "Limit Permissions",
+   "version": null
+  },
+  "module": "weave.library.file_permission.nodes.file_permission",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Incoming file-permission structure to narrow.",
+     "name": "permissions",
+     "required": true,
+     "type": "file_permissions"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Narrowed permission structure with updated entries.",
+     "name": "permissions",
+     "streams": false,
+     "type": "file_permissions"
+    },
+    {
+     "description": "Paths whose resulting access is not blocked.",
+     "name": "selected_paths",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:bc437865953577c52750e68f23a4da8bc8c89ee647658e89eda105083884e832"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
   }
+ }
 ]

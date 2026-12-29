@@ -931,7 +931,7 @@ browser synced a tree it did not forward.
   `bounded_only` (§14.1).
 
 The shipped tree is clean of all four: six library and silk buttons got
-icons (`Rescan` joined both label maps), `NumpyANOVANode`'s inputs are
+icons (`Rescan` joined both label maps), `OneWayAnova`'s inputs are
 `A`–`D` like its siblings', and the swatch tool's splitter carries a `noqa`.
 
 ---

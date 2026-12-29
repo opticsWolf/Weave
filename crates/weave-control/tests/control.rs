@@ -3534,6 +3534,8 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     // and offset page after total is counted.
     let found = ok(&mut c, &mut s, "graph.kinds", json!({"query": "ndarray"}));
     assert!(found["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "ArrayMath"));
+    let by_alias = ok(&mut c, &mut s, "graph.kinds", json!({"query": "numpy"}));
+    assert!(by_alias["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "ArrayMath"));
     let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
     assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
     let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "arRay"}));

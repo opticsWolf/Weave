@@ -1,157 +1,157 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "floor",
-        "description": "Rounding or truncation rule applied to val.",
-        "kind": "choice",
-        "label": "Method",
-        "name": "method",
-        "options": [
-          {
-            "doc": "Largest integer less than or equal to val.",
-            "label": "Floor (⌊x⌋)",
-            "value": "floor"
-          },
-          {
-            "doc": "Smallest integer greater than or equal to val.",
-            "label": "Ceil (⌈x⌉)",
-            "value": "ceil"
-          },
-          {
-            "doc": "Nearest integer, rounding ties to even as Python does.",
-            "label": "Round (nearest)",
-            "value": "round"
-          },
-          {
-            "doc": "Discard the fractional part toward zero.",
-            "label": "Truncate (→0)",
-            "value": "trunc"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      },
-      {
-        "kind": "separator"
-      },
-      {
-        "datatype": "string",
-        "default": "Waiting for input",
-        "description": "Current conversion status or error text.",
-        "kind": "display",
-        "label": null,
-        "muted": true,
-        "name": "status",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "floor",
+    "description": "Rounding or truncation rule applied to val.",
+    "kind": "choice",
+    "label": "Method",
+    "name": "method",
+    "options": [
+     {
+      "doc": "Largest integer less than or equal to val.",
+      "label": "Floor (⌊x⌋)",
+      "value": "floor"
+     },
+     {
+      "doc": "Smallest integer greater than or equal to val.",
+      "label": "Ceil (⌈x⌉)",
+      "value": "ceil"
+     },
+     {
+      "doc": "Nearest integer, rounding ties to even.",
+      "label": "Round (nearest)",
+      "value": "round"
+     },
+     {
+      "doc": "Discard the fractional part toward zero.",
+      "label": "Truncate (→0)",
+      "value": "trunc"
+     }
     ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {
-          "val": 2.7
-        },
-        "outputs": {
-          "result": 2
-        },
-        "params": {
-          "method": "floor"
-        },
-        "title": "Floor 2.7",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {
-          "val": 2.1
-        },
-        "outputs": {
-          "result": 3
-        },
-        "params": {
-          "method": "ceil"
-        },
-        "title": "Ceil 2.1",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {
-          "val": 2.5
-        },
-        "outputs": {
-          "result": 2
-        },
-        "params": {
-          "method": "round"
-        },
-        "title": "Round 2.5 to even",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "FloatToInteger",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "float to int",
-        "convert",
-        "round",
-        "floor",
-        "ceil",
-        "truncate"
-      ],
-      "class": "Math",
-      "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the float input val.",
-      "icon": "number-123",
-      "name": "Float to Integer",
-      "subclass": "Convert",
-      "summary": "Convert a float to an integer with a rounding rule.",
-      "supersedes": [],
-      "tags": [
-        "convert",
-        "float",
-        "int",
-        "math",
-        "round"
-      ],
-      "title": "Float to Integer",
-      "version": null
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for input",
+    "description": "Current conversion status or error text.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.7
     },
-    "module": "weave.library.basic_converter",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Floating-point value to convert.",
-          "name": "val",
-          "required": true,
-          "type": "float"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Integer result of the selected conversion.",
-          "name": "result",
-          "streams": false,
-          "type": "int"
-        }
-      ]
+    "outputs": {
+     "result": 2
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b"
+    "params": {
+     "method": "floor"
     },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+    "title": "Floor 2.7",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.1
+    },
+    "outputs": {
+     "result": 3
+    },
+    "params": {
+     "method": "ceil"
+    },
+    "title": "Ceil 2.1",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.5
+    },
+    "outputs": {
+     "result": 2
+    },
+    "params": {
+     "method": "round"
+    },
+    "title": "Round 2.5 to even",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FloatToInteger",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "float to int",
+    "convert",
+    "round",
+    "floor",
+    "ceil",
+    "truncate"
+   ],
+   "class": "Math",
+   "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the float input val.",
+   "icon": "number-123",
+   "name": "Float to Integer",
+   "subclass": "Convert",
+   "summary": "Convert a float to an integer with a rounding rule.",
+   "supersedes": [],
+   "tags": [
+    "convert",
+    "float",
+    "int",
+    "math",
+    "round"
+   ],
+   "title": "Float to Integer",
+   "version": null
+  },
+  "module": "weave.library.basic_converter",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Floating-point value to convert.",
+     "name": "val",
+     "required": true,
+     "type": "float"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Integer result of the selected conversion.",
+     "name": "result",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
   }
+ }
 ]

@@ -1,269 +1,269 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "default": "*Waiting for Markdown data...*",
-        "description": "Preview of the rendered Markdown as HTML.",
-        "format": "markdown",
-        "kind": "display",
-        "label": null,
-        "muted": true,
-        "name": "rendered_html",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {
-          "markdown": "# Hi"
-        },
-        "outputs": {
-          "html": "<h1>Hi</h1>"
-        },
-        "params": {},
-        "title": "Render a heading to HTML",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "MarkdownDisplay",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "markdown",
-        "md",
-        "html",
-        "render markdown",
-        "display"
-      ],
-      "class": "Text",
-      "description": "Converts Markdown input to HTML, emitting the HTML and showing a rendered preview.",
-      "icon": "markdown",
-      "name": "Markdown Display",
-      "subclass": "Markdown",
-      "summary": "Render Markdown text as HTML.",
-      "supersedes": [],
-      "tags": [
-        "markdown",
-        "html",
-        "display",
-        "threaded"
-      ],
-      "title": "Markdown Display",
-      "version": null
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "*Waiting for Markdown data...*",
+    "description": "Preview of the rendered Markdown as HTML.",
+    "format": "markdown",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "rendered_html",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "markdown": "# Hi"
     },
-    "module": "weave.library.markdown",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Markdown source text to render.",
-          "name": "markdown",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Rendered HTML string.",
-          "name": "html",
-          "streams": false,
-          "type": "string"
-        }
-      ]
+    "outputs": {
+     "html": "<h1>Hi</h1>"
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:77200b07ef53b767ed9934118a76fca25504bb6bdccdc1a5d5846d5add82b135"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+    "params": {},
+    "title": "Render a heading to HTML",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "MarkdownDisplay",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "markdown",
+    "md",
+    "html",
+    "render markdown",
+    "display"
+   ],
+   "class": "Text",
+   "description": "Converts Markdown input to HTML, emitting the HTML and showing a rendered preview.",
+   "icon": "markdown",
+   "name": "Markdown Display",
+   "subclass": "Markdown",
+   "summary": "Render Markdown text as HTML.",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "html",
+    "display",
+    "threaded"
+   ],
+   "title": "Markdown Display",
+   "version": null
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 100,
-        "default": "",
-        "description": "Markdown source edited in the node.",
-        "kind": "markdown",
-        "label": null,
-        "name": "internal_markdown",
-        "persisted": true,
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "markdown": "# Hi"
-        },
-        "params": {
-          "internal_markdown": "# Hi"
-        },
-        "title": "Emit Markdown from the editor",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "markdown": "plain text"
-        },
-        "params": {
-          "internal_markdown": "plain text"
-        },
-        "title": "Emit plain text from the editor",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "MarkdownInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "markdown input",
-        "md editor",
-        "markdown source",
-        "text input"
-      ],
-      "class": "Text",
-      "description": "Provides a Markdown editor control whose contents are emitted on the markdown output.",
-      "icon": "markdown",
-      "name": "Markdown Input",
-      "subclass": "Markdown",
-      "summary": "Edit and emit Markdown text.",
-      "supersedes": [],
-      "tags": [
-        "markdown",
-        "edit",
-        "source",
-        "input"
-      ],
-      "title": "Markdown Input",
-      "version": null
-    },
-    "module": "weave.library.markdown",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "Markdown text from the editor.",
-          "name": "markdown",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:ac6271f3b858b460d39b06cfe1ae8e74b2a62a7b1b8b63ee7779efaa30f3393c"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Markdown source text to render.",
+     "name": "markdown",
+     "required": true,
+     "type": "string"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Rendered HTML string.",
+     "name": "html",
+     "streams": false,
+     "type": "string"
+    }
+   ]
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 100,
-        "default": "",
-        "description": "Editable local Markdown used when no upstream text is connected.",
-        "kind": "markdown",
-        "label": null,
-        "name": "internal_markdown",
-        "persisted": true,
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {
-          "markdown_in": "# Upstream"
-        },
-        "outputs": {
-          "markdown_out": "# Upstream"
-        },
-        "params": {
-          "internal_markdown": "# Local"
-        },
-        "title": "Upstream Markdown overwrites the local text",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "MarkdownEdit",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "markdown edit",
-        "edit markdown",
-        "overwrite markdown",
-        "markdown override"
-      ],
-      "class": "Text",
-      "description": "Shows an editable Markdown field; connecting markdown_in overwrites the local text and emits the resulting Markdown on markdown_out.",
-      "icon": "markdown",
-      "name": "Markdown Edit",
-      "subclass": "Markdown",
-      "summary": "Edit Markdown with upstream overwrite.",
-      "supersedes": [],
-      "tags": [
-        "markdown",
-        "edit",
-        "input",
-        "overwrite"
-      ],
-      "title": "Markdown Edit",
-      "version": null
-    },
-    "module": "weave.library.markdown",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Upstream Markdown that overwrites the local editor content.",
-          "name": "markdown_in",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Markdown emitted after applying upstream or local text.",
-          "name": "markdown_out",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:404f94fd9c4514ecb3ebae1b002774d8cbc8ca8f3c4d3f32398e00eca5c4832d"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:77200b07ef53b767ed9934118a76fca25504bb6bdccdc1a5d5846d5add82b135"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
   }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 100,
+    "default": "",
+    "description": "Markdown source edited in the node.",
+    "kind": "markdown",
+    "label": null,
+    "name": "internal_markdown",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "markdown": "# Hi"
+    },
+    "params": {
+     "internal_markdown": "# Hi"
+    },
+    "title": "Emit Markdown from the editor",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "markdown": "plain text"
+    },
+    "params": {
+     "internal_markdown": "plain text"
+    },
+    "title": "Emit plain text from the editor",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "MarkdownInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "markdown input",
+    "md editor",
+    "markdown source",
+    "text input"
+   ],
+   "class": "Text",
+   "description": "Provides a Markdown editor control whose contents are emitted on the markdown output.",
+   "icon": "markdown",
+   "name": "Markdown Input",
+   "subclass": "Markdown",
+   "summary": "Edit and emit Markdown text.",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "edit",
+    "source",
+    "input"
+   ],
+   "title": "Markdown Input",
+   "version": null
+  },
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "Markdown text from the editor.",
+     "name": "markdown",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:ac6271f3b858b460d39b06cfe1ae8e74b2a62a7b1b8b63ee7779efaa30f3393c"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 100,
+    "default": "",
+    "description": "Editable local Markdown used when no upstream text is connected.",
+    "kind": "markdown",
+    "label": null,
+    "name": "internal_markdown",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "markdown_in": "# Upstream"
+    },
+    "outputs": {
+     "markdown_out": "# Upstream"
+    },
+    "params": {
+     "internal_markdown": "# Local"
+    },
+    "title": "Upstream Markdown overwrites the local text",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "MarkdownEdit",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "markdown edit",
+    "edit markdown",
+    "overwrite markdown",
+    "markdown override"
+   ],
+   "class": "Text",
+   "description": "Shows an editable Markdown field; connecting markdown_in overwrites the local text and emits the resulting Markdown on markdown_out.",
+   "icon": "markdown",
+   "name": "Markdown Edit",
+   "subclass": "Markdown",
+   "summary": "Edit Markdown with upstream overwrite.",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "edit",
+    "input",
+    "overwrite"
+   ],
+   "title": "Markdown Edit",
+   "version": null
+  },
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Upstream Markdown that overwrites the local editor content.",
+     "name": "markdown_in",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Markdown emitted after applying upstream or local text.",
+     "name": "markdown_out",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:404f94fd9c4514ecb3ebae1b002774d8cbc8ca8f3c4d3f32398e00eca5c4832d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
 ]

@@ -1,156 +1,156 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "join",
-        "description": "Path operation that selects the node's input and output ports.",
-        "kind": "choice",
-        "label": "Operation",
-        "name": "mode",
-        "options": [
-          {
-            "doc": "Join folder and filename into path_out.",
-            "label": "Join",
-            "value": "join"
-          },
-          {
-            "doc": "Split path_in into folder_out and filename_out.",
-            "label": "Split",
-            "value": "split"
-          },
-          {
-            "doc": "Parse path_in into filename_out, stem, and extension.",
-            "label": "Resolve Name",
-            "value": "resolve_name"
-          },
-          {
-            "doc": "Resolve path_in into an absolute path_out.",
-            "label": "Resolve Absolute",
-            "value": "resolve_absolute"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      }
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "join",
+    "description": "Path operation that selects the node's input and output ports.",
+    "kind": "choice",
+    "label": "Operation",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Join folder and filename into path_out.",
+      "label": "Join",
+      "value": "join"
+     },
+     {
+      "doc": "Split path_in into folder_out and filename_out.",
+      "label": "Split",
+      "value": "split"
+     },
+     {
+      "doc": "Parse path_in into filename_out, stem, and extension.",
+      "label": "Resolve Name",
+      "value": "resolve_name"
+     },
+     {
+      "doc": "Resolve path_in into an absolute path_out.",
+      "label": "Resolve Absolute",
+      "value": "resolve_absolute"
+     }
     ],
-    "examples": [
-      {
-        "facts": {
-          "mode": "split"
-        },
-        "inputs": {
-          "path_in": "a/b.txt"
-        },
-        "outputs": {
-          "filename_out": "b.txt",
-          "folder_out": "a"
-        },
-        "params": {
-          "mode": "split"
-        },
-        "title": "Split a relative path",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "mode": "resolve_name"
-        },
-        "inputs": {
-          "path_in": "a/b.txt"
-        },
-        "outputs": {
-          "extension": ".txt",
-          "filename_out": "b.txt",
-          "stem": "b"
-        },
-        "params": {
-          "mode": "resolve_name"
-        },
-        "title": "Resolve the name of a relative path",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {
-          "mode": "join"
-        },
-        "inputs": {
-          "filename": "",
-          "folder": "folder"
-        },
-        "outputs": {
-          "path_out": null
-        },
-        "params": {
-          "mode": "join"
-        },
-        "title": "Join with an empty filename gives none",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "active",
-    "format": "weave-declaration-2",
-    "kind": "PathOperations",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "path",
-        "path ops",
-        "join path",
-        "split path",
-        "resolve path"
-      ],
-      "class": "File",
-      "description": "The `mode` control changes the node's ports: join folder and filename, split a path into components, resolve a filename or extension, or resolve an absolute path.",
-      "icon": "switch-2",
-      "name": "Path Operations",
-      "subclass": "Path",
-      "summary": "Join, split, or resolve paths with one dynamic node.",
-      "supersedes": [],
-      "tags": [
-        "path",
-        "join",
-        "split",
-        "resolve",
-        "dynamic"
-      ],
-      "title": "Path Operations",
-      "version": null
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "mode": "split"
     },
-    "module": "weave.library.advanced_paths",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": []
+    "inputs": {
+     "path_in": "a/b.txt"
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:d59242f2bcc2310a1ee0bdf5708647703592406dda13245d2cf756e27a3a0d68"
+    "outputs": {
+     "filename_out": "b.txt",
+     "folder_out": "a"
     },
-    "structure": {
-      "dynamic": true,
-      "facts": [
-        {
-          "default": "join",
-          "doc": "Path operation that selects the node's input and output ports.",
-          "from": "control:mode",
-          "name": "mode",
-          "options": [
-            "join",
-            "split",
-            "resolve_name",
-            "resolve_absolute"
-          ],
-          "type": "string"
-        }
-      ],
-      "keys": [
-        "mode"
-      ],
-      "shape_doc": "The `mode` fact picks the ports: join takes folder and filename and gives path_out; split takes path_in and gives folder_out and filename_out; resolve_name takes path_in and gives filename_out, stem and extension; resolve_absolute takes path_in and gives path_out."
+    "params": {
+     "mode": "split"
+    },
+    "title": "Split a relative path",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "mode": "resolve_name"
+    },
+    "inputs": {
+     "path_in": "a/b.txt"
+    },
+    "outputs": {
+     "extension": ".txt",
+     "filename_out": "b.txt",
+     "stem": "b"
+    },
+    "params": {
+     "mode": "resolve_name"
+    },
+    "title": "Resolve the name of a relative path",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "mode": "join"
+    },
+    "inputs": {
+     "filename": "",
+     "folder": "folder"
+    },
+    "outputs": {
+     "path_out": null
+    },
+    "params": {
+     "mode": "join"
+    },
+    "title": "Join with an empty filename gives none",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "PathOperations",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "path",
+    "path ops",
+    "join path",
+    "split path",
+    "resolve path"
+   ],
+   "class": "File",
+   "description": "The `mode` control changes the node's ports: join folder and filename, split a path into components, resolve a filename or extension, or resolve an absolute path.",
+   "icon": "switch-2",
+   "name": "Path Operations",
+   "subclass": "Path",
+   "summary": "Join, split, or resolve paths with one dynamic node.",
+   "supersedes": [],
+   "tags": [
+    "path",
+    "join",
+    "split",
+    "resolve",
+    "dynamic"
+   ],
+   "title": "Path Operations",
+   "version": null
+  },
+  "module": "weave.library.advanced_paths",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": []
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:d59242f2bcc2310a1ee0bdf5708647703592406dda13245d2cf756e27a3a0d68"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": "join",
+     "doc": "Path operation that selects the node's input and output ports.",
+     "from": "control:mode",
+     "name": "mode",
+     "options": [
+      "join",
+      "split",
+      "resolve_name",
+      "resolve_absolute"
+     ],
+     "type": "string"
     }
+   ],
+   "keys": [
+    "mode"
+   ],
+   "shape_doc": "The `mode` fact picks the ports: join takes folder and filename and gives path_out; split takes path_in and gives folder_out and filename_out; resolve_name takes path_in and gives filename_out, stem and extension; resolve_absolute takes path_in and gives path_out."
   }
+ }
 ]

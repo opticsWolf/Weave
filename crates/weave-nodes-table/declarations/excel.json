@@ -1,368 +1,370 @@
 [
-  {
-    "capabilities": [
-      "fs"
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Workbook file path used when no path input is wired.",
+    "filters": [
+     "Workbooks (*.xlsx *.xlsm *.xls *.xlsb *.ods)",
+     "All Files (*)"
     ],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 300,
-        "default": "",
-        "description": "Workbook file path used when no path input is wired.",
-        "filters": [
-          "Workbooks (*.xlsx *.xlsm *.xls *.xlsb *.ods)",
-          "All Files (*)"
-        ],
-        "history": 12,
-        "kind": "path",
-        "label": "File",
-        "mode": "file",
-        "name": "path",
-        "persisted": true,
-        "placeholder": "",
-        "role": "BIDIRECTIONAL"
-      },
-      {
-        "datatype": "string",
-        "debounce_ms": 600,
-        "default": "",
-        "description": "Sheet name to read; empty selects the first sheet.",
-        "kind": "text",
-        "label": "Sheet",
-        "name": "sheet",
-        "persisted": true,
-        "placeholder": "first sheet",
-        "role": "BIDIRECTIONAL"
-      },
-      {
-        "datatype": "bool",
-        "debounce_ms": 0,
-        "default": true,
-        "description": "Treat the first row of the sheet as column headers.",
-        "kind": "bool",
-        "label": null,
-        "name": "has_header",
-        "persisted": true,
-        "role": "INTERNAL",
-        "text": "First row is the header"
-      },
-      {
-        "datatype": "string",
-        "default": "Pick a workbook.",
-        "description": "Workbook info, sheet list, or error message.",
-        "kind": "display",
-        "label": "Info",
-        "muted": true,
-        "name": "status",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
-    ],
-    "effects": {
-      "cost": "moderate",
-      "reads": [
-        "fs"
-      ]
-    },
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "sheets": null,
-          "table": null
-        },
-        "params": {
-          "has_header": true,
-          "path": "",
-          "sheet": ""
-        },
-        "title": "No workbook selected gives no table or sheets",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "ExcelReader",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "excel reader",
-        "read excel",
-        "xlsx",
-        "ods",
-        "spreadsheet",
-        "polars excel"
-      ],
-      "class": "Table",
-      "description": "Reads an xlsx, xlsm, xls, xlsb, or ods workbook with calamine and returns the selected sheet as a DataFrame plus the workbook's sheet names.",
-      "icon": "file-import",
-      "name": "Excel Reader",
-      "subclass": "Read",
-      "summary": "Read one sheet of an Excel workbook into a DataFrame.",
-      "supersedes": [],
-      "tags": [
-        "dataframe",
-        "excel",
-        "xlsx",
-        "ods",
-        "read",
-        "import",
-        "io"
-      ],
-      "title": "Excel Reader",
-      "version": 1
-    },
-    "module": "weave.plugins.polars.nodes.excel",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "Workbook file to read; falls back to the path control when unconnected.",
-          "fallback": "control:path",
-          "name": "path",
-          "required": false,
-          "type": "filepath"
-        },
-        {
-          "description": "Sheet name to read; empty means the first sheet, and falls back to the sheet control.",
-          "fallback": "control:sheet",
-          "name": "sheet",
-          "required": false,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Selected worksheet as a DataFrame, or null on error or missing input.",
-          "name": "table",
-          "streams": false,
-          "type": "dataframe"
-        },
-        {
-          "description": "List of sheet names in the workbook, or null when no workbook is loaded.",
-          "name": "sheets",
-          "streams": false,
-          "type": "list"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:d38981e07480b49d008cf55c8bb24596ff87c522c4a1faf8821cf2d902e45d9e"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "path",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 600,
+    "default": "",
+    "description": "Sheet name to read; empty selects the first sheet.",
+    "kind": "text",
+    "label": "Sheet",
+    "name": "sheet",
+    "persisted": true,
+    "placeholder": "first sheet",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "Treat the first row of the sheet as column headers.",
+    "kind": "bool",
+    "label": null,
+    "name": "has_header",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "First row is the header"
+   },
+   {
+    "datatype": "string",
+    "default": "Pick a workbook.",
+    "description": "Workbook info, sheet list, or error message.",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "reads": [
+    "fs"
+   ]
   },
-  {
-    "capabilities": [
-      "fs"
-    ],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 300,
-        "default": "",
-        "description": "Destination .xlsx path used when no target input is connected.",
-        "filters": [
-          "Excel Workbook (*.xlsx)"
-        ],
-        "history": 12,
-        "kind": "path",
-        "label": "File",
-        "mode": "save_file",
-        "name": "target",
-        "persisted": true,
-        "placeholder": "",
-        "role": "BIDIRECTIONAL"
-      },
-      {
-        "datatype": "string",
-        "debounce_ms": 600,
-        "default": "Sheet1",
-        "description": "Name of the saved worksheet (up to 31 characters, without []:*?/\\).",
-        "kind": "text",
-        "label": "Sheet",
-        "name": "sheet",
-        "persisted": true,
-        "placeholder": "",
-        "role": "BIDIRECTIONAL"
-      },
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "auto",
-        "description": "Excel writer implementation; auto prefers rustpy-xlsxwriter when available.",
-        "kind": "choice",
-        "label": "Writer",
-        "name": "writer",
-        "options": [
-          {
-            "doc": "Use rustpy-xlsxwriter (Rust) when installed, otherwise xlsxwriter.",
-            "label": "auto",
-            "value": "auto"
-          },
-          {
-            "doc": "Use the rustpy-xlsxwriter Rust writer.",
-            "label": "rustpy-xlsxwriter",
-            "value": "rustpy_xlsxwriter"
-          },
-          {
-            "doc": "Use xlsxwriter through polars' write_excel path.",
-            "label": "xlsxwriter",
-            "value": "xlsxwriter"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      },
-      {
-        "datatype": "bool",
-        "debounce_ms": 0,
-        "default": false,
-        "description": "Size columns to their contents; slower on large DataFrames.",
-        "kind": "bool",
-        "label": null,
-        "name": "autofit",
-        "persisted": true,
-        "role": "INTERNAL",
-        "text": "Fit column widths"
-      },
-      {
-        "datatype": "any",
-        "description": "Write the input DataFrame to the destination workbook.",
-        "effect": "save",
-        "enabled": true,
-        "kind": "action",
-        "label": "Save",
-        "name": "btn_save",
-        "on_click": "save",
-        "persisted": false,
-        "role": "ACTION"
-      },
-      {
-        "datatype": "string",
-        "default": "Wire a DataFrame, pick a file, press Save.",
-        "description": "Workbook save status or error message.",
-        "kind": "display",
-        "label": "Info",
-        "muted": true,
-        "name": "status",
-        "persisted": false,
-        "role": "DISPLAY"
-      }
-    ],
-    "effects": {
-      "cost": "moderate",
-      "destructive": true,
-      "writes": [
-        "fs"
-      ]
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "sheets": null,
+     "table": null
     },
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {
-          "table": {
-            "a": [
-              1,
-              2
-            ],
-            "b": [
-              "x",
-              "y"
-            ]
-          }
-        },
-        "outputs": {
-          "path": "weave_example.xlsx"
-        },
-        "params": {
-          "autofit": false,
-          "sheet": "Sheet1",
-          "target": "weave_example.xlsx",
-          "writer": "auto"
-        },
-        "title": "Save a small frame to a relative workbook",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded_manual",
-    "format": "weave-declaration-2",
-    "kind": "ExcelWriter",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "excel writer",
-        "write excel",
-        "save xlsx",
-        "export excel",
-        "polars excel"
-      ],
-      "class": "Table",
-      "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to an xlsx workbook using the selected writer and optional column autofit.",
-      "icon": "file-export",
-      "name": "Excel Writer",
-      "subclass": "Write",
-      "summary": "Save a DataFrame as an xlsx workbook on Save.",
-      "supersedes": [],
-      "tags": [
-        "dataframe",
-        "excel",
-        "xlsx",
-        "write",
-        "save",
-        "export",
-        "io"
-      ],
-      "title": "Excel Writer",
-      "version": 1
+    "params": {
+     "has_header": true,
+     "path": "",
+     "sheet": ""
     },
-    "module": "weave.plugins.polars.nodes.excel",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [
-        {
-          "description": "DataFrame to save as a workbook.",
-          "name": "table",
-          "required": true,
-          "type": "dataframe"
-        },
-        {
-          "description": "Destination workbook path; falls back to the target control.",
-          "fallback": "control:target",
-          "name": "target",
-          "required": false,
-          "type": "filepath"
-        },
-        {
-          "description": "Sheet name for the saved table; falls back to the sheet control.",
-          "fallback": "control:sheet",
-          "name": "sheet",
-          "required": false,
-          "type": "string"
-        }
-      ],
-      "outputs": [
-        {
-          "description": "Path of the saved workbook on success, or null when nothing was saved.",
-          "name": "path",
-          "streams": false,
-          "type": "filepath"
-        }
-      ]
+    "title": "No workbook selected gives no table or sheets",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ExcelReader",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "excel reader",
+    "read excel",
+    "xlsx",
+    "ods",
+    "spreadsheet",
+    "polars excel",
+    "polars"
+   ],
+   "class": "Table",
+   "description": "Reads an xlsx, xlsm, xls, xlsb, or ods workbook with calamine and returns the selected sheet as a DataFrame plus the workbook's sheet names.",
+   "icon": "file-import",
+   "name": "Excel Reader",
+   "subclass": "Read",
+   "summary": "Read one sheet of an Excel workbook into a DataFrame.",
+   "supersedes": [],
+   "tags": [
+    "dataframe",
+    "excel",
+    "xlsx",
+    "ods",
+    "read",
+    "import",
+    "io"
+   ],
+   "title": "Excel Reader",
+   "version": 1
+  },
+  "module": "weave.plugins.polars.nodes.excel",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Workbook file to read; falls back to the path control when unconnected.",
+     "fallback": "control:path",
+     "name": "path",
+     "required": false,
+     "type": "filepath"
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+    {
+     "description": "Sheet name to read; empty means the first sheet, and falls back to the sheet control.",
+     "fallback": "control:sheet",
+     "name": "sheet",
+     "required": false,
+     "type": "string"
     }
+   ],
+   "outputs": [
+    {
+     "description": "Selected worksheet as a DataFrame, or null on error or missing input.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    },
+    {
+     "description": "List of sheet names in the workbook, or null when no workbook is loaded.",
+     "name": "sheets",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:d38981e07480b49d008cf55c8bb24596ff87c522c4a1faf8821cf2d902e45d9e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
   }
+ },
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Destination .xlsx path used when no target input is connected.",
+    "filters": [
+     "Excel Workbook (*.xlsx)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "save_file",
+    "name": "target",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 600,
+    "default": "Sheet1",
+    "description": "Name of the saved worksheet (up to 31 characters, without []:*?/\\).",
+    "kind": "text",
+    "label": "Sheet",
+    "name": "sheet",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Excel writer implementation; auto uses the default writer.",
+    "kind": "choice",
+    "label": "Writer",
+    "name": "writer",
+    "options": [
+     {
+      "doc": "Use the default built-in Rust writer.",
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Use the built-in Rust writer.",
+      "label": "rustpy-xlsxwriter",
+      "value": "rustpy_xlsxwriter"
+     },
+     {
+      "doc": "Use the xlsxwriter-compatible writer.",
+      "label": "xlsxwriter",
+      "value": "xlsxwriter"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Size columns to their contents; slower on large DataFrames.",
+    "kind": "bool",
+    "label": null,
+    "name": "autofit",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Fit column widths"
+   },
+   {
+    "datatype": "any",
+    "description": "Write the input DataFrame to the destination workbook.",
+    "effect": "save",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Wire a DataFrame, pick a file, press Save.",
+    "description": "Workbook save status or error message.",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [
+       "x",
+       "y"
+      ]
+     }
+    },
+    "outputs": {
+     "path": "weave_example.xlsx"
+    },
+    "params": {
+     "autofit": false,
+     "sheet": "Sheet1",
+     "target": "weave_example.xlsx",
+     "writer": "auto"
+    },
+    "title": "Save a small frame to a relative workbook",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-2",
+  "kind": "ExcelWriter",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "excel writer",
+    "write excel",
+    "save xlsx",
+    "export excel",
+    "polars excel",
+    "polars"
+   ],
+   "class": "Table",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to an xlsx workbook using the selected writer and optional column autofit.",
+   "icon": "file-export",
+   "name": "Excel Writer",
+   "subclass": "Write",
+   "summary": "Save a DataFrame as an xlsx workbook on Save.",
+   "supersedes": [],
+   "tags": [
+    "dataframe",
+    "excel",
+    "xlsx",
+    "write",
+    "save",
+    "export",
+    "io"
+   ],
+   "title": "Excel Writer",
+   "version": 1
+  },
+  "module": "weave.plugins.polars.nodes.excel",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "DataFrame to save as a workbook.",
+     "name": "table",
+     "required": true,
+     "type": "dataframe"
+    },
+    {
+     "description": "Destination workbook path; falls back to the target control.",
+     "fallback": "control:target",
+     "name": "target",
+     "required": false,
+     "type": "filepath"
+    },
+    {
+     "description": "Sheet name for the saved table; falls back to the sheet control.",
+     "fallback": "control:sheet",
+     "name": "sheet",
+     "required": false,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Path of the saved workbook on success, or null when nothing was saved.",
+     "name": "path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
 ]

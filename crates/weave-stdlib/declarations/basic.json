@@ -1,551 +1,551 @@
 [
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "int",
-        "debounce_ms": 0,
-        "default": 1,
-        "description": "Integer value emitted on the value output.",
-        "kind": "int",
-        "label": "Value",
-        "maximum": 2147483647,
-        "minimum": -2147483648,
-        "name": "internal_value",
-        "persisted": true,
-        "role": "INTERNAL",
-        "step": 1,
-        "suffix": ""
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": 42
-        },
-        "params": {
-          "internal_value": 42
-        },
-        "title": "Emit a positive integer",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": -7
-        },
-        "params": {
-          "internal_value": -7
-        },
-        "title": "Emit a negative integer",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "IntegerInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "int",
-        "integer",
-        "number",
-        "constant int",
-        "value source"
-      ],
-      "class": "Input",
-      "description": "Provides an editable integer value on the value output port, bounded to 32-bit signed range.",
-      "icon": "number-123",
-      "name": "Integer",
-      "subclass": "Value",
-      "summary": "Emit a constant integer value.",
-      "supersedes": [],
-      "tags": [
-        "int",
-        "integer",
-        "number",
-        "output",
-        "primitive"
-      ],
-      "title": "Integer",
-      "version": null
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1,
+    "description": "Integer value emitted on the value output.",
+    "kind": "int",
+    "label": "Value",
+    "maximum": 2147483647,
+    "minimum": -2147483648,
+    "name": "internal_value",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 42
     },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "The configured integer value.",
-          "name": "value",
-          "streams": false,
-          "type": "int"
-        }
-      ]
+    "params": {
+     "internal_value": 42
     },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:5eff99c6cc794c0c635d17b6eeddbbd015bee400e03c5915991b872e86cc7934"
+    "title": "Emit a positive integer",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": -7
     },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+    "params": {
+     "internal_value": -7
+    },
+    "title": "Emit a negative integer",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "IntegerInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "int",
+    "integer",
+    "number",
+    "constant int",
+    "value source"
+   ],
+   "class": "Input",
+   "description": "Provides an editable integer value on the value output port, bounded to 32-bit signed range.",
+   "icon": "number-123",
+   "name": "Integer",
+   "subclass": "Value",
+   "summary": "Emit a constant integer value.",
+   "supersedes": [],
+   "tags": [
+    "int",
+    "integer",
+    "number",
+    "output",
+    "primitive"
+   ],
+   "title": "Integer",
+   "version": null
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "float",
-        "debounce_ms": 0,
-        "decimals": 4,
-        "default": 1.0,
-        "description": "Float value emitted on the value output.",
-        "kind": "float",
-        "label": "Value",
-        "maximum": 1000000000.0,
-        "minimum": -1000000000.0,
-        "name": "internal_value",
-        "persisted": true,
-        "role": "INTERNAL",
-        "step": 0.1,
-        "suffix": ""
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": 1.5
-        },
-        "params": {
-          "internal_value": 1.5
-        },
-        "title": "Emit a fractional float",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": 2.0
-        },
-        "params": {
-          "internal_value": 2.0
-        },
-        "title": "Emit a whole float",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "FloatInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "float",
-        "number",
-        "decimal",
-        "constant float",
-        "value source"
-      ],
-      "class": "Input",
-      "description": "Provides an editable float value on the value output port.",
-      "icon": "decimal",
-      "name": "Float",
-      "subclass": "Value",
-      "summary": "Emit a constant floating-point value.",
-      "supersedes": [],
-      "tags": [
-        "float",
-        "number",
-        "output",
-        "primitive"
-      ],
-      "title": "Float",
-      "version": null
-    },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "The configured floating-point value.",
-          "name": "value",
-          "streams": false,
-          "type": "float"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:01fbe4af9c514b38ce08e55c575f1993cd3bb453fc336e5c8063dcb074bc5145"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The configured integer value.",
+     "name": "value",
+     "streams": false,
+     "type": "int"
     }
+   ]
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 300,
-        "default": "",
-        "description": "Single-line text emitted on the text output.",
-        "kind": "text",
-        "label": "Text",
-        "name": "internal_text",
-        "persisted": true,
-        "placeholder": "Enter text…",
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "text": "hello"
-        },
-        "params": {
-          "internal_text": "hello"
-        },
-        "title": "Emit a short string",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "TextInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "string",
-        "text",
-        "literal",
-        "value source",
-        "str"
-      ],
-      "class": "Input",
-      "description": "Provides an editable one-line string on the text output port.",
-      "icon": "abc",
-      "name": "Text",
-      "subclass": "Value",
-      "summary": "Emit a single-line text value.",
-      "supersedes": [],
-      "tags": [
-        "string",
-        "text",
-        "output",
-        "primitive"
-      ],
-      "title": "Text",
-      "version": null
-    },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "The configured string value.",
-          "name": "text",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:5eff99c6cc794c0c635d17b6eeddbbd015bee400e03c5915991b872e86cc7934"
   },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 300,
-        "default": "",
-        "description": "Multi-line text content edited in the node.",
-        "kind": "text",
-        "label": null,
-        "multiline": true,
-        "name": "internal_text",
-        "persisted": true,
-        "placeholder": "",
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "text": "line one\nline two"
-        },
-        "params": {
-          "internal_text": "line one\nline two"
-        },
-        "title": "Emit two lines of text",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "TextBox",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "text box",
-        "multiline text",
-        "textarea",
-        "editor",
-        "string input"
-      ],
-      "class": "Input",
-      "description": "Provides a multi-line editable text box whose contents are emitted on the text output port.",
-      "icon": "article",
-      "name": "Text Box",
-      "subclass": "Value",
-      "summary": "Emit multi-line text from an editor.",
-      "supersedes": [],
-      "tags": [
-        "text",
-        "multiline",
-        "editor",
-        "output",
-        "primitive"
-      ],
-      "title": "Text Box",
-      "version": null
-    },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "The multi-line text content.",
-          "name": "text",
-          "streams": false,
-          "type": "string"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
-  },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 0,
-        "default": "false",
-        "description": "Boolean state emitted as true or false.",
-        "kind": "choice",
-        "label": "State",
-        "name": "internal_value",
-        "options": [
-          {
-            "doc": "Emit boolean true.",
-            "label": "True",
-            "value": "true"
-          },
-          {
-            "doc": "Emit boolean false.",
-            "label": "False",
-            "value": "false"
-          }
-        ],
-        "persisted": true,
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": true
-        },
-        "params": {
-          "internal_value": "true"
-        },
-        "title": "Emit true from the true choice",
-        "tolerance": 1e-09
-      },
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "value": false
-        },
-        "params": {
-          "internal_value": "false"
-        },
-        "title": "Emit false from the false choice",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "BooleanInput",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "bool",
-        "boolean",
-        "true",
-        "false",
-        "switch",
-        "value source"
-      ],
-      "class": "Input",
-      "description": "Selects true or false with a choice control and emits the corresponding boolean on the value output.",
-      "icon": "number-10",
-      "name": "Boolean",
-      "subclass": "Value",
-      "summary": "Emit a boolean true or false value.",
-      "supersedes": [],
-      "tags": [
-        "bool",
-        "boolean",
-        "output",
-        "primitive"
-      ],
-      "title": "Boolean",
-      "version": null
-    },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "The selected boolean value.",
-          "name": "value",
-          "streams": false,
-          "type": "bool"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:72b898b9d59f5bb39610307c22f9792094786b6f09c4cc83fa693dbcf1944274"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
-  },
-  {
-    "capabilities": [],
-    "controls": [
-      {
-        "datatype": "string",
-        "debounce_ms": 300,
-        "default": "",
-        "description": "Multi-line text to split into list entries.",
-        "kind": "text",
-        "label": null,
-        "multiline": true,
-        "name": "raw_text",
-        "persisted": true,
-        "placeholder": "One item per line…",
-        "role": "INTERNAL"
-      }
-    ],
-    "examples": [
-      {
-        "facts": {},
-        "inputs": {},
-        "outputs": {
-          "list": [
-            "alpha",
-            "beta"
-          ]
-        },
-        "params": {
-          "raw_text": "alpha\n\n beta \r\n"
-        },
-        "title": "Split lines and drop blanks",
-        "tolerance": 1e-09
-      }
-    ],
-    "execution": "threaded",
-    "format": "weave-declaration-2",
-    "kind": "TextList",
-    "language": "python",
-    "meta": {
-      "aliases": [
-        "text list",
-        "lines",
-        "split lines",
-        "list generator",
-        "string list"
-      ],
-      "class": "List",
-      "description": "Splits editor text into lines and emits the resulting list of strings.",
-      "icon": "list-letters",
-      "name": "Text List",
-      "subclass": "Create",
-      "summary": "Build a list from newline-separated text.",
-      "supersedes": [],
-      "tags": [
-        "list",
-        "generator",
-        "text",
-        "input",
-        "primitive"
-      ],
-      "title": "Text List",
-      "version": null
-    },
-    "module": "weave.library.basic",
-    "native_kernel": null,
-    "ports": {
-      "inputs": [],
-      "outputs": [
-        {
-          "description": "List of lines parsed from the text input.",
-          "name": "list",
-          "streams": false,
-          "type": "list"
-        }
-      ]
-    },
-    "provider": "python",
-    "state": {
-      "api": 2,
-      "signature": "sha256:ecc3ed7c62e76c74e88cf81c1cacdb400e28656497e53ae117826da7c4ca0109"
-    },
-    "structure": {
-      "dynamic": false,
-      "keys": []
-    }
+  "structure": {
+   "dynamic": false,
+   "keys": []
   }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "Float value emitted on the value output.",
+    "kind": "float",
+    "label": "Value",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "internal_value",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 0.1,
+    "suffix": ""
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 1.5
+    },
+    "params": {
+     "internal_value": 1.5
+    },
+    "title": "Emit a fractional float",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 2.0
+    },
+    "params": {
+     "internal_value": 2.0
+    },
+    "title": "Emit a whole float",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FloatInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "float",
+    "number",
+    "decimal",
+    "constant float",
+    "value source"
+   ],
+   "class": "Input",
+   "description": "Provides an editable float value on the value output port.",
+   "icon": "decimal",
+   "name": "Float",
+   "subclass": "Value",
+   "summary": "Emit a constant floating-point value.",
+   "supersedes": [],
+   "tags": [
+    "float",
+    "number",
+    "output",
+    "primitive"
+   ],
+   "title": "Float",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The configured floating-point value.",
+     "name": "value",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:01fbe4af9c514b38ce08e55c575f1993cd3bb453fc336e5c8063dcb074bc5145"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Single-line text emitted on the text output.",
+    "kind": "text",
+    "label": "Text",
+    "name": "internal_text",
+    "persisted": true,
+    "placeholder": "Enter text…",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "text": "hello"
+    },
+    "params": {
+     "internal_text": "hello"
+    },
+    "title": "Emit a short string",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "string",
+    "text",
+    "literal",
+    "value source",
+    "str"
+   ],
+   "class": "Input",
+   "description": "Provides an editable one-line string on the text output port.",
+   "icon": "abc",
+   "name": "Text",
+   "subclass": "Value",
+   "summary": "Emit a single-line text value.",
+   "supersedes": [],
+   "tags": [
+    "string",
+    "text",
+    "output",
+    "primitive"
+   ],
+   "title": "Text",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The configured string value.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Multi-line text content edited in the node.",
+    "kind": "text",
+    "label": null,
+    "multiline": true,
+    "name": "internal_text",
+    "persisted": true,
+    "placeholder": "",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "text": "line one\nline two"
+    },
+    "params": {
+     "internal_text": "line one\nline two"
+    },
+    "title": "Emit two lines of text",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextBox",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "text box",
+    "multiline text",
+    "textarea",
+    "editor",
+    "string input"
+   ],
+   "class": "Input",
+   "description": "Provides a multi-line editable text box whose contents are emitted on the text output port.",
+   "icon": "article",
+   "name": "Text Box",
+   "subclass": "Value",
+   "summary": "Emit multi-line text from an editor.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "multiline",
+    "editor",
+    "output",
+    "primitive"
+   ],
+   "title": "Text Box",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The multi-line text content.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "false",
+    "description": "Boolean state emitted as true or false.",
+    "kind": "choice",
+    "label": "State",
+    "name": "internal_value",
+    "options": [
+     {
+      "doc": "Emit boolean true.",
+      "label": "True",
+      "value": "true"
+     },
+     {
+      "doc": "Emit boolean false.",
+      "label": "False",
+      "value": "false"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": true
+    },
+    "params": {
+     "internal_value": "true"
+    },
+    "title": "Emit true from the true choice",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": false
+    },
+    "params": {
+     "internal_value": "false"
+    },
+    "title": "Emit false from the false choice",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "BooleanInput",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "bool",
+    "boolean",
+    "true",
+    "false",
+    "switch",
+    "value source"
+   ],
+   "class": "Input",
+   "description": "Selects true or false with a choice control and emits the corresponding boolean on the value output.",
+   "icon": "number-10",
+   "name": "Boolean",
+   "subclass": "Value",
+   "summary": "Emit a boolean true or false value.",
+   "supersedes": [],
+   "tags": [
+    "bool",
+    "boolean",
+    "output",
+    "primitive"
+   ],
+   "title": "Boolean",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The selected boolean value.",
+     "name": "value",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:72b898b9d59f5bb39610307c22f9792094786b6f09c4cc83fa693dbcf1944274"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Multi-line text to split into list entries.",
+    "kind": "text",
+    "label": null,
+    "multiline": true,
+    "name": "raw_text",
+    "persisted": true,
+    "placeholder": "One item per line…",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      "alpha",
+      "beta"
+     ]
+    },
+    "params": {
+     "raw_text": "alpha\n\n beta \r\n"
+    },
+    "title": "Split lines and drop blanks",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextList",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "text list",
+    "lines",
+    "split lines",
+    "list generator",
+    "string list"
+   ],
+   "class": "List",
+   "description": "Splits editor text into lines and emits the resulting list of strings.",
+   "icon": "list-letters",
+   "name": "Text List",
+   "subclass": "Create",
+   "summary": "Build a list from newline-separated text.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "generator",
+    "text",
+    "input",
+    "primitive"
+   ],
+   "title": "Text List",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "List of lines parsed from the text input.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:ecc3ed7c62e76c74e88cf81c1cacdb400e28656497e53ae117826da7c4ca0109"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
 ]

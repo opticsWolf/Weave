@@ -620,7 +620,10 @@ ufunc! {
 /// `np.<op>(a)`.
 pub fn unary(op: Un, a: &Nd) -> Result<Nd, String> {
     if a.dtype == DType::Bool && op == Un::Negative {
-        return Err("The numpy boolean negative, the `-` operator, is not supported, use the `~` operator or the logical_not function instead.".into());
+        return Err(
+            "Boolean negative, the `-` operator, is not supported; use the `~` operator or logical_not instead."
+                .into(),
+        );
     }
     let l = pick_loop(op.loops(), &[a.dtype]).ok_or_else(|| not_supported(op.name()))?;
     let a = a.astype(l);
