@@ -111,6 +111,12 @@ pub struct EditBuffer {
 }
 
 impl EditBuffer {
+    /// Number of cached chart slots held for node `uid` (used by tests).
+    #[doc(hidden)]
+    pub fn chart_count_for(&self, uid: &str) -> usize {
+        self.charts.keys().filter(|k| k.uid == uid).count()
+    }
+
     /// Drop every editor: the session they drew has gone.
     pub(crate) fn clear(&mut self) {
         self.inputs.clear();

@@ -1007,7 +1007,7 @@
   "BarChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:7724cd43be99b51f938ddf129ab5f037693f329db112f3e90a97296b12b03b55"
+   "declaration_signature": "sha256:030e24e8d8d88babfde1285347e6bf77b3d04faef941fce84301de685d0710d1"
   },
   "BoxChart": {
    "suite": "weave_nodes_array::charts",
@@ -1062,12 +1062,12 @@
   "LineChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:4012d3387612ecae25a87b8af3cd74b0132a6cc06157163fd1514460efadb4a4"
+   "declaration_signature": "sha256:e5fba739f57628d35a9c4c8e8e630407e8d03956e045b6a8fc9f38b5bba4f9b3"
   },
   "ScatterChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:0e5f85fc190269fd770bb4ba7553b8c051cbbe30312251b51d1ea5d840b2949e"
+   "declaration_signature": "sha256:ebe934d38fb17b5e6410d348a706194d486a772994b6254eb24bd1aa67ad4f83"
   }
  },
  "version": 2,

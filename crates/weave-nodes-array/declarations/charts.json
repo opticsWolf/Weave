@@ -8,7 +8,7 @@
     "default": 0,
     "description": "Number of extra Y series inputs (y2, y3, ...) added beyond y.",
     "kind": "int",
-    "label": "Extra Series",
+    "label": "Extra series",
     "maximum": 7,
     "minimum": 0,
     "name": "series_count",
@@ -35,7 +35,7 @@
     "default": "",
     "description": "Optional label for the horizontal axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "X",
@@ -47,7 +47,7 @@
     "default": "",
     "description": "Optional label for the vertical axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Y",
@@ -59,7 +59,7 @@
     "default": "linear",
     "description": "Scale used for the horizontal axis.",
     "kind": "choice",
-    "label": "X Scale",
+    "label": "X scale",
     "name": "x_scale",
     "options": [
      {
@@ -82,7 +82,7 @@
     "default": "linear",
     "description": "Scale used for the vertical axis.",
     "kind": "choice",
-    "label": "Y Scale",
+    "label": "Y scale",
     "name": "y_scale",
     "options": [
      {
@@ -97,6 +97,18 @@
      }
     ],
     "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional comma-separated names for the series, used in order.",
+    "kind": "text",
+    "label": "Series names",
+    "name": "series_names",
+    "persisted": true,
+    "placeholder": "e.g. Raw, Filtered",
     "role": "INTERNAL"
    },
    {
@@ -128,7 +140,7 @@
     "default": "Waiting for Y",
     "description": "Current chart status, including any point reduction or log-scale omissions.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -211,7 +223,7 @@
     "chart"
    ],
    "class": "Display",
-   "description": "Draws one or more line series with axes, gridlines, legend and hover tooltips. Pass a 1-D array or list for a single line, a 2-D array to plot one line per column, or increase Extra Series to add y2..y8 inputs. NaN and infinite values leave gaps in the line. Very large series are reduced with LTTB so peaks stay visible, and the status reports the reduction.",
+   "description": "Draws one or more line series with axes, gridlines, legend and hover tooltips. Pass a 1-D array or list for a single line, a 2-D array or list of lists to plot one line per column (up to 32 series), or increase Extra series to add y2..y8 inputs. NaN and infinite values leave gaps in the line. Very large series are reduced so peaks stay visible, and the status reports the reduction.",
    "icon": "chart-line",
    "name": "Line Chart",
    "subclass": "Chart",
@@ -256,7 +268,7 @@
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:4012d3387612ecae25a87b8af3cd74b0132a6cc06157163fd1514460efadb4a4"
+   "signature": "sha256:e5fba739f57628d35a9c4c8e8e630407e8d03956e045b6a8fc9f38b5bba4f9b3"
   },
   "structure": {
    "dynamic": true,
@@ -298,7 +310,7 @@
     "default": "",
     "description": "Optional label for the horizontal axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "X",
@@ -310,7 +322,7 @@
     "default": "",
     "description": "Optional label for the vertical axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Y",
@@ -322,7 +334,7 @@
     "default": "linear",
     "description": "Scale used for the horizontal axis.",
     "kind": "choice",
-    "label": "X Scale",
+    "label": "X scale",
     "name": "x_scale",
     "options": [
      {
@@ -345,7 +357,7 @@
     "default": "linear",
     "description": "Scale used for the vertical axis.",
     "kind": "choice",
-    "label": "Y Scale",
+    "label": "Y scale",
     "name": "y_scale",
     "options": [
      {
@@ -366,9 +378,9 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "viridis",
-    "description": "Colour ramp used when the optional Color input is connected.",
+    "description": "Colour ramp used when the optional Colour input is connected.",
     "kind": "choice",
-    "label": "Colour Scale",
+    "label": "Colour scale",
     "name": "color_scale",
     "options": [
      {
@@ -434,7 +446,7 @@
     "default": "Waiting for X and Y",
     "description": "Current chart status, including any point reduction or log-scale omissions.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -462,7 +474,7 @@
    {
     "facts": {},
     "inputs": {
-     "color": [0, 0.5, 1],
+     "colour": [0, 0.5, 1],
      "x": [1, 2, 3],
      "y": [2, 4, 3]
     },
@@ -541,7 +553,7 @@
     },
     {
      "description": "Optional numeric values mapped through the colour scale.",
-     "name": "color",
+     "name": "colour",
      "required": false,
      "type": "any"
     }
@@ -558,7 +570,7 @@
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:0e5f85fc190269fd770bb4ba7553b8c051cbbe30312251b51d1ea5d840b2949e"
+   "signature": "sha256:ebe934d38fb17b5e6410d348a706194d486a772994b6254eb24bd1aa67ad4f83"
   }
  },
  {
@@ -582,7 +594,7 @@
     "default": "",
     "description": "Optional label for the category axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "Category",
@@ -594,7 +606,7 @@
     "default": "",
     "description": "Optional label for the value axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Value",
@@ -606,7 +618,7 @@
     "default": "linear",
     "description": "Scale used for the value axis.",
     "kind": "choice",
-    "label": "Y Scale",
+    "label": "Y scale",
     "name": "y_scale",
     "options": [
      {
@@ -625,16 +637,28 @@
    },
    {
     "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional comma-separated names for the series, used in order.",
+    "kind": "text",
+    "label": "Series names",
+    "name": "series_names",
+    "persisted": true,
+    "placeholder": "e.g. Plan, Actual",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
     "debounce_ms": 0,
     "default": "grouped",
     "description": "How multiple series (from a 2-D Values array) are arranged.",
     "kind": "choice",
-    "label": "Bar Mode",
+    "label": "Bar mode",
     "name": "mode",
     "options": [
      {
       "doc": "Place bars side by side for each category.",
-      "label": "Side by Side",
+      "label": "Side by side",
       "value": "grouped"
      },
      {
@@ -665,7 +689,7 @@
     "default": "Waiting for Values",
     "description": "Current chart status.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -745,7 +769,7 @@
     "chart"
    ],
    "class": "Display",
-   "description": "Draws values as vertical bars, with optional category labels. A 2-D array draws one series per column, either side by side or stacked.",
+   "description": "Draws values as vertical bars, with optional category labels (up to 500 bars). A 2-D array or list of lists draws one series per column (up to 32 series), either side by side or stacked.",
    "icon": "chart-bar",
    "name": "Bar Chart",
    "subclass": "Chart",
@@ -789,7 +813,7 @@
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:7724cd43be99b51f938ddf129ab5f037693f329db112f3e90a97296b12b03b55"
+   "signature": "sha256:030e24e8d8d88babfde1285347e6bf77b3d04faef941fce84301de685d0710d1"
   }
  },
  {
@@ -813,7 +837,7 @@
     "default": "",
     "description": "Optional label for the value axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "Value",
@@ -825,7 +849,7 @@
     "default": "",
     "description": "Optional label for the count axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Count",
@@ -837,17 +861,17 @@
     "default": "auto_rule",
     "description": "Choose automatic bin selection or a fixed bin count.",
     "kind": "choice",
-    "label": "Bin Mode",
+    "label": "Bin mode",
     "name": "bin_mode",
     "options": [
      {
       "doc": "Use the rule chosen in Rule.",
-      "label": "Auto Rule",
+      "label": "Auto rule",
       "value": "auto_rule"
      },
      {
       "doc": "Use the fixed count in Bins.",
-      "label": "Fixed Count",
+      "label": "Fixed count",
       "value": "fixed_count"
      }
     ],
@@ -858,7 +882,7 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "Automatic rule used when Bin Mode is Auto Rule.",
+    "description": "Automatic rule used when Bin mode is Auto rule.",
     "kind": "choice",
     "label": "Rule",
     "name": "bin_rule",
@@ -917,7 +941,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 10,
-    "description": "Number of bins when Bin Mode is Fixed Count.",
+    "description": "Number of bins when Bin mode is Fixed count.",
     "kind": "int",
     "label": "Bins",
     "maximum": 1000,
@@ -953,7 +977,7 @@
     "default": "Waiting for Values",
     "description": "Current chart status.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1024,7 +1048,7 @@
     "chart"
    ],
    "class": "Display",
-   "description": "Bins numeric values using the same rules as the Histogram node and draws the distribution as a bar chart. Non-finite values are ignored and counted in the status.",
+   "description": "Bins numeric values using the same rules as the Histogram node (capped at 1,000 bins) and draws the distribution as bars. Non-finite values are ignored and counted in the status.",
    "icon": "chart-histogram",
    "name": "Histogram Chart",
    "subclass": "Chart",
@@ -1086,7 +1110,7 @@
     "default": "",
     "description": "Optional label for the column axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "Column",
@@ -1098,7 +1122,7 @@
     "default": "",
     "description": "Optional label for the row axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Row",
@@ -1110,7 +1134,7 @@
     "default": "viridis",
     "description": "Colour ramp used to shade the cells.",
     "kind": "choice",
-    "label": "Colour Scale",
+    "label": "Colour scale",
     "name": "color_scale",
     "options": [
      {
@@ -1176,7 +1200,7 @@
     "default": "Waiting for Values",
     "description": "Current chart status, including any block-averaging reduction.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1317,7 +1341,7 @@
     "default": "",
     "description": "Optional label for the group axis.",
     "kind": "text",
-    "label": "X Label",
+    "label": "X label",
     "name": "x_label",
     "persisted": true,
     "placeholder": "Group",
@@ -1329,7 +1353,7 @@
     "default": "",
     "description": "Optional label for the value axis.",
     "kind": "text",
-    "label": "Y Label",
+    "label": "Y label",
     "name": "y_label",
     "persisted": true,
     "placeholder": "Value",
@@ -1354,7 +1378,7 @@
     "default": "Waiting for Values",
     "description": "Current chart status.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1456,7 +1480,7 @@
     "chart"
    ],
    "class": "Display",
-   "description": "Summarizes each group with its median, quartiles, 1.5x IQR whiskers and outliers. Accepts a 1-D array or list, a 2-D array (one group per column), or a list of arrays/lists (one group per entry).",
+   "description": "Summarizes each group (up to 200 groups, up to 500 outermost outliers per group) with its median, quartiles, 1.5x IQR whiskers and outliers. Accepts a 1-D array or list, a 2-D array (one group per column), or a list of arrays/lists (one group per entry).",
    "icon": "chart-arrows-vertical",
    "name": "Box Plot",
    "subclass": "Chart",

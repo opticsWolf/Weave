@@ -5791,3 +5791,100 @@ fn chart_displays_draw_all_six_types_at_multiple_zooms_and_handle_bad_values(cx:
         assert!(s.vcx.debug_bounds(leak(node_sel.clone())).is_some());
     }
 }
+
+#[gpui_kit::test]
+fn measure_chart_frame_times(cx: &mut TestAppContext) {
+    use std::time::Instant;
+    let mut s = open(cx, Box::new(Local::native()));
+    let line = add(&mut s, "LineChart", [80.0, 80.0], json!({}));
+    click(&mut s, format!("header:{line}"));
+    let set_chart = |s: &mut Shell, uid: &str, value: J| {
+        s.view.update(&mut s.vcx, |w, cx| {
+            let node = w.canvas.graph.nodes.get_mut(uid).expect("node");
+            node.displays.insert("chart_view".into(), value);
+            w.canvas.generation += 1;
+            cx.notify();
+        });
+        s.vcx.run_until_parked();
+    };
+    let line_pts: Vec<f64> = (0..4_000).map(|i| (i as f64 * 0.01).sin()).collect();
+    let line_val = json!({"type": "line", "series": [{"name": "s1", "y": line_pts}]});
+    set_chart(&mut s, &line, line_val);
+    let frames = 20;
+    let t0 = Instant::now();
+    for _ in 0..frames {
+        s.view.update(&mut s.vcx, |w, cx| {
+            w.canvas.generation = w.canvas.generation.wrapping_add(1);
+            cx.notify();
+        });
+        s.vcx.run_until_parked();
+    }
+    let line_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    let nb = s.vcx.debug_bounds(leak(format!("node-field:{line}:chart_view:chart"))).expect("line bounds");
+    let t_move = Instant::now();
+    for i in 0..frames {
+        let p = gpui_kit::point(
+            nb.origin.x + gpui_kit::px(20.0 + (i as f32) * 3.0),
+            nb.origin.y + gpui_kit::px(20.0 + (i as f32) * 2.0),
+        );
+        s.vcx.simulate_mouse_move(p, None, gpui_kit::Modifiers::default());
+        s.vcx.run_until_parked();
+    }
+    let line_move_ms = t_move.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+
+    let heat_vals: Vec<Vec<f64>> =
+        (0..100).map(|r| (0..100).map(|c| (r * 100 + c) as f64).collect()).collect();
+    let heat_val = json!({"type": "heatmap", "values": heat_vals});
+    set_chart(&mut s, &line, heat_val);
+    let t1 = Instant::now();
+    for _ in 0..frames {
+        s.view.update(&mut s.vcx, |w, cx| {
+            w.canvas.generation = w.canvas.generation.wrapping_add(1);
+            cx.notify();
+        });
+        s.vcx.run_until_parked();
+    }
+    let heat_ms = t1.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    let hb = s.vcx.debug_bounds(leak(format!("node-field:{line}:chart_view:chart"))).expect("heat bounds");
+    let t_hm = Instant::now();
+    for i in 0..frames {
+        let p = gpui_kit::point(
+            hb.origin.x + gpui_kit::px(20.0 + (i as f32) * 3.0),
+            hb.origin.y + gpui_kit::px(20.0 + (i as f32) * 2.0),
+        );
+        s.vcx.simulate_mouse_move(p, None, gpui_kit::Modifiers::default());
+        s.vcx.run_until_parked();
+    }
+    let heat_move_ms = t_hm.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    eprintln!(
+        "CHART_PERF line_frame={line_ms:.2}ms line_move={line_move_ms:.2}ms heat_frame={heat_ms:.2}ms heat_move={heat_move_ms:.2}ms"
+    );
+}
+
+#[gpui_kit::test]
+fn chart_slots_are_pruned_when_node_is_removed(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let uid = add(&mut s, "LineChart", [80.0, 80.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas
+            .graph
+            .nodes
+            .get_mut(&uid)
+            .expect("node")
+            .displays
+            .insert("chart_view".into(), json!({"type": "line", "series": [{"y": [1.0, 2.0, 3.0]}]}));
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    let before = s.view.read_with(&s.vcx, |w, _| w.edits.chart_count_for(&uid));
+    assert!(before > 0, "chart slot should be created when node is shown");
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.remove(&uid);
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    let after = s.view.read_with(&s.vcx, |w, _| w.edits.chart_count_for(&uid));
+    assert_eq!(after, 0, "prune_cards must drop chart slots for removed nodes");
+}

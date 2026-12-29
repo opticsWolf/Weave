@@ -362,13 +362,29 @@ fn outer_edges(s: &Sample, range: Option<(f64, f64)>) -> Result<(f64, f64), Stri
     Ok((first, last))
 }
 
-/// The number of equal bins rule *rule* picks.
-fn rule_bins(
+/// Maximum bins allowed for the `Histogram` node before returning an error.
+const MAX_HISTOGRAM_BINS: usize = 1_000_000;
+
+fn fmt_count_usize(n: usize) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+/// The number of equal bins rule *rule* picks (as `f64`, checked finite and >= 1).
+fn rule_bins_f64(
     s: &Sample,
     rule: &str,
     range: Option<(f64, f64)>,
     (first, last): (f64, f64),
-) -> Result<usize, String> {
+) -> Result<f64, String> {
     let kept = match range {
         Some(_) => {
             let keep: Vec<bool> = s.x.iter().map(|v| *v >= first && *v <= last).collect();
@@ -378,40 +394,109 @@ fn rule_bins(
     };
     let data = kept.as_ref().unwrap_or(s);
     if data.x.is_empty() {
-        return Ok(1);
+        return Ok(1.0);
     }
     let mut width = rule_width(rule, data, (first, last))?;
     if width == 0.0 {
-        return Ok(1);
+        return Ok(1.0);
     }
     if fam(data.nd.dtype) == Fam::Int && width < 1.0 {
         width = 1.0;
     }
     let k = ((last - first) / width).ceil();
-    if !k.is_finite() {
+    if !k.is_finite() || k < 1.0 {
         return Err(
             "Could not compute a finite bin count. Set a fixed bin count or filter out invalid values."
                 .into(),
         );
     }
-    Ok(k as usize)
+    Ok(k)
+}
+
+/// Counts, strictly increasing edges, and optional original bin count if capped.
+pub(crate) type CappedBins = (Vec<i64>, Vec<f64>, Option<usize>);
+
+/// Compute histogram counts and strictly increasing bin edges.
+///
+/// When `cap_to_max` is `true`, a bin count above `max_bins` is clamped to
+/// `max_bins` *before* building edges and the original requested count is
+/// returned in the third tuple slot (for status reporting). When `false`, a
+/// bin count above `max_bins` returns an error telling the user what to do.
+///
+/// When `cap_to_max` is `true`, if floating-point precision makes adjacent
+/// edges equal (for example very close values around `1e9`), the bin count is
+/// reduced until every edge strictly increases.
+pub(crate) fn histogram_capped(
+    s: &Sample,
+    bins: Result<&str, usize>,
+    range: Option<(f64, f64)>,
+    max_bins: usize,
+    cap_to_max: bool,
+) -> Result<CappedBins, String> {
+    let (mut first, mut last) = outer_edges(s, range)?;
+    let (mut n, capped_from) = match bins {
+        Err(n) => {
+            let n = n.max(1);
+            if n > max_bins {
+                if cap_to_max {
+                    (max_bins, Some(n))
+                } else {
+                    return Err(format!(
+                        "Requested {} bins, above the limit of {}. Use a smaller fixed bin count.",
+                        fmt_count_usize(n),
+                        fmt_count_usize(max_bins)
+                    ));
+                }
+            } else {
+                (n, None)
+            }
+        }
+        Ok(rule) => {
+            let k = rule_bins_f64(s, rule, range, (first, last))?;
+            if k > max_bins as f64 {
+                if cap_to_max {
+                    let req = if k > usize::MAX as f64 { usize::MAX } else { k as usize };
+                    (max_bins, Some(req))
+                } else {
+                    let req_text =
+                        if k > u128::MAX as f64 { format!("{k:.2e}") } else { fmt_count_usize(k as usize) };
+                    return Err(format!(
+                        "The '{rule}' rule asked for {req_text} bins (maximum {}). Use a fixed bin count, choose another rule, or remove outliers.",
+                        fmt_count_usize(max_bins)
+                    ));
+                }
+            } else {
+                ((k as usize).max(1), None)
+            }
+        }
+    };
+    let mut edges = linspace_f64(first, last, n as i64 + 1)?;
+    if cap_to_max {
+        while n > 1 && edges.windows(2).any(|w| w[1] <= w[0]) {
+            n /= 2;
+            edges = linspace_f64(first, last, n as i64 + 1)?;
+        }
+        if edges.windows(2).any(|w| w[1] <= w[0]) {
+            let step = (first.abs() * f64::EPSILON).max(1e-12);
+            first -= step;
+            last += step;
+            n = 1;
+            edges = vec![first, last];
+        }
+    }
+    Ok((bin_counts(&s.x, first, last, n, &edges), edges, capped_from))
 }
 
 /// `np.histogram(a, bins, range)`: the counts and the edges (`bins`: a
-/// rule name, or a bin count).
+/// rule name, or a bin count). Errors above 1,000,000 bins.
+#[allow(dead_code)]
 pub(crate) fn histogram(
     s: &Sample,
     bins: Result<&str, usize>,
     range: Option<(f64, f64)>,
 ) -> Result<(Vec<i64>, Vec<f64>), String> {
-    let edges_ = outer_edges(s, range)?;
-    let n = match bins {
-        Err(n) => n,
-        Ok(rule) => rule_bins(s, rule, range, edges_)?,
-    };
-    let (first, last) = edges_;
-    let edges = linspace_f64(first, last, n as i64 + 1)?;
-    Ok((bin_counts(&s.x, first, last, n, &edges), edges))
+    let (counts, edges, _) = histogram_capped(s, bins, range, MAX_HISTOGRAM_BINS, false)?;
+    Ok((counts, edges))
 }
 
 /// The histogram's counts and bin edges.
