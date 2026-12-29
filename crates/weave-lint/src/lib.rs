@@ -1135,6 +1135,7 @@ fn examples(cx: &mut Ctx<'_>) {
                 }
             }
         }
+        let is_error_example = obj.get("error").is_some_and(J::is_string);
         let check_port_map = |cx: &mut Ctx<'_>,
                               part: &str,
                               ports: &HashMap<&str, &weave_core::declaration::PortDecl>,
@@ -1152,7 +1153,7 @@ fn examples(cx: &mut Ctx<'_>) {
             for (key, value) in values {
                 let loc = format!("examples[{i}].{part}.{key}");
                 if let Some(port) = ports.get(key.as_str()) {
-                    if !port_value_fits(&port.datatype, value) {
+                    if !is_error_example && !port_value_fits(&port.datatype, value) {
                         cx.add(
                             "WL191",
                             Severity::Error,
@@ -1181,7 +1182,7 @@ fn examples(cx: &mut Ctx<'_>) {
             for (key, value) in params_obj {
                 let loc = format!("examples[{i}].params.{key}");
                 if let Some(control) = params.get(key.as_str()) {
-                    if let Err(why) = control_value_fits(control, value) {
+                    if !is_error_example && let Err(why) = control_value_fits(control, value) {
                         cx.add("WL191", Severity::Error, &loc, format!("param {key:?} {why}"));
                     }
                 } else if !dynamic {
@@ -2085,6 +2086,29 @@ mod tests {
         dyn_decl.state.signature = dyn_decl.signature();
         let got = rules(&lint(&dyn_decl, &Options::default()));
         assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
+
+        // Error examples may carry values that do not fit the declared type
+        // or choice, while unknown port names still fail WL190.
+        let mut err_decl = clean();
+        err_decl.examples = vec![json!({
+            "title": "wrong type and unknown choice are allowed on error examples",
+            "inputs": {"a": "not a number"},
+            "params": {"mode": "bogus"},
+            "error": "Bad input."
+        })];
+        err_decl.state.signature = err_decl.signature();
+        let got = rules(&lint(&err_decl, &Options::default()));
+        assert!(!got.iter().any(|r| r == "WL191"), "{got:?}");
+        assert!(!got.iter().any(|r| r == "WL190"), "{got:?}");
+
+        err_decl.examples.push(json!({
+            "title": "unknown port stays WL190 even on error examples",
+            "inputs": {"ghost": 1},
+            "error": "Bad input."
+        }));
+        err_decl.state.signature = err_decl.signature();
+        let got = rules(&lint(&err_decl, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
     }
 
     #[test]

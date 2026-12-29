@@ -20,7 +20,13 @@ pub fn value_type_name(v: &Value) -> String {
         Value::Map(_) => "dictionary".into(),
         Value::Bytes(_) => "bytes".into(),
         Value::Array(_) => "array".into(),
-        Value::Opaque(o) => o.type_name(),
+        Value::Opaque(o) => {
+            if o.as_table().is_some() {
+                "table".into()
+            } else {
+                o.type_name()
+            }
+        }
     }
 }
 
@@ -37,6 +43,9 @@ pub fn type_with_article(v: &Value) -> String {
         Value::Bytes(_) => "bytes".into(),
         Value::Array(_) => "an array".into(),
         Value::Opaque(o) => {
+            if o.as_table().is_some() {
+                return "a table".into();
+            }
             let name = o.type_name();
             let article = match name.chars().next().map(|c| c.to_ascii_lowercase()) {
                 Some('a' | 'e' | 'i' | 'o' | 'u') => "an",

@@ -205,10 +205,16 @@ fn the_op_schema_round_trips_and_applies_as_one_step() {
 fn refusals_say_why() {
     let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
     let (a, m) = build(&mut c, &mut s);
+    ok(
+        &mut c,
+        &mut s,
+        "graph.apply",
+        json!({"ops": [{"op": "add_port", "uid": m, "name": "go", "datatype": "exec"}]}),
+    );
     let err =
-        call(&mut c, &mut s, "wire.connect", json!({"src": a, "output": "out", "dst": m, "input": "B"}))
+        call(&mut c, &mut s, "wire.connect", json!({"src": a, "output": "out", "dst": m, "input": "go"}))
             .unwrap_err();
-    assert_eq!(err.code, RpcError::REFUSED, "any -> float is not the canvas rule: {err}");
+    assert_eq!(err.code, RpcError::REFUSED, "any -> exec is not allowed: {err}");
     let err = call(
         &mut c,
         &mut s,

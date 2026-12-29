@@ -1,0 +1,328 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Runtime-checked `Generic -> target` wires (`Conversion::ByValue`),
+//! native conversions into `Bool`, and graph save/load round-tripping.
+
+use std::any::Any;
+use std::sync::Arc;
+
+use serde_json::json;
+use weave_core::array::Array;
+use weave_core::document::Document;
+use weave_core::document::persist::to_text;
+use weave_core::engine::Engine;
+use weave_core::kernels::Catalog;
+use weave_core::node::{Context, FnKernel, KernelOutput, NodeSpec, NodeState, Role};
+use weave_core::types::{BOOL, Cast, Conversion, DUMMY, EXEC, GENERIC, TypeMeta, TypeRegistry};
+use weave_core::value::{Opaque, Table, Value, ValueMap};
+
+#[derive(Debug)]
+struct FakeTable;
+impl Table for FakeTable {
+    fn rows(&self) -> usize {
+        1
+    }
+    fn columns(&self) -> Vec<String> {
+        vec!["c".into()]
+    }
+    fn dtypes(&self) -> Vec<String> {
+        vec!["Int64".into()]
+    }
+    fn cell_text(&self, _row: usize, _col: usize) -> String {
+        "1".into()
+    }
+}
+impl Opaque for FakeTable {
+    fn type_name(&self) -> String {
+        "DataFrame".into()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_table(&self) -> Option<&dyn Table> {
+        Some(self)
+    }
+}
+
+#[derive(Debug)]
+struct PluginHandle;
+impl Opaque for PluginHandle {
+    fn type_name(&self) -> String {
+        "my_handle".into()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[derive(Debug)]
+struct UnknownOpaque;
+impl Opaque for UnknownOpaque {
+    fn type_name(&self) -> String {
+        "totally_unknown".into()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn emit(eng: &mut Engine, out_ty: &str, value: Value) -> weave_core::engine::NodeId {
+    let spec = NodeSpec::new("Emit").output("out", out_ty);
+    eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), value.clone())])))
+        })),
+    )
+}
+
+fn sink(eng: &mut Engine, in_ty: &str, port: &str) -> weave_core::engine::NodeId {
+    let p = port.to_string();
+    let spec = NodeSpec::new("Sink").input(port, in_ty).output("got", "any");
+    eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            Ok(KernelOutput::Map(ValueMap::from([("got".to_string(), i[&p].clone())])))
+        })),
+    )
+}
+
+#[test]
+fn generic_output_connects_to_everything_except_exec_and_dummy() {
+    let mut r = TypeRegistry::builtin();
+    let custom = r.register_declared("my_handle", None, TypeMeta::default()).unwrap();
+    for id in r.ids() {
+        let conv = r.conversion(GENERIC, id);
+        if id == GENERIC {
+            assert!(matches!(conv, Some(Conversion::Keep)));
+        } else if id == EXEC || id == DUMMY {
+            assert!(conv.is_none(), "Generic must not connect to {}", r.name(id));
+        } else {
+            assert!(matches!(conv, Some(Conversion::ByValue)), "Generic -> {}", r.name(id));
+        }
+    }
+    assert!(r.can_connect(GENERIC, custom));
+    // Typed wires remain strict.
+    assert!(!r.can_connect(r.resolve("float"), r.resolve("int")));
+    assert!(!r.can_connect(r.resolve("list"), r.resolve("bool")));
+    assert!(!r.can_connect(r.resolve("dict"), r.resolve("bool")));
+    assert!(matches!(
+        r.conversion(r.resolve("int"), r.resolve("float")),
+        Some(Conversion::Cast(Cast::Native(_)))
+    ));
+}
+
+#[test]
+fn by_value_matches_typed_wire_across_all_value_kinds_and_targets() {
+    let values: Vec<(&str, Value)> = vec![
+        ("None", Value::None),
+        ("Bool", Value::Bool(true)),
+        ("Int", Value::Int(3)),
+        ("Float", Value::Float(2.5)),
+        ("String", Value::str("true")),
+        ("List", Value::list(vec![Value::Int(1)])),
+        ("Dict", Value::map([("k".to_string(), Value::Int(1))].into_iter().collect())),
+        ("Bytes", Value::Bytes(Arc::from([1_u8, 2]))),
+        ("NdArray", Value::from(Array::from_vec(vec![1_i64, 2], vec![2]).unwrap())),
+        ("DataFrame", Value::Opaque(Arc::new(FakeTable))),
+        ("my_handle", Value::Opaque(Arc::new(PluginHandle))),
+        ("totally_unknown", Value::Opaque(Arc::new(UnknownOpaque))),
+    ];
+    let targets = [
+        "Generic",
+        "Number",
+        "Float",
+        "Int",
+        "Bool",
+        "String",
+        "List",
+        "Dict",
+        "Bytes",
+        "NdArray",
+        "DataFrame",
+        "FilePath",
+        "my_handle",
+    ];
+
+    for (val_ty, val) in &values {
+        for target in targets {
+            let mut gen_eng = Engine::new();
+            gen_eng.types.register_declared("my_handle", None, TypeMeta::default()).unwrap();
+            let g_src = emit(&mut gen_eng, "Generic", val.clone());
+            let g_dst = sink(&mut gen_eng, target, "condition");
+            gen_eng.connect(g_src, "out", g_dst, "condition", true).unwrap();
+            let g_res = gen_eng.request(g_dst, "got").unwrap();
+            let g_err = gen_eng.node(g_dst).unwrap().last_error().map(|e| (e.message.clone(), e.upstream));
+
+            // Source node must never be blamed for a receiver's runtime type mismatch.
+            assert_eq!(gen_eng.node(g_src).unwrap().state(), NodeState::Normal);
+
+            if val.is_none() {
+                assert!(g_err.is_none(), "None -> {target}: {g_err:?}");
+                assert_eq!(g_res, Value::None);
+                continue;
+            }
+            if *val_ty == "totally_unknown" {
+                if target == "Generic" || target == "my_handle" {
+                    assert!(g_err.is_none(), "unknown opaque -> {target}: {g_err:?}");
+                } else {
+                    assert!(g_err.is_some(), "unknown opaque -> {target} must fail");
+                    assert!(!g_err.unwrap().1, "normal node error");
+                }
+                continue;
+            }
+
+            let mut typ_eng = Engine::new();
+            typ_eng.types.register_declared("my_handle", None, TypeMeta::default()).unwrap();
+            let src_id = typ_eng.types.resolve(val_ty);
+            let dst_id = typ_eng.types.resolve(target);
+            if typ_eng.types.can_connect(src_id, dst_id) {
+                let t_src = emit(&mut typ_eng, val_ty, val.clone());
+                let t_dst = sink(&mut typ_eng, target, "condition");
+                typ_eng.connect(t_src, "out", t_dst, "condition", true).unwrap();
+                let t_res = typ_eng.request(t_dst, "got").unwrap();
+                let t_err =
+                    typ_eng.node(t_dst).unwrap().last_error().map(|e| (e.message.clone(), e.upstream));
+                assert_eq!(g_err, t_err, "{val_ty} -> {target} error mismatch");
+                if g_err.is_none() {
+                    if let (Value::Opaque(a), Value::Opaque(b)) = (&g_res, &t_res) {
+                        assert_eq!(a.type_name(), b.type_name(), "{val_ty} -> {target}");
+                    } else {
+                        assert_eq!(g_res, t_res, "{val_ty} -> {target} value mismatch");
+                    }
+                }
+            } else {
+                let (msg, upstream) = g_err.unwrap_or_else(|| panic!("{val_ty} -> {target} should fail"));
+                assert!(!upstream, "{val_ty} -> {target}: must be normal error, got {msg}");
+                assert!(msg.starts_with("Condition needs "), "{val_ty} -> {target}: {msg}");
+                if dst_id == BOOL && (*val_ty == "List" || *val_ty == "Dict") {
+                    assert!(msg.contains("Is Empty"), "{val_ty} -> Bool: {msg}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bool_native_conversions_cover_every_case() {
+    let run_bool = |v: Value| -> Result<Value, String> {
+        let mut eng = Engine::new();
+        let src = emit(&mut eng, "Generic", v);
+        let dst = sink(&mut eng, "Bool", "condition");
+        eng.connect(src, "out", dst, "condition", true).unwrap();
+        let out = eng.request(dst, "got").unwrap();
+        match eng.node(dst).unwrap().last_error() {
+            Some(e) => Err(e.message.clone()),
+            None => Ok(out),
+        }
+    };
+
+    assert_eq!(run_bool(Value::Bool(true)), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::Bool(false)), Ok(Value::Bool(false)));
+    assert_eq!(run_bool(Value::Int(0)), Ok(Value::Bool(false)));
+    assert_eq!(run_bool(Value::Int(1)), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::Int(-7)), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::Float(0.0)), Ok(Value::Bool(false)));
+    assert_eq!(run_bool(Value::Float(-0.0)), Ok(Value::Bool(false)));
+    assert_eq!(run_bool(Value::Float(0.25)), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::Float(f64::INFINITY)), Ok(Value::Bool(true)));
+    assert!(run_bool(Value::Float(f64::NAN)).unwrap_err().contains("NaN"));
+
+    assert_eq!(run_bool(Value::str("true")), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::str("  TrUe \n")), Ok(Value::Bool(true)));
+    assert_eq!(run_bool(Value::str("false")), Ok(Value::Bool(false)));
+    assert_eq!(run_bool(Value::str("\tFALSE\r\n")), Ok(Value::Bool(false)));
+
+    let bad = run_bool(Value::str("maybe")).unwrap_err();
+    assert!(bad.contains("\"maybe\""), "{bad}");
+    let long = "x".repeat(80);
+    let long_err = run_bool(Value::str(&long)).unwrap_err();
+    assert!(long_err.contains(&format!("\"{}...\"", "x".repeat(40))), "{long_err}");
+
+    let list_err = run_bool(Value::list(vec![])).unwrap_err();
+    assert_eq!(list_err, "Condition needs true or false, got a list. Use Is Empty to check if it is empty.");
+    let dict_err = run_bool(Value::map(Default::default())).unwrap_err();
+    assert_eq!(
+        dict_err,
+        "Condition needs true or false, got a dictionary. Use Is Empty to check if it is empty."
+    );
+    let arr_err = run_bool(Value::from(Array::from_vec(vec![true], vec![1]).unwrap())).unwrap_err();
+    assert_eq!(arr_err, "Condition needs true or false, got an array.");
+    let tbl_err = run_bool(Value::Opaque(Arc::new(FakeTable))).unwrap_err();
+    assert_eq!(tbl_err, "Condition needs true or false, got a table.");
+}
+
+#[test]
+fn saved_graph_with_generic_to_typed_wire_round_trips() {
+    let mut eng = Engine::new();
+    let mut doc = Document::new(Arc::new(Catalog::builtin()));
+    let c = doc.add_node(&mut eng, "Constant", (0.0, 0.0), 0).unwrap();
+    let m = doc.add_node(&mut eng, "ScalarMath", (250.0, 0.0), 0).unwrap();
+    doc.set_param(&mut eng, &c, "value", Value::Int(7), weave_core::history::Coalesce::Window, 0).unwrap();
+    doc.set_param(&mut eng, &m, "B", Value::Float(3.0), weave_core::history::Coalesce::Window, 0).unwrap();
+    doc.connect(&mut eng, &c, "out", &m, "A", 0).unwrap();
+    let cid = doc.resolve(&eng, &c).unwrap();
+    let mid = doc.resolve(&eng, &m).unwrap();
+    assert_eq!(eng.request(mid, "result").unwrap(), Value::Int(10));
+    assert_eq!(eng.node(cid).unwrap().state(), NodeState::Normal);
+
+    let saved = doc.save(&eng, json!({})).unwrap();
+    let first = to_text(&saved);
+
+    let mut eng2 = Engine::new();
+    let mut doc2 = Document::new(Arc::new(Catalog::builtin()));
+    let loaded = doc2.load(&mut eng2, &saved).unwrap();
+    assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
+    let mid2 = doc2.resolve(&eng2, &m).unwrap();
+    assert_eq!(eng2.request(mid2, "result").unwrap(), Value::Int(10));
+    let second = to_text(&doc2.save(&eng2, loaded.sections).unwrap());
+    assert_eq!(second, first);
+
+    // Silence unused import warning if Role is kept for clarity.
+    let _ = Role::Internal;
+}
+
+#[test]
+fn list_to_array_cast_preserves_int_bool_and_rejects_bad_lists() {
+    let run_arr = |v: Value| -> Result<Value, String> {
+        let mut eng = Engine::new();
+        let src = emit(&mut eng, "Generic", v);
+        let dst = sink(&mut eng, "NdArray", "array");
+        eng.connect(src, "out", dst, "array", true).unwrap();
+        let out = eng.request(dst, "got").unwrap();
+        match eng.node(dst).unwrap().last_error() {
+            Some(e) => Err(e.message.clone()),
+            None => Ok(out),
+        }
+    };
+
+    let big = 9_007_199_254_740_993_i64;
+    let Value::Array(ints) = run_arr(Value::list(vec![Value::Int(big), Value::Int(2)])).unwrap() else {
+        panic!("expected int array");
+    };
+    assert_eq!(ints.as_slice::<i64>().unwrap(), &[big, 2]);
+
+    let Value::Array(grid) = run_arr(Value::list(vec![
+        Value::list(vec![Value::Int(1), Value::Float(2.5)]),
+        Value::list(vec![Value::Int(3), Value::Int(4)]),
+    ]))
+    .unwrap() else {
+        panic!("expected float array");
+    };
+    assert_eq!(grid.shape(), &[2, 2]);
+    assert_eq!(grid.to_f64(), vec![1.0, 2.5, 3.0, 4.0]);
+
+    let Value::Array(bools) = run_arr(Value::list(vec![Value::Bool(true), Value::Bool(false)])).unwrap()
+    else {
+        panic!("expected bool array");
+    };
+    assert_eq!(bools.as_slice::<bool>().unwrap(), &[true, false]);
+
+    assert!(
+        run_arr(Value::list(vec![Value::list(vec![Value::Int(1)]), Value::list(vec![])]))
+            .unwrap_err()
+            .contains("ragged")
+    );
+    assert!(run_arr(Value::list(vec![Value::Int(1), Value::str("x")])).unwrap_err().contains("text"));
+}
