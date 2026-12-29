@@ -41,7 +41,7 @@
    {
     "datatype": "string",
     "default": "Waiting for input",
-    "description": "Current conversion status or error text.",
+    "description": "Current conversion status.",
     "kind": "display",
     "label": null,
     "muted": true,

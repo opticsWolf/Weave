@@ -88,7 +88,10 @@ fn dynamic_nodes_build_the_v6_facts_and_structures() {
     assert!(checked > 0);
 }
 
-fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
+fn try_run(
+    kind: &str,
+    inputs: &[(&str, Value)],
+) -> Result<(ValueMap, ValueMap), weave_core::node::KernelError> {
     let entry = weave_stdlib::catalog().get(kind).unwrap().clone();
     let mut kernel = (entry.make)();
     let mut ctx = Context::new(
@@ -96,11 +99,15 @@ fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
         entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
     );
     let inputs: ValueMap = inputs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    let out = match kernel.compute(&inputs, &mut ctx).unwrap() {
+    let out = match kernel.compute(&inputs, &mut ctx)? {
         KernelOutput::Map(m) => m,
         other => panic!("{kind}: {other:?}"),
     };
-    (out, ctx.displays().iter().cloned().collect())
+    Ok((out, ctx.displays().iter().cloned().collect()))
+}
+
+fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
+    try_run(kind, inputs).unwrap()
 }
 
 #[test]
@@ -253,12 +260,58 @@ fn the_converter_reports_as_v6() {
         assert_eq!(o["result"], Value::Int(want), "{method} of {x}");
         assert_eq!(d["status"], Value::str(format!("Converted: {want}")));
     }
-    let (_, d) = run("FloatToInteger", &[]);
+    let (o, d) = run("FloatToInteger", &[]);
+    assert_eq!(o["result"], Value::None);
     assert_eq!(d["status"], Value::str("Waiting for input"));
-    let (_, d) = run("FloatToInteger", &[("val", Value::Float(f64::INFINITY))]);
-    assert_eq!(d["status"], Value::str("Error: cannot convert float infinity to integer"));
-    let (_, d) = run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]);
-    assert_eq!(d["status"], Value::str("Error: Unknown method: x"));
+    let err = try_run("FloatToInteger", &[("val", Value::Float(f64::INFINITY))]).unwrap_err();
+    assert!(err.message.contains("infinity"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Float(f64::NAN))]).unwrap_err();
+    assert!(err.message.contains("NaN"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Float(1e30))]).unwrap_err();
+    assert!(err.message.contains("64-bit integer"), "{}", err.message);
+    let err =
+        try_run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]).unwrap_err();
+    assert_eq!(err.message, "Unknown method: x");
+}
+
+#[test]
+fn range_nodes_error_on_zero_step_and_keep_empty_ranges() {
+    let err = try_run(
+        "IntegerRange",
+        &[("start", Value::Int(0)), ("stop", Value::Int(5)), ("step", Value::Int(0))],
+    )
+    .unwrap_err();
+    assert!(err.message.contains("zero"), "{}", err.message);
+    let (o, _) =
+        run("IntegerRange", &[("start", Value::Int(5)), ("stop", Value::Int(5)), ("step", Value::Int(1))]);
+    assert_eq!(o["list"], Value::list(vec![]));
+    let (o, _) =
+        run("IntegerRange", &[("start", Value::Int(5)), ("stop", Value::Int(1)), ("step", Value::Int(1))]);
+    assert_eq!(o["list"], Value::list(vec![]));
+
+    let err = try_run(
+        "FloatRange",
+        &[("start", Value::Float(0.0)), ("stop", Value::Float(5.0)), ("step", Value::Float(0.0))],
+    )
+    .unwrap_err();
+    assert!(err.message.contains("zero"), "{}", err.message);
+    let (o, _) = run(
+        "FloatRange",
+        &[("start", Value::Float(5.0)), ("stop", Value::Float(5.0)), ("step", Value::Float(1.0))],
+    );
+    assert_eq!(o["list"], Value::list(vec![]));
+    let (o, _) = run(
+        "FloatRange",
+        &[("start", Value::Float(5.0)), ("stop", Value::Float(1.0)), ("step", Value::Float(1.0))],
+    );
+    assert_eq!(o["list"], Value::list(vec![]));
+    assert!(
+        try_run(
+            "FloatRange",
+            &[("start", Value::Float(0.0)), ("stop", Value::Float(1e9)), ("step", Value::Float(1.0))]
+        )
+        .is_err()
+    );
 }
 
 #[test]
