@@ -244,78 +244,6 @@ pub fn register_types(types: &mut weave_core::types::TypeRegistry) {
     types.set_cast(df, nd, Cast::Native(df_to_array));
 }
 
-#[cfg(test)]
-mod type_cast_tests {
-    use super::*;
-    use weave_core::array::Array;
-    use weave_core::types::{Cast, Conversion, TypeRegistry};
-
-    #[test]
-    fn table_casts_round_trip_and_preserve_types() {
-        let mut reg = TypeRegistry::builtin();
-        register_types(&mut reg);
-        let (df, list, dict, json, nd) = (
-            reg.resolve("dataframe"),
-            reg.resolve("list"),
-            reg.resolve("dict"),
-            reg.resolve("json"),
-            reg.resolve("ndarray"),
-        );
-
-        let cast = |s, t, v: Value| match reg.conversion(s, t) {
-            Some(Conversion::Cast(Cast::Native(f))) => f(&v),
-            other => panic!("expected native cast for {s}->{t}, got {other:?}"),
-        };
-
-        let big = 9_007_199_254_740_993_i64;
-        let rows = Value::list(vec![
-            Value::map(
-                [("a".to_string(), Value::Int(big)), ("b".to_string(), Value::Int(2))].into_iter().collect(),
-            ),
-            Value::map(
-                [("a".to_string(), Value::Int(3)), ("b".to_string(), Value::Int(4))].into_iter().collect(),
-            ),
-        ]);
-        let table = cast(list, df, rows.clone()).unwrap();
-        assert_eq!(cast(df, list, table.clone()).unwrap(), rows);
-
-        let dict_val = cast(df, dict, table.clone()).unwrap();
-        let table2 = cast(dict, df, dict_val.clone()).unwrap();
-        assert_eq!(cast(df, dict, table2).unwrap(), dict_val);
-        assert_eq!(cast(df, json, table.clone()).unwrap(), dict_val);
-        let table3 = cast(json, df, dict_val).unwrap();
-        assert_eq!(Frame::of(&table3), Frame::of(&table));
-
-        let Value::Array(arr) = cast(df, nd, table).unwrap() else { panic!("expected array") };
-        assert_eq!(arr.shape(), &[2, 2]);
-        assert_eq!(arr.as_slice::<i64>().unwrap(), &[big, 2, 3, 4]);
-
-        let arr_val = Value::from(Array::from_vec(vec![true, false], vec![2]).unwrap());
-        let bool_tbl = cast(nd, df, arr_val).unwrap();
-        let Value::Array(back) = cast(df, nd, bool_tbl).unwrap() else { panic!("expected bool array") };
-        assert_eq!(back.as_slice::<bool>().unwrap(), &[true, false]);
-
-        let text_tbl = cast(
-            dict,
-            df,
-            Value::map([("s".to_string(), Value::list(vec![Value::str("hi")]))].into_iter().collect()),
-        )
-        .unwrap();
-        assert!(cast(df, nd, text_tbl).unwrap_err().contains("not numeric"));
-
-        for src in reg.ids() {
-            for dst in reg.ids() {
-                assert!(
-                    !matches!(reg.conversion(src, dst), Some(Conversion::Cast(Cast::Host))),
-                    "{} -> {} still uses Cast::Host",
-                    reg.name(src),
-                    reg.name(dst)
-                );
-            }
-        }
-    }
-}
-
 pub(crate) fn out<const N: usize>(items: [(&str, Value); N]) -> Result<KernelOutput, KernelError> {
     Ok(KernelOutput::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<ValueMap>()))
 }
@@ -622,5 +550,77 @@ impl Kernel for TableView {
         ctx.display("shape", Value::str(shape));
         ctx.display("table_data", data);
         Ok(KernelOutput::Map(ValueMap::new()))
+    }
+}
+
+#[cfg(test)]
+mod type_cast_tests {
+    use super::*;
+    use weave_core::array::Array;
+    use weave_core::types::{Cast, Conversion, TypeRegistry};
+
+    #[test]
+    fn table_casts_round_trip_and_preserve_types() {
+        let mut reg = TypeRegistry::builtin();
+        register_types(&mut reg);
+        let (df, list, dict, json, nd) = (
+            reg.resolve("dataframe"),
+            reg.resolve("list"),
+            reg.resolve("dict"),
+            reg.resolve("json"),
+            reg.resolve("ndarray"),
+        );
+
+        let cast = |s, t, v: Value| match reg.conversion(s, t) {
+            Some(Conversion::Cast(Cast::Native(f))) => f(&v),
+            other => panic!("expected native cast for {s}->{t}, got {other:?}"),
+        };
+
+        let big = 9_007_199_254_740_993_i64;
+        let rows = Value::list(vec![
+            Value::map(
+                [("a".to_string(), Value::Int(big)), ("b".to_string(), Value::Int(2))].into_iter().collect(),
+            ),
+            Value::map(
+                [("a".to_string(), Value::Int(3)), ("b".to_string(), Value::Int(4))].into_iter().collect(),
+            ),
+        ]);
+        let table = cast(list, df, rows.clone()).unwrap();
+        assert_eq!(cast(df, list, table.clone()).unwrap(), rows);
+
+        let dict_val = cast(df, dict, table.clone()).unwrap();
+        let table2 = cast(dict, df, dict_val.clone()).unwrap();
+        assert_eq!(cast(df, dict, table2).unwrap(), dict_val);
+        assert_eq!(cast(df, json, table.clone()).unwrap(), dict_val);
+        let table3 = cast(json, df, dict_val).unwrap();
+        assert_eq!(Frame::of(&table3), Frame::of(&table));
+
+        let Value::Array(arr) = cast(df, nd, table).unwrap() else { panic!("expected array") };
+        assert_eq!(arr.shape(), &[2, 2]);
+        assert_eq!(arr.as_slice::<i64>().unwrap(), &[big, 2, 3, 4]);
+
+        let arr_val = Value::from(Array::from_vec(vec![true, false], vec![2]).unwrap());
+        let bool_tbl = cast(nd, df, arr_val).unwrap();
+        let Value::Array(back) = cast(df, nd, bool_tbl).unwrap() else { panic!("expected bool array") };
+        assert_eq!(back.as_slice::<bool>().unwrap(), &[true, false]);
+
+        let text_tbl = cast(
+            dict,
+            df,
+            Value::map([("s".to_string(), Value::list(vec![Value::str("hi")]))].into_iter().collect()),
+        )
+        .unwrap();
+        assert!(cast(df, nd, text_tbl).unwrap_err().contains("not numeric"));
+
+        for src in reg.ids() {
+            for dst in reg.ids() {
+                assert!(
+                    !matches!(reg.conversion(src, dst), Some(Conversion::Cast(Cast::Host))),
+                    "{} -> {} still uses Cast::Host",
+                    reg.name(src),
+                    reg.name(dst)
+                );
+            }
+        }
     }
 }
