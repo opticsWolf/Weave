@@ -1956,8 +1956,13 @@ impl InspectorPanel {
             None if panel_tall(f) => self.panel_tall_row(paint, row, target),
             None => Self::panel_plain_row(paint, row, target),
         };
-        // A checkbox and a button say it themselves.
-        if captioned || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator) {
+        // A checkbox, a button, and charts/plots (which show their own value tooltips) omit the field help bubble.
+        let is_chart =
+            matches!(f.widget, Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. });
+        if captioned
+            || is_chart
+            || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator)
+        {
             return Some(row.into_any_element());
         }
         Some(hinted(row, f, key).w_full().into_any_element())
@@ -2446,7 +2451,14 @@ impl InspectorPanel {
                 {
                     Self::node_field_editor(&mut paint, target, fr)
                 }
-                _ if panel_tall(f) => self.node_field_tall(&mut paint, target, fr),
+                _ if panel_tall(f) => {
+                    // Charts show their own hover tooltips instead of the field description bubble.
+                    own = matches!(
+                        f.widget,
+                        Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. }
+                    );
+                    self.node_field_tall(&mut paint, target, fr)
+                }
                 _ => {
                     own = !matches!(
                         f.widget,

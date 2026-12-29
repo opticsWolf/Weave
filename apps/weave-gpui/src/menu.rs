@@ -1644,11 +1644,14 @@ impl<'a> MenuSnapshot<'a> {
             .icon("table")
             .row(),
         );
-        // Keep the display field's own entries (Copy value = full JSON) below Copy data.
-        let field_extra = self.field_rows(node, field, false, None, None);
-        if !field_extra.is_empty() {
-            rows.push(Row::Separator);
-            rows.extend(field_extra);
+        // Keep the full JSON copy in the same group as the other copy actions,
+        // without changing Copy value on other controls' field menus.
+        if crate::inspector_pane::menu_field(self.canvas, self.extensions, node, field).is_some() {
+            rows.push(
+                Entry::new("Copy as JSON", MenuItem::Field(FieldCommand::CopyValue), "menu:chart:copy-json")
+                    .icon("copy-plus")
+                    .row(),
+            );
         }
         rows
     }
@@ -2275,8 +2278,9 @@ impl MenuController {
         Some(self.drawn(menu, snap, s, window, cx))
     }
 
-    /// The open menu of a panel, over the whole window: a press
-    /// beside it closes it and goes on to what is there, as on the canvas.
+    /// The open menu of a panel, over the whole window: the first press
+    /// outside only closes it, and hover, wheel and drag do not reach what
+    /// sits underneath until it is closed.
     pub(crate) fn window_overlay(
         &self,
         snap: &MenuSnapshot,
@@ -2288,6 +2292,7 @@ impl MenuController {
         let el = self.drawn(menu, snap, at, window, cx);
         let close = |this: &mut WeaveWindow, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<_>| {
             this.menus.dismiss();
+            cx.stop_propagation();
             cx.notify();
         };
         Some(
@@ -2296,7 +2301,9 @@ impl MenuController {
                 .top_0()
                 .left_0()
                 .size_full()
+                .occlude()
                 .debug_selector(sel("menu:backdrop".into()))
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Middle, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))

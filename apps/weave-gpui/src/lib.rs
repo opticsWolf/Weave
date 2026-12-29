@@ -1221,6 +1221,7 @@ impl WeaveWindow {
                 C::FocusNode(uid) => {
                     if self.canvas.graph.nodes.contains_key(&uid) {
                         self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+                        self.edits.retain_active_chart(&self.canvas.selection);
                         self.canvas.raise_selected(&uid);
                         let screen = self.cards.screen();
                         match self.canvas.layout.node(&uid).map(|b| b.rect) {
@@ -1300,6 +1301,7 @@ impl WeaveWindow {
     ) -> bool {
         self.flush_all_edits(cx);
         let done = menu_run::run(self, command, window, cx);
+        self.edits.retain_active_chart(&self.canvas.selection);
         cx.notify();
         done
     }
@@ -1434,6 +1436,8 @@ impl WeaveWindow {
 /// what was there.
 pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) -> gpui_kit::Div {
     root.capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+        // Clear pending inactive-chart presses before any chart or form row sees this press.
+        this.edits.clear_pending_chart_activate();
         if ev.button == MouseButton::Right {
             this.menus.right_field = None;
             this.menus.right_chart = None;
@@ -1449,8 +1453,12 @@ pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) ->
     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
         if this.edits.has_active_chart_drag() {
             let pos = [f32::from(ev.position.x), f32::from(ev.position.y)];
-            if this.edits.chart_drag_move(pos) {
+            let pressed = ev.pressed_button.is_some();
+            if this.edits.chart_drag_move(pos, pressed) {
                 cx.notify();
+            }
+            if !pressed {
+                let _ = this.edits.dragging_chart.take();
             }
         }
     }))
@@ -1488,7 +1496,10 @@ pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) ->
         }),
     )
     .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
-        if this.menus.menu().is_none() && ev.keystroke.key == "escape" && this.edits.chart_escape() {
+        if this.menus.menu().is_none()
+            && ev.keystroke.key == "escape"
+            && this.edits.chart_escape(&this.canvas.selection)
+        {
             cx.stop_propagation();
             cx.notify();
         }
@@ -1584,11 +1595,14 @@ impl Render for WeaveWindow {
                 let f = focus.clone();
                 root = root.on_action(cx.listener(move |this, _: &canvas_action::$t, window, cx| {
                     if f.is_focused(window) {
-                        if actions::$id == actions::CANCEL && this.edits.chart_escape() {
+                        if actions::$id == actions::CANCEL
+                            && this.edits.chart_escape(&this.canvas.selection)
+                        {
                             cx.notify();
                             return;
                         }
                         this.dispatch_menu_command(MenuCommand::Action(actions::$id), window, cx);
+                        this.edits.retain_active_chart(&this.canvas.selection);
                     } else {
                         cx.propagate();
                     }

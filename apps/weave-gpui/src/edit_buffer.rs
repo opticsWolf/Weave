@@ -157,7 +157,7 @@ impl EditBuffer {
     }
 
     /// True when any node chart recorded a press that should bubble to the canvas.
-    pub(crate) fn has_pending_chart_activate(&self) -> bool {
+    pub fn has_pending_chart_activate(&self) -> bool {
         self.charts.values().any(|s| s.has_pending_activate())
     }
 
@@ -169,14 +169,20 @@ impl EditBuffer {
     }
 
     /// True when any chart (node or panel) is running a pointer drag.
-    pub(crate) fn has_active_chart_drag(&self) -> bool {
+    pub fn has_active_chart_drag(&self) -> bool {
         self.dragging_chart.as_ref().is_some_and(|k| self.charts.get(k).is_some_and(|s| s.has_drag()))
     }
 
     /// Forward a window-space pointer move to the dragging chart, if any.
-    pub(crate) fn chart_drag_move(&self, window_pos: [f32; 2]) -> bool {
+    /// If no mouse button is pressed (released outside window / focus lost),
+    /// finishes the drag cleanly instead.
+    pub(crate) fn chart_drag_move(&self, window_pos: [f32; 2], pressed: bool) -> bool {
         let Some(k) = &self.dragging_chart else { return false };
-        self.charts.get(k).is_some_and(|s| s.drag_move(window_pos))
+        let Some(slot) = self.charts.get(k) else { return false };
+        if !pressed {
+            return slot.drag_finish();
+        }
+        slot.drag_move(window_pos)
     }
 
     /// Finish a running chart drag on button release anywhere.
@@ -186,14 +192,23 @@ impl EditBuffer {
     }
 
     /// Handle Escape: cancels a running chart drag first; otherwise ends an
-    /// active node chart. Returns `true` when consumed.
-    pub(crate) fn chart_escape(&mut self) -> bool {
+    /// active node chart (ignoring a stale one whose node lost selection).
+    /// Returns `true` when consumed.
+    pub fn chart_escape(&mut self, selection: &BTreeSet<String>) -> bool {
+        self.retain_active_chart(selection);
         if let Some(k) = self.dragging_chart.take()
             && self.charts.get(&k).is_some_and(|s| s.drag_cancel())
         {
             return true;
         }
         self.active_chart.take().is_some()
+    }
+
+    /// Clears `active_chart` if its node is no longer selected.
+    pub(crate) fn retain_active_chart(&mut self, selection: &BTreeSet<String>) {
+        if self.active_chart.as_ref().is_some_and(|k| k.is_node() && !selection.contains(&k.uid)) {
+            self.active_chart = None;
+        }
     }
 
     /// Deactivates the active node chart if a press fell outside its bounds.
@@ -718,6 +733,7 @@ impl EditBuffer {
             scale,
             is_panel,
             is_active,
+            |w: &WeaveWindow| w.menus.menu().is_some(),
             move |w: &mut WeaveWindow, ev, _window, cx| match ev {
                 crate::chart::ChartEvent::Activate => {
                     w.edits.active_chart = Some(key.clone());

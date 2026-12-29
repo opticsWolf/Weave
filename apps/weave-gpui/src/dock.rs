@@ -1663,6 +1663,7 @@ fn canvas_input(
             MouseButton::Left,
             cx.listener(|this, ev, window, cx| {
                 let effects = CanvasController::new(this).on_canvas_left_down(ev, window, cx);
+                this.edits.retain_active_chart(&this.canvas.selection);
                 this.apply_canvas_effects(effects, Some(window), cx);
             }),
         )
@@ -1670,6 +1671,7 @@ fn canvas_input(
             MouseButton::Right,
             cx.listener(|this, ev, window, cx| {
                 let effects = CanvasController::new(this).on_canvas_right_down(ev, window, cx);
+                this.edits.retain_active_chart(&this.canvas.selection);
                 this.apply_canvas_effects(effects, Some(window), cx);
             }),
         )
@@ -1694,6 +1696,7 @@ fn canvas_input(
             MouseButton::Left,
             cx.listener(|this, ev, window, cx| {
                 let effects = CanvasController::new(this).on_canvas_left_up(ev, window, cx);
+                this.edits.retain_active_chart(&this.canvas.selection);
                 this.apply_canvas_effects(effects, Some(window), cx);
             }),
         )
@@ -1923,7 +1926,12 @@ impl CanvasController<'_> {
         let p = self.cards.local(ev.position);
         // A click outside the menu closes it (its own entries handle their
         // clicks first).
+        let had_menu = self.menus.menu().is_some();
         self.menus.dismiss();
+        if had_menu {
+            cx.notify();
+            return effects;
+        }
         if ev.click_count >= 2 && self.canvas_double_click(p, ev, &mut effects, window, cx) {
             return effects;
         }
@@ -2003,7 +2011,13 @@ impl CanvasController<'_> {
         effects.push(CanvasEffect::Focus);
         effects.push(CanvasEffect::CommitHeldEdits);
         let p = self.cards.local(ev.position);
+        let had_menu = self.menus.menu().is_some();
         self.menus.dismiss();
+        if had_menu {
+            self.menus.right_down = None;
+            cx.notify();
+            return effects;
+        }
         // Ctrl + right double-click frames the node there, or everything
         // (Qt's `_focus_on_item`).
         if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
