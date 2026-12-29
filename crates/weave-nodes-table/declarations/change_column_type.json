@@ -50,6 +50,11 @@
       "doc": "Dates with clock time.",
       "label": "Date and time",
       "value": "datetime"
+     },
+     {
+      "doc": "Time spans such as 1 d 02:03:04.5 or 00:05:00.",
+      "label": "Duration",
+      "value": "duration"
      }
     ],
     "persisted": true,

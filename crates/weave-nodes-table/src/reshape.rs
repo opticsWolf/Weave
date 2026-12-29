@@ -122,7 +122,9 @@ fn push_column_into(
         return push_nulls(target, src.len(), cancelled);
     }
     match (target, src) {
-        (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
+        (Column::Int(d), Column::Int(s))
+        | (Column::Datetime(d), Column::Datetime(s))
+        | (Column::Duration(d), Column::Duration(s)) => {
             push_same_vec(d, s, cancelled)?;
         }
         (Column::Float(d), Column::Float(s)) => push_same_vec(d, s, cancelled)?,
@@ -402,11 +404,13 @@ fn pivot_col_label(col: &Column, row: Option<usize>) -> String {
 fn empty_pivot_column(kind: AggKind, val_col: &Column, n_rows: usize) -> Column {
     match kind {
         AggKind::Count | AggKind::CountDistinct => Column::Int(vec![Some(0); n_rows]),
-        AggKind::Sum => match val_col {
+        AggKind::Sum | AggKind::Mean | AggKind::Median => match val_col {
             Column::Float(_) => Column::Float(vec![None; n_rows]),
-            _ => Column::Int(vec![None; n_rows]),
+            Column::Duration(_) => Column::Duration(vec![None; n_rows]),
+            _ if kind == AggKind::Sum => Column::Int(vec![None; n_rows]),
+            _ => Column::Float(vec![None; n_rows]),
         },
-        AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(vec![None; n_rows]),
+        AggKind::Std => Column::Float(vec![None; n_rows]),
         AggKind::JoinText => Column::Str(vec![None; n_rows]),
         AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => {
             with_col!(val_col, |_v, wrap| wrap(vec![None; n_rows]))
@@ -416,7 +420,9 @@ fn empty_pivot_column(kind: AggKind, val_col: &Column, n_rows: usize) -> Column 
 
 fn scatter_pivot_column(dst: &mut Column, src: &Column, cell_pos: &[(usize, usize)], src_idx: usize) {
     match (dst, src) {
-        (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
+        (Column::Int(d), Column::Int(s))
+        | (Column::Datetime(d), Column::Datetime(s))
+        | (Column::Duration(d), Column::Duration(s)) => {
             d[cell_pos[src_idx].1] = s[src_idx];
         }
         (Column::Float(d), Column::Float(s)) => d[cell_pos[src_idx].1] = s[src_idx],
@@ -699,9 +705,9 @@ pub fn unpivot(
                 with_col!(&mut vals_col, |d, _wrap| d.push(None));
             } else {
                 match (&mut vals_col, col) {
-                    (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
-                        d.push(s[r])
-                    }
+                    (Column::Int(d), Column::Int(s))
+                    | (Column::Datetime(d), Column::Datetime(s))
+                    | (Column::Duration(d), Column::Duration(s)) => d.push(s[r]),
                     (Column::Float(d), Column::Float(s)) => d.push(s[r]),
                     (Column::Float(d), Column::Int(s)) => d.push(s[r].map(|i| i as f64)),
                     (Column::Bool(d), Column::Bool(s)) => d.push(s[r]),

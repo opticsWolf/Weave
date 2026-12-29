@@ -31,8 +31,8 @@ use weave_stdlib::py;
 use crate::excel::{expand_user, grouped};
 use crate::{as_frame, entry, out};
 use weave_core::table::{
-    Column, Table, date_text, datetime_text, days_from_civil, is_valid_date, normalize_column_names,
-    parse_iso_date, parse_iso_datetime,
+    Column, Table, date_text, datetime_text, days_from_civil, format_duration_ms, is_valid_date,
+    normalize_column_names, parse_iso_date, parse_iso_datetime,
 };
 
 const CHUNK_SIZE: usize = 64 * 1024;
@@ -2461,6 +2461,12 @@ pub fn write_csv(
                     Column::Datetime(v) => {
                         if let Some(ms) = v[r] {
                             let s = datetime_text(ms);
+                            push_csv_field(&mut line_buf, &s, sep, opts.quoting, false);
+                        }
+                    }
+                    Column::Duration(v) => {
+                        if let Some(ms) = v[r] {
+                            let s = format_duration_ms(ms);
                             push_csv_field(&mut line_buf, &s, sep, opts.quoting, false);
                         }
                     }

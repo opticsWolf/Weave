@@ -79,6 +79,7 @@ pub enum KeyCell {
     Str(Arc<str>),
     Date(i32),
     Datetime(i64),
+    Duration(i64),
 }
 
 /// One column's cells, `None` where the cell is missing.
@@ -92,6 +93,8 @@ pub enum Column {
     Datetime(Vec<Option<i64>>),
     /// Days since 1970-01-01.
     Date(Vec<Option<i32>>),
+    /// Time span in milliseconds (may be negative).
+    Duration(Vec<Option<i64>>),
 }
 
 /// The type of a [`Column`], without its cells.
@@ -103,6 +106,7 @@ pub enum ColumnType {
     Str,
     Datetime,
     Date,
+    Duration,
 }
 
 impl ColumnType {
@@ -115,6 +119,7 @@ impl ColumnType {
             ColumnType::Str => "Text",
             ColumnType::Datetime => "Date and time",
             ColumnType::Date => "Date",
+            ColumnType::Duration => "Duration",
         }
     }
 
@@ -127,6 +132,7 @@ impl ColumnType {
             ColumnType::Str => Column::Str(Vec::with_capacity(cap)),
             ColumnType::Datetime => Column::Datetime(Vec::with_capacity(cap)),
             ColumnType::Date => Column::Date(Vec::with_capacity(cap)),
+            ColumnType::Duration => Column::Duration(Vec::with_capacity(cap)),
         }
     }
 }
@@ -134,7 +140,7 @@ impl ColumnType {
 impl Column {
     pub fn len(&self) -> usize {
         match self {
-            Column::Int(v) | Column::Datetime(v) => v.len(),
+            Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => v.len(),
             Column::Float(v) => v.len(),
             Column::Bool(v) => v.len(),
             Column::Str(v) => v.len(),
@@ -155,6 +161,7 @@ impl Column {
             Column::Str(_) => "String",
             Column::Datetime(_) => "Datetime(time_unit='ms', time_zone=None)",
             Column::Date(_) => "Date",
+            Column::Duration(_) => "Duration(time_unit='ms')",
         }
     }
 
@@ -167,6 +174,7 @@ impl Column {
             Column::Str(_) => ColumnType::Str,
             Column::Datetime(_) => ColumnType::Datetime,
             Column::Date(_) => ColumnType::Date,
+            Column::Duration(_) => ColumnType::Duration,
         }
     }
 
@@ -177,7 +185,7 @@ impl Column {
 
     pub fn is_null(&self, row: usize) -> bool {
         match self {
-            Column::Int(v) | Column::Datetime(v) => v[row].is_none(),
+            Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => v[row].is_none(),
             Column::Float(v) => v[row].is_none(),
             Column::Bool(v) => v[row].is_none(),
             Column::Str(v) => v[row].is_none(),
@@ -195,17 +203,20 @@ impl Column {
             Column::Str(v) => v[row].as_ref().map(|s| s.to_string()),
             Column::Datetime(v) => v[row].map(datetime_text),
             Column::Date(v) => v[row].map(date_text),
+            Column::Duration(v) => v[row].map(format_duration_ms),
         }
     }
 
-    /// The cell as a native value (a date or datetime as ISO text).
+    /// The cell as a native value (a date, datetime, or duration as text).
     pub fn value(&self, row: usize) -> Value {
         match self {
             Column::Int(v) => v[row].map_or(Value::None, Value::Int),
             Column::Float(v) => v[row].map_or(Value::None, Value::Float),
             Column::Bool(v) => v[row].map_or(Value::None, Value::Bool),
             Column::Str(v) => v[row].as_ref().map_or(Value::None, |s| Value::Str(s.clone())),
-            Column::Datetime(_) | Column::Date(_) => self.text(row).map_or(Value::None, Value::str),
+            Column::Datetime(_) | Column::Date(_) | Column::Duration(_) => {
+                self.text(row).map_or(Value::None, Value::str)
+            }
         }
     }
 
@@ -230,6 +241,7 @@ impl Column {
             Column::Str(v) => Column::Str(gather(v, indices, len)?),
             Column::Datetime(v) => Column::Datetime(gather(v, indices, len)?),
             Column::Date(v) => Column::Date(gather(v, indices, len)?),
+            Column::Duration(v) => Column::Duration(gather(v, indices, len)?),
         })
     }
 
@@ -253,6 +265,7 @@ impl Column {
             Column::Str(v) => Column::Str(pick(v, keep)),
             Column::Datetime(v) => Column::Datetime(pick(v, keep)),
             Column::Date(v) => Column::Date(pick(v, keep)),
+            Column::Duration(v) => Column::Duration(pick(v, keep)),
         })
     }
 
@@ -266,6 +279,7 @@ impl Column {
             Column::Str(v) => v[row].as_ref().map_or(KeyCell::Null, |s| KeyCell::Str(s.clone())),
             Column::Datetime(v) => v[row].map_or(KeyCell::Null, KeyCell::Datetime),
             Column::Date(v) => v[row].map_or(KeyCell::Null, KeyCell::Date),
+            Column::Duration(v) => v[row].map_or(KeyCell::Null, KeyCell::Duration),
         }
     }
 
@@ -281,6 +295,7 @@ impl Column {
             Column::Str(v) => v[row].as_ref().map(|s| KeyCell::Str(s.clone())),
             Column::Datetime(v) => v[row].map(KeyCell::Datetime),
             Column::Date(v) => v[row].map(KeyCell::Date),
+            Column::Duration(v) => v[row].map(KeyCell::Duration),
         }
     }
 
@@ -320,7 +335,7 @@ impl Column {
                     }
                 }
             },
-            Column::Datetime(v) => match (v[a], v[b]) {
+            Column::Datetime(v) | Column::Duration(v) => match (v[a], v[b]) {
                 (None, None) => return Ordering::Equal,
                 (None, Some(_)) => return Ordering::Greater,
                 (Some(_), None) => return Ordering::Less,
@@ -950,6 +965,22 @@ fn column_from_source(source: &dyn TableSource, rows: usize, col: usize, dtype: 
         if ok {
             return Column::Datetime(out);
         }
+    } else if dtype.starts_with("Duration") {
+        let mut out = Vec::with_capacity(rows);
+        let mut ok = true;
+        for r in 0..rows {
+            if source.is_null(r, col) {
+                out.push(None);
+            } else if let Some(ms) = parse_duration_ms(&source.cell_text(r, col)) {
+                out.push(Some(ms));
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return Column::Duration(out);
+        }
     }
 
     let mut text = Vec::with_capacity(rows);
@@ -1099,6 +1130,137 @@ pub fn datetime_text(ms: i64) -> String {
 pub fn date_text(days: i32) -> String {
     let (y, m, d) = civil(i64::from(days));
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Format a duration in milliseconds as `1 d 02:03:04.5`:
+/// days only when non-zero, fractional seconds only when non-zero (trailing
+/// zeros trimmed), and a leading `-` when negative.
+pub fn format_duration_ms(ms: i64) -> String {
+    let neg = ms < 0;
+    let abs = ms.unsigned_abs();
+    let total_s = abs / 1000;
+    let milli = abs % 1000;
+    let days = total_s / 86_400;
+    let rem_s = total_s % 86_400;
+    let h = rem_s / 3600;
+    let m = (rem_s / 60) % 60;
+    let s = rem_s % 60;
+
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if days > 0 {
+        out.push_str(&format!("{days} d "));
+    }
+    out.push_str(&format!("{h:02}:{m:02}:{s:02}"));
+    if milli != 0 {
+        if milli.is_multiple_of(100) {
+            out.push_str(&format!(".{}", milli / 100));
+        } else if milli.is_multiple_of(10) {
+            out.push_str(&format!(".{:02}", milli / 10));
+        } else {
+            out.push_str(&format!(".{milli:03}"));
+        }
+    }
+    out
+}
+
+/// Parse a duration string written as `1 d 02:03:04.5`, `-00:05:00`, or
+/// `HH:MM:SS[.frac]` into milliseconds. Fractional seconds beyond
+/// milliseconds are accepted only when all extra digits are `'0'`.
+pub fn parse_duration_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, s)
+    };
+    if rest.is_empty() {
+        return None;
+    }
+
+    let (days, time_str): (u128, &str) = if let Some((d_part, t_part)) = rest.split_once('d') {
+        let d_trim = d_part.trim_end();
+        if d_trim.is_empty() || !d_trim.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let d_val: u128 = d_trim.parse().ok()?;
+        let t_trim = t_part.trim_start();
+        if t_trim.is_empty() {
+            return None;
+        }
+        (d_val, t_trim)
+    } else {
+        (0, rest)
+    };
+
+    let (hms, frac) = match time_str.split_once('.') {
+        Some((h, f)) => (h, Some(f)),
+        None => (time_str, None),
+    };
+    let mut parts = hms.split(':');
+    let h_str = parts.next()?;
+    let m_str = parts.next()?;
+    let s_str = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if h_str.is_empty()
+        || !h_str.bytes().all(|b| b.is_ascii_digit())
+        || m_str.len() != 2
+        || !m_str.bytes().all(|b| b.is_ascii_digit())
+        || s_str.len() != 2
+        || !s_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let h: u128 = h_str.parse().ok()?;
+    let mi: u128 = m_str.parse().ok()?;
+    let sec: u128 = s_str.parse().ok()?;
+    if mi >= 60 || sec >= 60 {
+        return None;
+    }
+    if days > 0 && h >= 24 {
+        return None;
+    }
+
+    let mut ms_frac: u128 = 0;
+    if let Some(f) = frac {
+        if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if f.len() > 3 && !f[3..].bytes().all(|b| b == b'0') {
+            return None;
+        }
+        let fb = f.as_bytes();
+        let d0 = u128::from(fb[0] - b'0');
+        let d1 = u128::from(fb.get(1).copied().unwrap_or(b'0') - b'0');
+        let d2 = u128::from(fb.get(2).copied().unwrap_or(b'0') - b'0');
+        ms_frac = d0 * 100 + d1 * 10 + d2;
+    }
+
+    let total_ms = days
+        .checked_mul(86_400_000)?
+        .checked_add(h.checked_mul(3_600_000)?)?
+        .checked_add(mi.checked_mul(60_000)?)?
+        .checked_add(sec.checked_mul(1000)?)?
+        .checked_add(ms_frac)?;
+
+    if neg {
+        if total_ms == (i64::MAX as u128) + 1 {
+            Some(i64::MIN)
+        } else {
+            i64::try_from(total_ms).ok().map(|v| -v)
+        }
+    } else {
+        i64::try_from(total_ms).ok()
+    }
 }
 
 #[cfg(test)]
@@ -1433,9 +1595,43 @@ mod tests {
     }
 
     #[test]
+    fn durations_round_trip_and_format() {
+        assert_eq!(format_duration_ms(0), "00:00:00");
+        assert_eq!(format_duration_ms(5_000), "00:00:05");
+        assert_eq!(format_duration_ms(1_500), "00:00:01.5");
+        assert_eq!(format_duration_ms(1_050), "00:00:01.05");
+        assert_eq!(format_duration_ms(1_005), "00:00:01.005");
+        let one = 86_400_000 + (2 * 3600 + 3 * 60 + 4) * 1000 + 500;
+        assert_eq!(format_duration_ms(one), "1 d 02:03:04.5");
+        assert_eq!(format_duration_ms(-one), "-1 d 02:03:04.5");
+        assert_eq!(format_duration_ms(-500), "-00:00:00.5");
+        let min_txt = format_duration_ms(i64::MIN);
+        assert_eq!(parse_duration_ms(&min_txt), Some(i64::MIN));
+
+        assert_eq!(parse_duration_ms("1 d 02:03:04.5"), Some(one));
+        assert_eq!(parse_duration_ms("-1 d 02:03:04.5"), Some(-one));
+        assert_eq!(parse_duration_ms("02:03:04"), Some((2 * 3600 + 3 * 60 + 4) * 1000));
+        assert_eq!(parse_duration_ms("25:00:00"), Some(25 * 3_600_000));
+        assert_eq!(parse_duration_ms("1 d 25:00:00"), None);
+        assert_eq!(parse_duration_ms("00:00:01.5000"), Some(1_500));
+        assert_eq!(parse_duration_ms("00:00:01.1234"), None);
+        assert_eq!(parse_duration_ms("00:60:00"), None);
+        assert_eq!(parse_duration_ms(""), None);
+        assert_eq!(parse_duration_ms("1 d"), None);
+    }
+
+    #[test]
     fn publish_columns_sends_names_and_labels_and_clears_when_none() {
         let t = Table::new(
-            vec!["id".into(), "price".into(), "ok".into(), "name".into(), "day".into(), "when".into()],
+            vec![
+                "id".into(),
+                "price".into(),
+                "ok".into(),
+                "name".into(),
+                "day".into(),
+                "when".into(),
+                "span".into(),
+            ],
             vec![
                 Column::Int(vec![Some(1)]),
                 Column::Float(vec![Some(2.5)]),
@@ -1443,6 +1639,7 @@ mod tests {
                 Column::Str(vec![Some("a".into())]),
                 Column::Date(vec![Some(0)]),
                 Column::Datetime(vec![Some(0)]),
+                Column::Duration(vec![Some(1_500)]),
             ],
         )
         .unwrap();
@@ -1470,6 +1667,7 @@ mod tests {
                 ("name", "Text"),
                 ("day", "Date"),
                 ("when", "Date and time"),
+                ("span", "Duration"),
             ]
         );
         assert_eq!(find(&ctx, "cols"), find(&ctx, "col"));

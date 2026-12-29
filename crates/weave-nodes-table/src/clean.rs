@@ -4,16 +4,17 @@
 //! Cleaning operations over [`Table`]: change column type, handle missing
 //! values, remove duplicates, and strict column rename.
 //!
-//! Type conversion matrix (all 36 pairs across the 6 column types):
+//! Type conversion matrix (all 49 pairs across the 7 column types):
 //!
-//! | From \ To   | Int       | Float     | Bool      | Text      | Date      | Datetime  |
-//! |-------------|-----------|-----------|-----------|-----------|-----------|-----------|
-//! | **Int**     | identity  | exact     | 0/1 only  | format    | error     | error     |
-//! | **Float**   | whole/fit | identity  | 0/1 only  | format    | error     | error     |
-//! | **Bool**    | 0 / 1     | 0.0 / 1.0 | identity  | format    | error     | error     |
-//! | **Text**    | strict    | dec sign  | words     | identity  | ISO date  | ISO naive |
-//! | **Date**    | error     | error     | error     | format    | identity  | midnight  |
-//! | **Datetime**| error     | error     | error     | format    | midnight  | identity  |
+//! | From \ To   | Int       | Float     | Bool      | Text      | Date      | Datetime  | Duration  |
+//! |-------------|-----------|-----------|-----------|-----------|-----------|-----------|-----------|
+//! | **Int**     | identity  | exact     | 0/1 only  | format    | error     | error     | error     |
+//! | **Float**   | whole/fit | identity  | 0/1 only  | format    | error     | error     | error     |
+//! | **Bool**    | 0 / 1     | 0.0 / 1.0 | identity  | format    | error     | error     | error     |
+//! | **Text**    | strict    | dec sign  | words     | identity  | ISO date  | ISO naive | written   |
+//! | **Date**    | error     | error     | error     | format    | identity  | midnight  | error     |
+//! | **Datetime**| error     | error     | error     | format    | midnight  | identity  | error     |
+//! | **Duration**| error     | error     | error     | format    | error     | error     | identity  |
 //!
 //! Pairs marked `error` return an error naming both types immediately.
 //! For the other pairs, cells that do not fit either return an error (naming
@@ -22,7 +23,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use weave_core::table::{Column, ColumnType, Table, parse_iso_date, parse_iso_datetime};
+use weave_core::table::{Column, ColumnType, Table, parse_duration_ms, parse_iso_date, parse_iso_datetime};
 
 use crate::csv_io::DecimalSign;
 use crate::group::{build_group_index, check_cancel, gather_rows, with_col};
@@ -227,11 +228,14 @@ fn cast_column(
     }
     if matches!(
         (src, target),
-        (ColumnType::Int | ColumnType::Float | ColumnType::Bool, ColumnType::Date | ColumnType::Datetime)
-            | (
-                ColumnType::Date | ColumnType::Datetime,
-                ColumnType::Int | ColumnType::Float | ColumnType::Bool
-            )
+        (
+            ColumnType::Int | ColumnType::Float | ColumnType::Bool,
+            ColumnType::Date | ColumnType::Datetime | ColumnType::Duration
+        ) | (
+            ColumnType::Date | ColumnType::Datetime | ColumnType::Duration,
+            ColumnType::Int | ColumnType::Float | ColumnType::Bool
+        ) | (ColumnType::Duration, ColumnType::Date | ColumnType::Datetime)
+            | (ColumnType::Date | ColumnType::Datetime, ColumnType::Duration)
     ) {
         return Err(format!("Cannot change column {col_name:?} from {} to {}.", src.label(), target.label()));
     }
@@ -298,6 +302,9 @@ fn cast_column(
         (Column::Str(v), ColumnType::Date) => cast!(v, Date, |s| parse_iso_date(s), |_, s| s.to_string()),
         (Column::Str(v), ColumnType::Datetime) => {
             cast!(v, Datetime, |s| parse_text_datetime(s), |_, s| s.to_string())
+        }
+        (Column::Str(v), ColumnType::Duration) => {
+            cast!(v, Duration, |s| parse_duration_ms(s), |_, s| s.to_string())
         }
         _ => {
             return Err(format!(
@@ -519,6 +526,12 @@ pub fn handle_missing(
                         Datetime,
                         parse_text_datetime(text),
                         "Cannot fill column {col_name:?} (Date and time): value {text:?} is not an ISO date and time."
+                    ),
+                    Column::Duration(v) => fill_parsed!(
+                        v,
+                        Duration,
+                        parse_duration_ms(text),
+                        "Cannot fill column {col_name:?} (Duration): value {text:?} is not a duration (for example \"1 d 02:03:04.5\" or \"00:05:00\")."
                     ),
                 }
             }

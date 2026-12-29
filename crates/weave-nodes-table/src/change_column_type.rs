@@ -23,6 +23,7 @@ fn parse_target_type(raw: &str) -> Result<ColumnType, KernelError> {
         "str" => Ok(ColumnType::Str),
         "date" => Ok(ColumnType::Date),
         "datetime" => Ok(ColumnType::Datetime),
+        "duration" => Ok(ColumnType::Duration),
         other => Err(KernelError::new(format!("Unknown target type {other:?}."))),
     }
 }
@@ -54,7 +55,7 @@ fn parse_word_list(raw: &str, label: &str) -> Result<Vec<String>, KernelError> {
     parse_csv_list(raw).map_err(|e| KernelError::new(format!("{label}: {e}")))
 }
 
-/// Convert one column to Integer, Float, True/False, Text, Date, or Date and time.
+/// Convert one column to Integer, Float, True/False, Text, Date, Date and time, or Duration.
 #[derive(Default)]
 pub struct ChangeColumnType;
 

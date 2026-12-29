@@ -790,4 +790,232 @@ mod type_cast_tests {
             }
         }
     }
+
+    #[test]
+    fn duration_column_across_operations() {
+        use weave_core::node::{Context, Kernel};
+        use weave_core::table::{ColumnType, format_duration_ms};
+
+        let never = || false;
+        let d1 = 86_400_000 + (2 * 3600 + 3 * 60 + 4) * 1000 + 500; // 1 d 02:03:04.5
+        let d2 = 3_600_000; // 01:00:00
+        let d3 = -500_i64; // -00:00:00.5
+
+        let tbl = Table::new(
+            vec!["g".into(), "d".into()],
+            vec![
+                Column::Str(vec![Some("a".into()), Some("a".into()), Some("b".into()), Some("a".into())]),
+                Column::Duration(vec![Some(d1), Some(d2), Some(d3), None]),
+            ],
+        )
+        .unwrap();
+
+        // Display text, list/dict/json text representation.
+        assert_eq!(tbl.columns()[1].text(0).as_deref(), Some("1 d 02:03:04.5"));
+        assert_eq!(tbl.columns()[1].value(0), Value::str("1 d 02:03:04.5"));
+        assert_eq!(tbl.columns()[1].type_label(), "Duration");
+        assert!(tbl.columns()[1].value(3).is_none());
+
+        // Sort (missing last, ascending).
+        let mut s_order: Vec<usize> = (0..tbl.height()).collect();
+        s_order.sort_by(|&a, &b| tbl.columns()[1].cmp_rows(a, b, false, false));
+        let sorted = tbl.take_rows(&s_order).unwrap();
+        assert_eq!(sorted.columns()[1].text(0).as_deref(), Some("-00:00:00.5"));
+        assert_eq!(sorted.columns()[1].text(1).as_deref(), Some("01:00:00"));
+        assert_eq!(sorted.columns()[1].text(2).as_deref(), Some("1 d 02:03:04.5"));
+        assert!(sorted.columns()[1].is_null(3));
+
+        // Group: count, count_distinct, sum, mean, median, min, max, first, last; std refused.
+        let agg = |col: &str, kind: group::AggKind| group::Agg {
+            column: Some(col.into()),
+            kind,
+            name: None,
+            separator: ", ".into(),
+        };
+        let aggs = vec![
+            agg("d", group::AggKind::Count),
+            agg("d", group::AggKind::CountDistinct),
+            agg("d", group::AggKind::Sum),
+            agg("d", group::AggKind::Mean),
+            agg("d", group::AggKind::Median),
+            agg("d", group::AggKind::Min),
+            agg("d", group::AggKind::Max),
+            agg("d", group::AggKind::First),
+            agg("d", group::AggKind::Last),
+        ];
+        let g = group::group_by(&tbl, &["g"], &aggs, &never).unwrap();
+        assert_eq!(g.columns()[1].value(0), Value::Int(2));
+        assert_eq!(g.columns()[2].value(0), Value::Int(2));
+        assert_eq!(g.columns()[3].text(0).as_deref(), Some(format_duration_ms(d1 + d2).as_str()));
+        assert_eq!(g.columns()[4].text(0).as_deref(), Some(format_duration_ms((d1 + d2) / 2).as_str()));
+        assert_eq!(g.columns()[5].text(0).as_deref(), Some(format_duration_ms((d1 + d2) / 2).as_str()));
+        assert_eq!(g.columns()[6].text(0).as_deref(), Some("01:00:00"));
+        assert_eq!(g.columns()[7].text(0).as_deref(), Some("1 d 02:03:04.5"));
+        assert_eq!(g.columns()[8].text(0).as_deref(), Some("1 d 02:03:04.5"));
+        assert!(g.columns()[9].is_null(0));
+        let std_err = group::group_by(&tbl, &["g"], &[agg("d", group::AggKind::Std)], &never).unwrap_err();
+        assert!(std_err.contains("Duration"), "{std_err}");
+
+        // Sum overflow errors naming the column.
+        let ovf =
+            Table::new(vec!["dur".into()], vec![Column::Duration(vec![Some(i64::MAX), Some(1)])]).unwrap();
+        let ovf_err = group::group_by(&ovf, &[], &[agg("dur", group::AggKind::Sum)], &never).unwrap_err();
+        assert!(ovf_err.contains("dur") && ovf_err.contains("overflow"), "{ovf_err}");
+
+        // Join on Duration key.
+        let right = Table::new(
+            vec!["d".into(), "tag".into()],
+            vec![Column::Duration(vec![Some(d2)]), Column::Str(vec![Some("hour".into())])],
+        )
+        .unwrap();
+        let j = join::join_tables(
+            &tbl,
+            &right,
+            &[("d", "d")],
+            join::JoinKind::Inner,
+            "_r",
+            join::DEFAULT_MAX_JOIN_ROWS,
+            &never,
+        )
+        .unwrap();
+        assert_eq!(j.table.height(), 1);
+        assert_eq!(j.table.columns()[2].text(0).as_deref(), Some("hour"));
+
+        // Change Column Type: Duration <-> Text, and incompatible refused.
+        let as_text =
+            clean::change_column_type(&tbl, "d", ColumnType::Str, &clean::CastOptions::default(), &never)
+                .unwrap();
+        assert_eq!(as_text.table.columns()[1].column_type(), ColumnType::Str);
+        let back = clean::change_column_type(
+            &as_text.table,
+            "d",
+            ColumnType::Duration,
+            &clean::CastOptions::default(),
+            &never,
+        )
+        .unwrap();
+        assert_eq!(back.table.columns()[1], tbl.columns()[1]);
+        let bad_cast =
+            clean::change_column_type(&tbl, "d", ColumnType::Int, &clean::CastOptions::default(), &never)
+                .unwrap_err();
+        assert!(bad_cast.contains("Duration") && bad_cast.contains("Integer"), "{bad_cast}");
+
+        // Missing Values: fill with typed duration.
+        let filled = clean::handle_missing(
+            &tbl,
+            &["d"],
+            &clean::MissingAction::FillValue { text: "00:05:00".into(), decimal: csv_io::DecimalSign::Point },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(filled.table.columns()[1].text(3).as_deref(), Some("00:05:00"));
+        assert_eq!(filled.changed, 1);
+
+        // Remove duplicates on Duration.
+        let dup_tbl =
+            Table::new(vec!["d".into()], vec![Column::Duration(vec![Some(d2), Some(d2), None, None])])
+                .unwrap();
+        let dedup = clean::remove_duplicates(&dup_tbl, &["d"], clean::KeepDuplicate::First, &never).unwrap();
+        assert_eq!(dedup.table.height(), 2);
+
+        // Append, Pivot, Unpivot.
+        let app =
+            reshape::append_tables(&[&tbl, &tbl], reshape::AppendColumns::FillMissing, None, &never).unwrap();
+        assert_eq!(app.height(), 8);
+        let piv = reshape::pivot(
+            &Table::new(
+                vec!["k".into(), "c".into(), "v".into()],
+                vec![
+                    Column::Str(vec![Some("r1".into())]),
+                    Column::Str(vec![Some("c1".into())]),
+                    Column::Duration(vec![Some(d1)]),
+                ],
+            )
+            .unwrap(),
+            &["k"],
+            "c",
+            "v",
+            Some(group::AggKind::Sum),
+            ", ",
+            10,
+            100,
+            &never,
+        )
+        .unwrap();
+        assert_eq!(piv.columns()[1].text(0).as_deref(), Some("1 d 02:03:04.5"));
+        let unpiv = reshape::unpivot(
+            &Table::new(
+                vec!["k".into(), "a".into(), "b".into()],
+                vec![
+                    Column::Str(vec![Some("x".into())]),
+                    Column::Duration(vec![Some(d2)]),
+                    Column::Duration(vec![Some(d3)]),
+                ],
+            )
+            .unwrap(),
+            &["k"],
+            &["a", "b"],
+            "name",
+            "val",
+            100,
+            &never,
+        )
+        .unwrap();
+        assert_eq!(unpiv.height(), 2);
+        assert_eq!(unpiv.columns()[2].column_type(), ColumnType::Duration);
+
+        // Describe Table.
+        let desc = describe::describe(&tbl, &never).unwrap();
+        assert_eq!(desc.columns()[1].text(1).as_deref(), Some("Duration"));
+        assert_eq!(desc.columns()[6].text(1).as_deref(), Some("-00:00:00.5"));
+        assert_eq!(desc.columns()[7].text(1).as_deref(), Some("1 d 02:03:04.5"));
+        assert!(desc.columns()[8].is_null(1));
+
+        // Filter Rows compares Duration against text or HH:MM:SS.
+        let mut fin: ValueMap = ValueMap::new();
+        fin.insert("table".into(), tbl.clone().into_value());
+        fin.insert("count".into(), Value::Int(1));
+        fin.insert("col_0".into(), Value::str("d"));
+        fin.insert("op_0".into(), Value::str("gt"));
+        fin.insert("val_0".into(), Value::str("00:30:00"));
+        let mut fctx = Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), vec![]);
+        let fout = filter_rows::FilterRows.compute(&fin, &mut fctx).unwrap();
+        let weave_core::node::KernelOutput::Map(fmap) = fout else { panic!("expected map output") };
+        let matched = Table::of(fmap.get("matched").unwrap()).unwrap();
+        assert_eq!(matched.height(), 2);
+
+        fin.insert("op_0".into(), Value::str("eq"));
+        fin.insert("val_0".into(), Value::str("1 d 02:03:04.5"));
+        let fout_eq = filter_rows::FilterRows.compute(&fin, &mut fctx).unwrap();
+        let weave_core::node::KernelOutput::Map(fmap_eq) = fout_eq else { panic!("expected map output") };
+        assert_eq!(Table::of(fmap_eq.get("matched").unwrap()).unwrap().height(), 1);
+
+        // Table to Array refuses Duration.
+        let mut ain: ValueMap = ValueMap::new();
+        ain.insert("table".into(), tbl.clone().into_value());
+        ain.insert("columns".into(), Value::list(vec![Value::str("d")]));
+        let mut actx = Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), vec![]);
+        let arr_err = array_table::TableToArray.compute(&ain, &mut actx).unwrap_err();
+        assert!(arr_err.message.contains("Duration"), "{}", arr_err.message);
+
+        // CSV Writer & Excel Writer write Duration without errors.
+        let dir = std::env::temp_dir().join(format!("weave_dur_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let csv_path = dir.join("dur.csv");
+        let wopts = csv_io::WriteOptions {
+            separator: csv_io::Separator::Comma,
+            encoding: csv_io::WriteEncoding::Utf8,
+            decimal: csv_io::DecimalSign::Point,
+            has_header: true,
+            quoting: csv_io::Quoting::Minimal,
+            line_ending: csv_io::LineEnding::Unix,
+        };
+        csv_io::write_csv(&tbl, &csv_path, &wopts, None).unwrap();
+        let csv_text = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv_text.contains("1 d 02:03:04.5"), "{csv_text}");
+        let xlsx_path = dir.join("dur.xlsx");
+        excel::write_excel(&tbl, "Sheet1", &xlsx_path, false).unwrap();
+        assert!(xlsx_path.metadata().unwrap().len() > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
