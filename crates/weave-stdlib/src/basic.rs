@@ -122,20 +122,24 @@ impl FloatToInt {
         }
         let method = get_or(inputs, "method", Value::str("floor"));
         let op = match &method {
-            Value::Str(s) => s,
+            Value::Str(s) if matches!(&**s, "floor" | "ceil" | "round" | "trunc") => &**s,
             _ => return Err(format!("Unknown method: {}", py::str(&method))),
         };
         let x = match val {
+            Value::Int(i) => return Ok(Some(*i)),
+            Value::Bool(b) => return Ok(Some(i64::from(*b))),
             Value::Float(f) => *f,
-            Value::Int(i) => *i as f64,
-            Value::Bool(b) => {
-                if *b {
-                    1.0
-                } else {
-                    0.0
+            Value::Str(s) => {
+                let t = s.trim();
+                let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return t
+                        .parse::<i64>()
+                        .map(Some)
+                        .map_err(|_| "The result does not fit into a 64-bit integer".into());
                 }
+                t.parse::<f64>().map_err(|_| format!("Not a number: '{s}'"))?
             }
-            Value::Str(s) => s.trim().parse::<f64>().map_err(|_| format!("Not a number: '{s}'"))?,
             other => return Err(format!("Expected a number, got {}", other.kind())),
         };
         if x.is_nan() {
@@ -144,12 +148,11 @@ impl FloatToInt {
         if x.is_infinite() {
             return Err("Cannot convert infinity to an integer".into());
         }
-        let res = match &**op {
+        let res = match op {
             "floor" => x.floor(),
             "ceil" => x.ceil(),
             "round" => x.round_ties_even(),
-            "trunc" => x.trunc(),
-            _ => return Err(format!("Unknown method: {}", py::str(&method))),
+            _ => x.trunc(),
         };
         const I64_BOUND: f64 = 9_223_372_036_854_775_808.0; // 2^63
         if !(-I64_BOUND..I64_BOUND).contains(&res) {
@@ -161,7 +164,7 @@ impl FloatToInt {
 impl Kernel for FloatToInt {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return Err(KernelError::new("Cancelled"));
+            return Err(KernelError::cancelled("Cancelled"));
         }
         match Self::convert(inputs) {
             Ok(None) => {
@@ -210,7 +213,7 @@ impl IntRange {
 impl Kernel for IntRange {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return Err(KernelError::new("Cancelled"));
+            return Err(KernelError::cancelled("Cancelled"));
         }
         let list = Self::range(inputs).map_err(err)?;
         out([("list", Value::list(list))])
@@ -250,7 +253,7 @@ impl FloatRange {
 impl Kernel for FloatRange {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return Err(KernelError::new("Cancelled"));
+            return Err(KernelError::cancelled("Cancelled"));
         }
         let list = Self::range(inputs).map_err(err)?;
         out([("list", Value::list(list))])

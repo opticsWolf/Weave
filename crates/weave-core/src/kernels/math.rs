@@ -204,6 +204,11 @@ impl Number {
     }
 }
 
+fn is_int_literal(s: &str) -> bool {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Parse a scalar input, keeping exact 64-bit integers intact (booleans count as 0 or 1).
 fn parse_number(v: &Value) -> Result<Number, String> {
     match v {
@@ -227,13 +232,10 @@ fn parse_number(v: &Value) -> Result<Number, String> {
             } else {
                 trimmed.to_string()
             };
-            if let Ok(i) = clean.parse::<i64>() {
-                return Ok(Number::Int(i));
+            if is_int_literal(&clean) {
+                return clean.parse::<i64>().map(Number::Int).map_err(|_| OVERFLOW_I64.into());
             }
-            if let Ok(f) = clean.parse::<f64>() {
-                return Ok(Number::Float(f));
-            }
-            Err(format!("Not a number: '{s}'"))
+            clean.parse::<f64>().map(Number::Float).map_err(|_| format!("Not a number: '{s}'"))
         }
         other => Err(format!("Expected a number, got {}", other.kind())),
     }
@@ -256,14 +258,13 @@ fn resolve_b(a: Number, raw_b: &Value, b_wired: bool) -> Result<Number, String> 
 }
 
 fn float_to_int_arg(x: f64, op_name: &str) -> Result<i64, String> {
-    if !x.is_finite() {
-        return Err(format!("{op_name} needs finite numbers"));
+    if !x.is_finite() || x.fract() != 0.0 {
+        return Err(format!("{op_name} needs whole numbers"));
     }
-    let t = x.trunc();
-    if !(-I64_BOUND..I64_BOUND).contains(&t) {
+    if !(-I64_BOUND..I64_BOUND).contains(&x) {
         return Err(OVERFLOW_I64.into());
     }
-    Ok(t as i64)
+    Ok(x as i64)
 }
 
 /// Convert an integral float to `Value::Int` when `i64` holds it exactly;
@@ -602,7 +603,7 @@ impl Kernel for Arithmetic {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         let done = |v: Value| Ok(KernelOutput::Map(ValueMap::from([("result".to_string(), v)])));
         if ctx.is_cancelled() {
-            return Err(KernelError::new("Cancelled"));
+            return Err(KernelError::cancelled("Cancelled"));
         }
         let a = inputs.get("A").cloned().unwrap_or_default();
         let b = inputs.get("B").cloned().unwrap_or_default();
@@ -624,7 +625,7 @@ impl Kernel for Arithmetic {
         match outcome {
             Ok(res) => {
                 if ctx.is_cancelled() {
-                    return Err(KernelError::new("Cancelled"));
+                    return Err(KernelError::cancelled("Cancelled"));
                 }
                 ctx.display("status", format!("Result: {}", format_result(&res)));
                 done(res)
@@ -644,7 +645,7 @@ impl Kernel for UnaryMath {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         let done = |v: Value| Ok(KernelOutput::Map(ValueMap::from([("result".to_string(), v)])));
         if ctx.is_cancelled() {
-            return Err(KernelError::new("Cancelled"));
+            return Err(KernelError::cancelled("Cancelled"));
         }
         let val = inputs.get("val").cloned().unwrap_or_default();
         if val.is_none() {
@@ -662,7 +663,7 @@ impl Kernel for UnaryMath {
         match outcome {
             Ok(res) => {
                 if ctx.is_cancelled() {
-                    return Err(KernelError::new("Cancelled"));
+                    return Err(KernelError::cancelled("Cancelled"));
                 }
                 ctx.display("status", format!("Result: {}", format_result(&res)));
                 done(res)
@@ -1037,6 +1038,19 @@ mod tests {
         assert_eq!(binary("power", Number::Float(-8.0), Number::Float(1.0 / 3.0)).unwrap_err(), NEG_FRAC_POW);
         assert_eq!(binary("power", Number::Float(10.0), Number::Float(400.0)).unwrap_err(), FLOAT_OVERFLOW);
         assert!(binary("bogus", Number::Int(1), Number::Int(2)).unwrap_err().contains("Unknown operation"));
+        assert_eq!(
+            binary("gcd", Number::Float(2.5), Number::Float(1.0)).unwrap_err(),
+            "GCD needs whole numbers"
+        );
+        assert_eq!(
+            binary("lcm", Number::Float(2.5), Number::Float(2.0)).unwrap_err(),
+            "LCM needs whole numbers"
+        );
+        assert_float(binary("gcd", Number::Float(12.0), Number::Float(8.0)).unwrap(), 4.0);
+        assert_eq!(parse_number(&Value::str("9223372036854775808")).unwrap_err(), OVERFLOW_I64);
+        assert_eq!(parse_number(&Value::str("-9223372036854775809")).unwrap_err(), OVERFLOW_I64);
+        assert!(matches!(parse_number(&Value::str("1e30")).unwrap(), Number::Float(x) if x == 1e30));
+        assert!(matches!(parse_number(&Value::str("2.5")).unwrap(), Number::Float(x) if x == 2.5));
         assert!(parse_number(&Value::str("abc")).unwrap_err().contains("Not a number"));
     }
 

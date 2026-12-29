@@ -272,6 +272,14 @@ fn the_converter_reports_as_v6() {
     let err =
         try_run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]).unwrap_err();
     assert_eq!(err.message, "Unknown method: x");
+    let big = (1_i64 << 53) + 1;
+    let (o, d) = run("FloatToInteger", &[("val", Value::Int(big)), ("method", Value::str("floor"))]);
+    assert!(matches!(o["result"], Value::Int(x) if x == big));
+    assert_eq!(d["status"], Value::str("Converted: 9007199254740993"));
+    let err = try_run("FloatToInteger", &[("val", Value::str("9223372036854775808"))]).unwrap_err();
+    assert!(err.message.contains("64-bit integer"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Int(5)), ("method", Value::str("x"))]).unwrap_err();
+    assert_eq!(err.message, "Unknown method: x");
 }
 
 #[test]

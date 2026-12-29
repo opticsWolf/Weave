@@ -244,10 +244,51 @@ fn to_int(v: &Value) -> Result<Value, String> {
     }
 }
 
+/// Format a float as shortest round-trip text: fixed notation for exponents
+/// `-4..16` (`3.0`, `0.1`, `1234.5`), scientific notation otherwise (`1e+16`,
+/// `1e+300`, `1e-05`), and `nan` / `inf` / `-inf` for non-finite values.
+pub fn format_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    }
+    // Rust's `{:e}` is the shortest round-trip form: "-1.2345e3".
+    let sci = format!("{x:e}");
+    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    if (-4..16).contains(&exp) {
+        let point = exp + 1;
+        let text = if point <= 0 {
+            format!("0.{}{}", "0".repeat((-point) as usize), digits)
+        } else if point as usize >= digits.len() {
+            format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
+        } else {
+            let (a, b) = digits.split_at(point as usize);
+            format!("{a}.{b}")
+        };
+        format!("{sign}{text}")
+    } else {
+        let (head, tail) = digits.split_at(1);
+        let mant = if tail.is_empty() { head.to_string() } else { format!("{head}.{tail}") };
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{mant}e{esign}{:02}", exp.abs())
+    }
+}
+
 fn number_to_str(v: &Value) -> Result<Value, String> {
     match v {
         Value::Int(i) => Ok(Value::str(i.to_string())),
-        Value::Float(f) => Ok(Value::str(f.to_string())),
+        Value::Float(f) => Ok(Value::str(format_float(*f))),
         Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
         Value::Str(s) => Ok(Value::Str(s.clone())),
         other => Err(format!("Expected a number, got {}", other.kind())),
@@ -701,7 +742,11 @@ mod tests {
             panic!("number -> string is native");
         };
         assert_eq!(to_s(&Value::Int(big)).unwrap(), Value::str("9007199254740993"));
+        assert_eq!(to_s(&Value::Float(3.0)).unwrap(), Value::str("3.0"));
         assert_eq!(to_s(&Value::Float(2.5)).unwrap(), Value::str("2.5"));
+        assert_eq!(to_s(&Value::Float(1e300)).unwrap(), Value::str("1e+300"));
+        assert_eq!(to_s(&Value::Bool(true)).unwrap(), Value::str("True"));
+        assert_eq!(to_s(&Value::Bool(false)).unwrap(), Value::str("False"));
 
         let Some(Conversion::Cast(Cast::Native(to_a))) = r.conversion(number, nd) else {
             panic!("number -> ndarray is native");

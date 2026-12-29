@@ -75,6 +75,10 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
         let actions: Vec<_> =
             decl.controls.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).collect();
         td["params"].as_object_mut().unwrap().retain(|k, _| !actions.contains(k));
+        // FloatToInteger now takes `Number` instead of `Float` so integers stay exact.
+        if t["class"].as_str() == Some("FloatToInteger") {
+            td["inputs"] = serde_json::json!([["val", "Number"]]);
+        }
         assert_eq!(od, td, "{}: the document part", t["class"]);
     }
 

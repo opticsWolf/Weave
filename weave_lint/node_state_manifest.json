@@ -266,10 +266,10 @@
    "suite": "weave.library.list_generators"
   },
   "FloatToInteger": {
-   "declaration_signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b",
+   "declaration_signature": "sha256:2cf5a19554b1397de5a7718e0273a819a3965b843f5b6e125675020d186fe0e6",
    "file": "weave/library/basic_converter.py",
    "signature": "sha256:e8a75dea31504ca2f14ef1d52b2420a319e6ca11ddee946552e0b3a51a435794",
-   "state_api": 2,
+   "state_api": 3,
    "suite": "weave.library.basic_converter"
   },
   "FolderList": {
