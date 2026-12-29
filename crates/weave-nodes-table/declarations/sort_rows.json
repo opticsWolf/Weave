@@ -7,7 +7,7 @@
     "default": 1,
     "description": "Number of columns to sort by (1 to 4).",
     "kind": "int",
-    "label": "Columns",
+    "label": "Sort columns",
     "maximum": 4,
     "minimum": 1,
     "name": "count",
@@ -27,36 +27,6 @@
     "persisted": true,
     "role": "INTERNAL",
     "text": "Ignore case for text"
-   },
-   {
-    "datatype": "any",
-    "default": null,
-    "description": "Show or hide extra sort settings.",
-    "kind": "x-weave.section",
-    "label": null,
-    "name": "settings",
-    "owns": [
-     "ignore_case"
-    ],
-    "persisted": false,
-    "role": "DISPLAY",
-    "view": {
-     "format": "weave-control-view-1",
-     "root": {
-      "section": {
-       "children": [
-        {
-         "field": "ignore_case"
-        }
-       ],
-       "open": "ui:settings",
-       "title": "Sort settings"
-      }
-     },
-     "ui": {
-      "settings": false
-     }
-    }
    },
    {
     "datatype": "string",

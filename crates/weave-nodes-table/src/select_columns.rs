@@ -4,13 +4,14 @@
 //! The Select Columns node: keep or remove columns and reorder them.
 
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
-use weave_core::table::{Table, publish_columns};
+use weave_core::table::Table;
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::{borrowed_or_converted_table, entry, out};
+use crate::table_node::take_table_input;
+use crate::{entry, out};
 
-/// Extract column names from a `list` parameter, preserving order.
+/// Extract column names from a `list` parameter, preserving exact spelling and order.
 fn column_list(value: Option<&Value>) -> Result<Vec<String>, KernelError> {
     match value {
         None | Some(Value::None) => Ok(Vec::new()),
@@ -47,26 +48,9 @@ impl Kernel for SelectColumns {
         if ctx.is_cancelled() {
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        let table = match inputs.get("table") {
-            None | Some(Value::None) => {
-                publish_columns(ctx, &["columns"], None);
-                ctx.display("status", Value::str("Waiting for a table"));
-                return Ok(KernelOutput::Map(ValueMap::new()));
-            }
-            Some(v) => match borrowed_or_converted_table(v) {
-                Some(t) => t,
-                None => {
-                    publish_columns(ctx, &["columns"], None);
-                    return Err(KernelError::new(format!(
-                        "Input must be a table, got {}.",
-                        py::type_with_article(v)
-                    )));
-                }
-            },
+        let Some(table) = take_table_input(inputs, "table", &["columns"], ctx)? else {
+            return Ok(KernelOutput::Map(ValueMap::new()));
         };
-
-        // Always publish columns before validating settings so errors still refresh the UI.
-        publish_columns(ctx, &["columns"], Some(&table));
 
         let mode = match inputs.get("mode") {
             None | Some(Value::None) => "keep",

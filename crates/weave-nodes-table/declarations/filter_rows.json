@@ -51,36 +51,6 @@
     "text": "Ignore case for text"
    },
    {
-    "datatype": "any",
-    "default": null,
-    "description": "Show or hide extra filter settings.",
-    "kind": "x-weave.section",
-    "label": null,
-    "name": "settings",
-    "owns": [
-     "ignore_case"
-    ],
-    "persisted": false,
-    "role": "DISPLAY",
-    "view": {
-     "format": "weave-control-view-1",
-     "root": {
-      "section": {
-       "children": [
-        {
-         "field": "ignore_case"
-        }
-       ],
-       "open": "ui:settings",
-       "title": "Filter settings"
-      }
-     },
-     "ui": {
-      "settings": false
-     }
-    }
-   },
-   {
     "datatype": "string",
     "default": "Waiting for a table",
     "description": "Rows in, rows matched, rows not matched, and any ignored tests.",

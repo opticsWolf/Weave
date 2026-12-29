@@ -35,6 +35,7 @@ pub mod group;
 pub mod join;
 pub mod select_columns;
 pub mod sort_rows;
+pub(crate) mod table_node;
 
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/csv.json"),

@@ -17,13 +17,14 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   - **Select Columns**: keep (reordering to match the list) or remove chosen columns; an empty
     list passes all columns through unchanged.
   - **Filter Rows**: up to eight typed tests joined by **All tests** or **Any test**, with
-    `matched` and `not_matched` outputs holding every row exactly once. Handles missing cells,
-    NaN, `-0.0`/`+0.0`, exact 64-bit integers above 2^53 (and comparisons against fractions like
-    `2.5`), ISO dates and date-times, quoted **One of a list** values, and optional
-    case-insensitive text matching in a folding **Filter settings** section.
+    `matched` and `not_matched` outputs holding every row exactly once. Unfinished tests are
+    ignored with a status note instead of failing. Handles missing cells, NaN, `-0.0`/`+0.0`,
+    exact 64-bit integers above 2^53 (and comparisons against fractions like `2.5`), ISO dates
+    and date-times (a bare date reads as midnight), quoted **One of a list** values, and
+    Unicode case-insensitive text matching (including `ß`, `İ`, and Greek final sigma).
   - **Sort Rows**: stable multi-column sort (up to four columns, ascending or descending) with
-    missing cells last, NaN after all numbers, `-0.0` equal to `+0.0`, and optional
-    case-insensitive text sorting in a folding **Sort settings** section.
+    missing cells last, NaN after all numbers, `-0.0` equal to `+0.0`, chunked cancellation
+    support for large tables, and optional Unicode case-insensitive text sorting.
 
 ### Shared table type and table repairs
 

@@ -6,18 +6,20 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::sync::Arc;
 
 use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::table::{
-    Column, Table, canonical_float_bits, parse_iso_date, parse_iso_datetime, publish_columns,
+    Column, Table, canonical_float_bits, cmp_str_ignore_case, fold_case, parse_iso_date, parse_iso_datetime,
 };
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::{borrowed_or_converted_table, declaration, entry, out};
+use crate::table_node::{bool_param, clamped_count, str_param, take_table_input};
+use crate::{declaration, entry, out};
 
 pub const FILTER_MIN: i64 = 1;
 pub const FILTER_MAX: i64 = 8;
@@ -93,31 +95,22 @@ pub(crate) fn filter_structure(facts: &Json) -> Json {
             "placeholder": "Value",
             "persisted": true,
             "show_when": {"control": format!("op_{i}"), "values": value_ops},
-            "description": format!("Value compared in condition {num} (parsed using the column type).")
+            "description": format!("Value compared in condition {num} (parsed using the column type; a date alone on a Date and time column reads as midnight).")
         }));
         controls.push(json!({
             "kind": "text",
             "name": format!("val_hi_{i}"),
-            "label": format!("And {num}"),
+            "label": format!("Upper value {num}"),
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
             "placeholder": "Upper value",
             "persisted": true,
             "show_when": {"control": format!("op_{i}"), "values": ["between"]},
-            "description": format!("Upper bound (inclusive) for Between in condition {num}.")
+            "description": format!("Upper bound (inclusive) for Between in condition {num} (a date alone on a Date and time column reads as midnight).")
         }));
     }
     json!({"inputs": [], "outputs": [], "controls": controls})
-}
-
-fn clamp_count(value: Option<&Value>) -> i64 {
-    let raw = match value {
-        Some(Value::Int(i)) => *i,
-        Some(Value::Float(f)) => *f as i64,
-        _ => FILTER_INITIAL,
-    };
-    raw.clamp(FILTER_MIN, FILTER_MAX)
 }
 
 struct FilterHooks;
@@ -126,7 +119,9 @@ impl Hooks for FilterHooks {
         Ok(())
     }
     fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
-        Ok(Value::from_json(&json!({"count": clamp_count(values.get("count"))})))
+        Ok(Value::from_json(&json!({
+            "count": clamped_count(values, "count", FILTER_MIN, FILTER_MAX, FILTER_INITIAL)
+        })))
     }
     fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
         weave_stdlib::shape(
@@ -173,6 +168,10 @@ impl FilterOp {
             "is_nan" => Ok(Self::IsNan),
             other => Err(format!("Test {rule_num}: unknown comparison {other:?}.")),
         }
+    }
+
+    fn needs_value(self) -> bool {
+        !matches!(self, Self::IsMissing | Self::IsNotMissing | Self::IsNan)
     }
 }
 
@@ -300,160 +299,48 @@ fn parse_bool_value(raw: &str) -> Result<bool, &'static str> {
     }
 }
 
+fn parse_date_value(raw: &str) -> Result<i32, &'static str> {
+    parse_iso_date(raw.trim()).ok_or("expected YYYY-MM-DD")
+}
+
+/// Parse a Date and time value, accepting a bare ISO date (`YYYY-MM-DD`) as midnight.
+fn parse_datetime_value(raw: &str) -> Result<i64, &'static str> {
+    let s = raw.trim();
+    if let Some((ms, has_z)) = parse_iso_datetime(s) {
+        return if has_z { Err("time zones are not supported") } else { Ok(ms) };
+    }
+    if let Some(days) = parse_iso_date(s) {
+        return Ok(i64::from(days) * 86_400_000);
+    }
+    Err("expected YYYY-MM-DD or YYYY-MM-DD HH:MM[:SS[.mmm]]")
+}
+
 fn cmp_f64(a: f64, b: f64) -> Ordering {
     if a == 0.0 && b == 0.0 { Ordering::Equal } else { a.partial_cmp(&b).unwrap_or(Ordering::Equal) }
-}
-
-fn fold_cmp(a: &str, b_lower: &str) -> Ordering {
-    if a.is_ascii() && b_lower.is_ascii() {
-        a.bytes().map(|b| b.to_ascii_lowercase()).cmp(b_lower.bytes())
-    } else {
-        a.chars().flat_map(char::to_lowercase).cmp(b_lower.chars())
-    }
-}
-
-fn str_eq(cell: &str, target: &str, ignore_case: bool) -> bool {
-    if ignore_case {
-        if cell.is_ascii() && target.is_ascii() {
-            cell.eq_ignore_ascii_case(target)
-        } else {
-            cell.chars().flat_map(char::to_lowercase).eq(target.chars())
-        }
-    } else {
-        cell == target
-    }
-}
-
-fn str_contains(cell: &str, needle: &str, ignore_case: bool) -> bool {
-    if !ignore_case {
-        return cell.contains(needle);
-    }
-    if cell.is_ascii() && needle.is_ascii() {
-        let nb = needle.as_bytes();
-        if nb.is_empty() {
-            return true;
-        }
-        cell.as_bytes().windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
-    } else {
-        cell.to_lowercase().contains(needle)
-    }
-}
-
-fn str_starts_with(cell: &str, prefix: &str, ignore_case: bool) -> bool {
-    if !ignore_case {
-        return cell.starts_with(prefix);
-    }
-    if cell.is_ascii() && prefix.is_ascii() {
-        cell.len() >= prefix.len() && cell.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
-    } else {
-        cell.to_lowercase().starts_with(prefix)
-    }
-}
-
-fn str_ends_with(cell: &str, suffix: &str, ignore_case: bool) -> bool {
-    if !ignore_case {
-        return cell.ends_with(suffix);
-    }
-    if cell.is_ascii() && suffix.is_ascii() {
-        cell.len() >= suffix.len()
-            && cell.as_bytes()[cell.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
-    } else {
-        cell.to_lowercase().ends_with(suffix)
-    }
 }
 
 fn bad_value_err(rule_num: usize, col_name: &str, col_type: &str, raw: &str, why: &str) -> String {
     format!("Test {rule_num} on column {col_name:?} ({col_type}): value {raw:?} is invalid ({why}).")
 }
 
-/// Apply one compiled rule into *mask* using `and` (`match_all`) or `or`.
-#[allow(clippy::too_many_arguments)]
-fn apply_rule(
-    col: &Column,
-    col_name: &str,
-    rule_num: usize,
-    op: FilterOp,
-    val_raw: &str,
-    val_hi_raw: &str,
-    ignore_case: bool,
-    match_all: bool,
-    mask: &mut [bool],
-    ctx: &Context,
-) -> Result<(), String> {
-    let col_type = col.type_label();
-    let combine = |slot: &mut bool, hit: bool| {
-        if match_all {
-            *slot &= hit;
-        } else {
-            *slot |= hit;
-        }
-    };
-
-    // Unary tests work on every column type.
-    match op {
-        FilterOp::IsMissing => {
-            for (r, slot) in mask.iter_mut().enumerate() {
-                if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
-                    return Err("Cancelled".into());
-                }
-                combine(slot, col.is_null(r));
-            }
-            return Ok(());
-        }
-        FilterOp::IsNotMissing => {
-            for (r, slot) in mask.iter_mut().enumerate() {
-                if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
-                    return Err("Cancelled".into());
-                }
-                combine(slot, !col.is_null(r));
-            }
-            return Ok(());
-        }
-        FilterOp::IsNan => {
-            match col {
-                Column::Float(vs) => {
-                    for (r, (cell, slot)) in vs.iter().zip(mask.iter_mut()).enumerate() {
-                        if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
-                            return Err("Cancelled".into());
-                        }
-                        combine(slot, matches!(cell, Some(f) if f.is_nan()));
-                    }
-                }
-                _ => {
-                    if match_all {
-                        mask.fill(false);
-                    }
-                }
-            }
-            return Ok(());
-        }
-        FilterOp::Contains | FilterOp::StartsWith | FilterOp::EndsWith if !matches!(col, Column::Str(_)) => {
-            return Err(format!(
-                "Test {rule_num} on column {col_name:?} ({col_type}): text matching is only supported for Text columns."
-            ));
-        }
-        _ => {}
+/// Returns a short note when a test is still unfinished (to be ignored rather
+/// than turned into an error).
+fn unfinished_reason(col: &Column, op: FilterOp, val: &str, val_hi: &str, rule_num: usize) -> Option<String> {
+    if !op.needs_value() {
+        return None;
     }
-
-    match col {
-        Column::Int(vs) => {
-            apply_int_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
+    let is_text = matches!(col, Column::Str(_));
+    let missing_val = if is_text { val.is_empty() } else { val.trim().is_empty() };
+    let missing_hi = if is_text { val_hi.is_empty() } else { val_hi.trim().is_empty() };
+    match op {
+        FilterOp::Between if missing_val || missing_hi => Some(format!("Test {rule_num} has no value yet")),
+        FilterOp::Contains | FilterOp::StartsWith | FilterOp::EndsWith | FilterOp::OneOf if missing_val => {
+            Some(format!("Test {rule_num} has no value yet"))
         }
-        Column::Float(vs) => {
-            apply_float_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
-        }
-        Column::Bool(vs) => {
-            apply_bool_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
-        }
-        Column::Date(vs) => {
-            apply_date_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
-        }
-        Column::Datetime(vs) => {
-            apply_datetime_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
-        }
-        Column::Str(vs) => {
-            apply_str_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, ignore_case, match_all, mask, ctx)
-        }
+        // Empty text is a meaningful value for Equal / Not equal on Text columns.
+        FilterOp::Eq | FilterOp::Ne if is_text => None,
+        _ if missing_val => Some(format!("Test {rule_num} has no value yet")),
+        _ => None,
     }
 }
 
@@ -478,6 +365,66 @@ macro_rules! eval_loop {
         }
         Ok(())
     }};
+}
+
+/// Generic comparison runner for any totally ordered column type (`bool`,
+/// `Date`, `Datetime`).
+#[allow(clippy::too_many_arguments)]
+fn apply_ord_rule<T: Ord + Eq + Hash + Copy>(
+    vs: &[Option<T>],
+    col_name: &str,
+    col_type: &str,
+    rule_num: usize,
+    op: FilterOp,
+    val_raw: &str,
+    val_hi_raw: &str,
+    match_all: bool,
+    mask: &mut [bool],
+    ctx: &Context,
+    parse_one: fn(&str) -> Result<T, &'static str>,
+) -> Result<(), String> {
+    let parse = |s: &str| parse_one(s).map_err(|w| bad_value_err(rule_num, col_name, col_type, s, w));
+    match op {
+        FilterOp::Eq => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x == t)
+        }
+        FilterOp::Ne => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x != t)
+        }
+        FilterOp::Gt => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x > t)
+        }
+        FilterOp::Ge => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x >= t)
+        }
+        FilterOp::Lt => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x < t)
+        }
+        FilterOp::Le => {
+            let t = parse(val_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x <= t)
+        }
+        FilterOp::Between => {
+            let lo = parse(val_raw)?;
+            let hi = parse(val_hi_raw)?;
+            eval_loop!(vs, mask, match_all, ctx, |x| *x >= lo && *x <= hi)
+        }
+        FilterOp::OneOf => {
+            let parts = parse_csv_list(val_raw)
+                .map_err(|w| bad_value_err(rule_num, col_name, col_type, val_raw, &w))?;
+            let mut set = HashSet::with_capacity(parts.len());
+            for p in &parts {
+                set.insert(parse(p)?);
+            }
+            eval_loop!(vs, mask, match_all, ctx, |x| set.contains(x))
+        }
+        _ => unreachable!("handled above"),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -607,190 +554,6 @@ fn apply_float_rule(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_bool_rule(
-    vs: &[Option<bool>],
-    col_name: &str,
-    rule_num: usize,
-    op: FilterOp,
-    val_raw: &str,
-    val_hi_raw: &str,
-    match_all: bool,
-    mask: &mut [bool],
-    ctx: &Context,
-) -> Result<(), String> {
-    let parse =
-        |s: &str| parse_bool_value(s).map_err(|w| bad_value_err(rule_num, col_name, "True/False", s, w));
-    match op {
-        FilterOp::Eq => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x == t)
-        }
-        FilterOp::Ne => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x != t)
-        }
-        FilterOp::Gt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x && !t)
-        }
-        FilterOp::Ge => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= t)
-        }
-        FilterOp::Lt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| !*x && t)
-        }
-        FilterOp::Le => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x <= t)
-        }
-        FilterOp::Between => {
-            let lo = parse(val_raw)?;
-            let hi = parse(val_hi_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= lo && *x <= hi)
-        }
-        FilterOp::OneOf => {
-            let parts = parse_csv_list(val_raw)
-                .map_err(|w| bad_value_err(rule_num, col_name, "True/False", val_raw, &w))?;
-            let mut has_t = false;
-            let mut has_f = false;
-            for p in &parts {
-                if parse(p)? {
-                    has_t = true;
-                } else {
-                    has_f = true;
-                }
-            }
-            eval_loop!(vs, mask, match_all, ctx, |x| if *x { has_t } else { has_f })
-        }
-        _ => unreachable!("handled above"),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_date_rule(
-    vs: &[Option<i32>],
-    col_name: &str,
-    rule_num: usize,
-    op: FilterOp,
-    val_raw: &str,
-    val_hi_raw: &str,
-    match_all: bool,
-    mask: &mut [bool],
-    ctx: &Context,
-) -> Result<(), String> {
-    let parse = |s: &str| {
-        parse_iso_date(s).ok_or_else(|| bad_value_err(rule_num, col_name, "Date", s, "expected YYYY-MM-DD"))
-    };
-    match op {
-        FilterOp::Eq => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x == t)
-        }
-        FilterOp::Ne => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x != t)
-        }
-        FilterOp::Gt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x > t)
-        }
-        FilterOp::Ge => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= t)
-        }
-        FilterOp::Lt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x < t)
-        }
-        FilterOp::Le => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x <= t)
-        }
-        FilterOp::Between => {
-            let lo = parse(val_raw)?;
-            let hi = parse(val_hi_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= lo && *x <= hi)
-        }
-        FilterOp::OneOf => {
-            let parts = parse_csv_list(val_raw)
-                .map_err(|w| bad_value_err(rule_num, col_name, "Date", val_raw, &w))?;
-            let mut set = HashSet::with_capacity(parts.len());
-            for p in &parts {
-                set.insert(parse(p)?);
-            }
-            eval_loop!(vs, mask, match_all, ctx, |x| set.contains(x))
-        }
-        _ => unreachable!("handled above"),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_datetime_rule(
-    vs: &[Option<i64>],
-    col_name: &str,
-    rule_num: usize,
-    op: FilterOp,
-    val_raw: &str,
-    val_hi_raw: &str,
-    match_all: bool,
-    mask: &mut [bool],
-    ctx: &Context,
-) -> Result<(), String> {
-    let parse = |s: &str| match parse_iso_datetime(s) {
-        Some((ms, false)) => Ok(ms),
-        Some((_, true)) => {
-            Err(bad_value_err(rule_num, col_name, "Date and time", s, "time zones are not supported"))
-        }
-        None => {
-            Err(bad_value_err(rule_num, col_name, "Date and time", s, "expected YYYY-MM-DD HH:MM[:SS[.mmm]]"))
-        }
-    };
-    match op {
-        FilterOp::Eq => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x == t)
-        }
-        FilterOp::Ne => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x != t)
-        }
-        FilterOp::Gt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x > t)
-        }
-        FilterOp::Ge => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= t)
-        }
-        FilterOp::Lt => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x < t)
-        }
-        FilterOp::Le => {
-            let t = parse(val_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x <= t)
-        }
-        FilterOp::Between => {
-            let lo = parse(val_raw)?;
-            let hi = parse(val_hi_raw)?;
-            eval_loop!(vs, mask, match_all, ctx, |x| *x >= lo && *x <= hi)
-        }
-        FilterOp::OneOf => {
-            let parts = parse_csv_list(val_raw)
-                .map_err(|w| bad_value_err(rule_num, col_name, "Date and time", val_raw, &w))?;
-            let mut set = HashSet::with_capacity(parts.len());
-            for p in &parts {
-                set.insert(parse(p)?);
-            }
-            eval_loop!(vs, mask, match_all, ctx, |x| set.contains(x))
-        }
-        _ => unreachable!("handled above"),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn apply_str_rule(
     vs: &[Option<Arc<str>>],
     col_name: &str,
@@ -803,35 +566,47 @@ fn apply_str_rule(
     mask: &mut [bool],
     ctx: &Context,
 ) -> Result<(), String> {
-    let norm = |s: &str| if ignore_case { s.to_lowercase() } else { s.to_string() };
+    let norm = |s: &str| if ignore_case { fold_case(s) } else { s.to_string() };
     let target = norm(val_raw);
     match op {
-        FilterOp::Eq => eval_loop!(vs, mask, match_all, ctx, |s| str_eq(s, &target, ignore_case)),
-        FilterOp::Ne => eval_loop!(vs, mask, match_all, ctx, |s| !str_eq(s, &target, ignore_case)),
+        FilterOp::Eq => {
+            if ignore_case {
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) == Ordering::Equal)
+            } else {
+                eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() == target.as_str())
+            }
+        }
+        FilterOp::Ne => {
+            if ignore_case {
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) != Ordering::Equal)
+            } else {
+                eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() != target.as_str())
+            }
+        }
         FilterOp::Gt => {
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| fold_cmp(s, &target) == Ordering::Greater)
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) == Ordering::Greater)
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() > target.as_str())
             }
         }
         FilterOp::Ge => {
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| fold_cmp(s, &target) != Ordering::Less)
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) != Ordering::Less)
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() >= target.as_str())
             }
         }
         FilterOp::Lt => {
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| fold_cmp(s, &target) == Ordering::Less)
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) == Ordering::Less)
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() < target.as_str())
             }
         }
         FilterOp::Le => {
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| fold_cmp(s, &target) != Ordering::Greater)
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) != Ordering::Greater)
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() <= target.as_str())
             }
@@ -839,31 +614,165 @@ fn apply_str_rule(
         FilterOp::Between => {
             let hi = norm(val_hi_raw);
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| fold_cmp(s, &target) != Ordering::Less
-                    && fold_cmp(s, &hi) != Ordering::Greater)
+                eval_loop!(vs, mask, match_all, ctx, |s| cmp_str_ignore_case(s, &target) != Ordering::Less
+                    && cmp_str_ignore_case(s, &hi) != Ordering::Greater)
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| s.as_ref() >= target.as_str()
                     && s.as_ref() <= hi.as_str())
             }
         }
-        FilterOp::Contains => eval_loop!(vs, mask, match_all, ctx, |s| str_contains(s, &target, ignore_case)),
+        FilterOp::Contains => {
+            if ignore_case {
+                eval_loop!(vs, mask, match_all, ctx, |s| fold_case(s).contains(&target))
+            } else {
+                eval_loop!(vs, mask, match_all, ctx, |s| s.contains(target.as_str()))
+            }
+        }
         FilterOp::StartsWith => {
-            eval_loop!(vs, mask, match_all, ctx, |s| str_starts_with(s, &target, ignore_case))
+            if ignore_case {
+                eval_loop!(vs, mask, match_all, ctx, |s| fold_case(s).starts_with(&target))
+            } else {
+                eval_loop!(vs, mask, match_all, ctx, |s| s.starts_with(target.as_str()))
+            }
         }
         FilterOp::EndsWith => {
-            eval_loop!(vs, mask, match_all, ctx, |s| str_ends_with(s, &target, ignore_case))
+            if ignore_case {
+                eval_loop!(vs, mask, match_all, ctx, |s| fold_case(s).ends_with(&target))
+            } else {
+                eval_loop!(vs, mask, match_all, ctx, |s| s.ends_with(target.as_str()))
+            }
         }
         FilterOp::OneOf => {
             let parts = parse_csv_list(val_raw)
                 .map_err(|w| bad_value_err(rule_num, col_name, "Text", val_raw, &w))?;
             let set: HashSet<String> = parts.into_iter().map(|p| norm(&p)).collect();
             if ignore_case {
-                eval_loop!(vs, mask, match_all, ctx, |s| set.contains(&s.to_lowercase()))
+                eval_loop!(vs, mask, match_all, ctx, |s| set.contains(&fold_case(s)))
             } else {
                 eval_loop!(vs, mask, match_all, ctx, |s| set.contains(s.as_ref()))
             }
         }
         _ => unreachable!("handled above"),
+    }
+}
+
+/// Apply one compiled rule into *mask* using `and` (`match_all`) or `or`.
+#[allow(clippy::too_many_arguments)]
+fn apply_rule(
+    col: &Column,
+    col_name: &str,
+    rule_num: usize,
+    op: FilterOp,
+    val_raw: &str,
+    val_hi_raw: &str,
+    ignore_case: bool,
+    match_all: bool,
+    mask: &mut [bool],
+    ctx: &Context,
+) -> Result<(), String> {
+    let col_type = col.type_label();
+    let combine = |slot: &mut bool, hit: bool| {
+        if match_all {
+            *slot &= hit;
+        } else {
+            *slot |= hit;
+        }
+    };
+
+    match op {
+        FilterOp::IsMissing => {
+            for (r, slot) in mask.iter_mut().enumerate() {
+                if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
+                    return Err("Cancelled".into());
+                }
+                combine(slot, col.is_null(r));
+            }
+            return Ok(());
+        }
+        FilterOp::IsNotMissing => {
+            for (r, slot) in mask.iter_mut().enumerate() {
+                if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
+                    return Err("Cancelled".into());
+                }
+                combine(slot, !col.is_null(r));
+            }
+            return Ok(());
+        }
+        FilterOp::IsNan => {
+            match col {
+                Column::Float(vs) => {
+                    for (r, (cell, slot)) in vs.iter().zip(mask.iter_mut()).enumerate() {
+                        if r % CANCEL_STEP == 0 && ctx.is_cancelled() {
+                            return Err("Cancelled".into());
+                        }
+                        combine(slot, matches!(cell, Some(f) if f.is_nan()));
+                    }
+                }
+                _ => {
+                    if match_all {
+                        mask.fill(false);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        FilterOp::Contains | FilterOp::StartsWith | FilterOp::EndsWith if !matches!(col, Column::Str(_)) => {
+            return Err(format!(
+                "Test {rule_num} on column {col_name:?} ({col_type}): text matching is only supported for Text columns."
+            ));
+        }
+        _ => {}
+    }
+
+    match col {
+        Column::Int(vs) => {
+            apply_int_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
+        }
+        Column::Float(vs) => {
+            apply_float_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, match_all, mask, ctx)
+        }
+        Column::Bool(vs) => apply_ord_rule(
+            vs,
+            col_name,
+            col_type,
+            rule_num,
+            op,
+            val_raw,
+            val_hi_raw,
+            match_all,
+            mask,
+            ctx,
+            parse_bool_value,
+        ),
+        Column::Date(vs) => apply_ord_rule(
+            vs,
+            col_name,
+            col_type,
+            rule_num,
+            op,
+            val_raw,
+            val_hi_raw,
+            match_all,
+            mask,
+            ctx,
+            parse_date_value,
+        ),
+        Column::Datetime(vs) => apply_ord_rule(
+            vs,
+            col_name,
+            col_type,
+            rule_num,
+            op,
+            val_raw,
+            val_hi_raw,
+            match_all,
+            mask,
+            ctx,
+            parse_datetime_value,
+        ),
+        Column::Str(vs) => {
+            apply_str_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, ignore_case, match_all, mask, ctx)
+        }
     }
 }
 
@@ -947,14 +856,6 @@ fn empty_same_schema(table: &Table) -> Table {
     Table::from_columns(table.names().to_vec(), cols).expect("empty columns share length 0")
 }
 
-fn str_param(inputs: &ValueMap, name: &str) -> String {
-    match inputs.get(name) {
-        None | Some(Value::None) => String::new(),
-        Some(Value::Str(s)) => s.to_string(),
-        Some(other) => py::str(other),
-    }
-}
-
 /// Filter table rows using up to eight typed conditions joined by "all" or "any".
 #[derive(Default)]
 pub struct FilterRows;
@@ -964,29 +865,12 @@ impl Kernel for FilterRows {
         if ctx.is_cancelled() {
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        let count = clamp_count(inputs.get("count")) as usize;
+        let count = clamped_count(inputs, "count", FILTER_MIN, FILTER_MAX, FILTER_INITIAL) as usize;
         let col_controls: Vec<String> = (0..count).map(|i| format!("col_{i}")).collect();
 
-        let table = match inputs.get("table") {
-            None | Some(Value::None) => {
-                publish_columns(ctx, &col_controls, None);
-                ctx.display("status", Value::str("Waiting for a table"));
-                return Ok(KernelOutput::Map(ValueMap::new()));
-            }
-            Some(v) => match borrowed_or_converted_table(v) {
-                Some(t) => t,
-                None => {
-                    publish_columns(ctx, &col_controls, None);
-                    return Err(KernelError::new(format!(
-                        "Input must be a table, got {}.",
-                        py::type_with_article(v)
-                    )));
-                }
-            },
+        let Some(table) = take_table_input(inputs, "table", &col_controls, ctx)? else {
+            return Ok(KernelOutput::Map(ValueMap::new()));
         };
-
-        // Publish columns before validating rules so errors still update the UI.
-        publish_columns(ctx, &col_controls, Some(&table));
 
         let match_all = match inputs.get("match_mode") {
             None | Some(Value::None) => true,
@@ -1006,34 +890,36 @@ impl Kernel for FilterRows {
                 )));
             }
         };
-        let ignore_case = matches!(inputs.get("ignore_case"), Some(Value::Bool(true)));
+        let ignore_case = bool_param(inputs, "ignore_case");
 
         let mut active = Vec::new();
-        let mut ignored = 0usize;
+        let mut notes = Vec::new();
         for i in 0..count {
+            let rule_num = i + 1;
             let col_name = str_param(inputs, &format!("col_{i}"));
-            if col_name.trim().is_empty() {
-                ignored += 1;
+            // Only truly empty names are unfinished; a column named " " stays valid.
+            if col_name.is_empty() {
+                notes.push(format!("Test {rule_num} has no column yet"));
                 continue;
             }
             let op_raw = str_param(inputs, &format!("op_{i}"));
             let op_raw = if op_raw.is_empty() { "eq" } else { op_raw.as_str() };
-            let op = FilterOp::parse(op_raw, i + 1).map_err(KernelError::new)?;
+            let op = FilterOp::parse(op_raw, rule_num).map_err(KernelError::new)?;
             let col_idx = table.column_index(&col_name).map_err(KernelError::new)?;
             let val = str_param(inputs, &format!("val_{i}"));
             let val_hi = str_param(inputs, &format!("val_hi_{i}"));
-            active.push((i + 1, col_idx, col_name, op, val, val_hi));
+            if let Some(reason) = unfinished_reason(&table.columns()[col_idx], op, &val, &val_hi, rule_num) {
+                notes.push(reason);
+                continue;
+            }
+            active.push((rule_num, col_idx, col_name, op, val, val_hi));
         }
 
         let rows_in = table.height();
+        let suffix = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
         if active.is_empty() {
             let empty = empty_same_schema(&table);
-            let status = if ignored == 1 {
-                format!("{rows_in} rows in · {rows_in} matched (1 incomplete test ignored)")
-            } else {
-                format!("{rows_in} rows in · {rows_in} matched ({ignored} incomplete tests ignored)")
-            };
-            ctx.display("status", Value::str(status));
+            ctx.display("status", Value::str(format!("{rows_in} rows in · {rows_in} matched{suffix}")));
             return out([("matched", table.into_owned().into_value()), ("not_matched", empty.into_value())]);
         }
 
@@ -1062,16 +948,10 @@ impl Kernel for FilterRows {
         let (matched, not_matched) = split_table(&table, &mask, ctx)?;
         let m_count = matched.height();
         let n_count = not_matched.height();
-        let status = match ignored {
-            0 => format!("{rows_in} rows in · {m_count} matched · {n_count} not matched"),
-            1 => format!(
-                "{rows_in} rows in · {m_count} matched · {n_count} not matched (1 incomplete test ignored)"
-            ),
-            k => format!(
-                "{rows_in} rows in · {m_count} matched · {n_count} not matched ({k} incomplete tests ignored)"
-            ),
-        };
-        ctx.display("status", Value::str(status));
+        ctx.display(
+            "status",
+            Value::str(format!("{rows_in} rows in · {m_count} matched · {n_count} not matched{suffix}")),
+        );
         out([("matched", matched.into_value()), ("not_matched", not_matched.into_value())])
     }
 

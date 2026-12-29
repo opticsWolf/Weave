@@ -10,15 +10,18 @@ use std::sync::Arc;
 use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
-use weave_core::table::publish_columns;
+use weave_core::table::Column;
 use weave_core::value::{Value, ValueMap};
-use weave_stdlib::py;
 
-use crate::{borrowed_or_converted_table, declaration, entry, out};
+use crate::table_node::{bool_param, clamped_count, str_param, take_table_input};
+use crate::{declaration, entry, out};
 
 pub const SORT_MIN: i64 = 1;
 pub const SORT_MAX: i64 = 4;
 pub const SORT_INITIAL: i64 = 1;
+/// Tables larger than this are sorted in chunks so cancellation is checked
+/// between parts without violating `slice::sort_by`'s total-order invariant.
+const CHUNK_ROWS: usize = 1_000_000;
 
 /// Dynamic structure JSON for `SortRows`.
 pub(crate) fn sort_structure(facts: &Json) -> Json {
@@ -58,34 +61,79 @@ pub(crate) fn sort_structure(facts: &Json) -> Json {
     json!({"inputs": [], "outputs": [], "controls": controls})
 }
 
-fn clamp_count(value: Option<&Value>) -> i64 {
-    let raw = match value {
-        Some(Value::Int(i)) => *i,
-        Some(Value::Float(f)) => *f as i64,
-        _ => SORT_INITIAL,
-    };
-    raw.clamp(SORT_MIN, SORT_MAX)
-}
-
 struct SortHooks;
 impl Hooks for SortHooks {
     fn on_action(&self, _: &str, _: &mut Ui) -> Result<(), KernelError> {
         Ok(())
     }
     fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
-        Ok(Value::from_json(&json!({"count": clamp_count(values.get("count"))})))
+        Ok(Value::from_json(&json!({
+            "count": clamped_count(values, "count", SORT_MIN, SORT_MAX, SORT_INITIAL)
+        })))
     }
     fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
         weave_stdlib::shape(&declaration("SortRows"), &sort_structure(&facts.to_json().unwrap_or(Json::Null)))
     }
 }
 
-fn str_param(inputs: &ValueMap, name: &str) -> String {
-    match inputs.get(name) {
-        None | Some(Value::None) => String::new(),
-        Some(Value::Str(s)) => s.to_string(),
-        Some(other) => py::str(other),
+/// Stable merge of sorted index chunks, checking cancellation between passes.
+fn sort_indices_chunked(
+    mut indices: Vec<usize>,
+    cmp: impl Fn(usize, usize) -> Ordering,
+    ctx: &Context,
+) -> Result<Vec<usize>, KernelError> {
+    let n = indices.len();
+    if n <= CHUNK_ROWS {
+        if ctx.is_cancelled() {
+            return Err(KernelError::cancelled("Cancelled"));
+        }
+        indices.sort_by(|&a, &b| cmp(a, b));
+        return Ok(indices);
     }
+
+    for chunk in indices.chunks_mut(CHUNK_ROWS) {
+        if ctx.is_cancelled() {
+            return Err(KernelError::cancelled("Cancelled"));
+        }
+        chunk.sort_by(|&a, &b| cmp(a, b));
+    }
+
+    let mut buf = vec![0usize; n];
+    let mut width = CHUNK_ROWS;
+    while width < n {
+        if ctx.is_cancelled() {
+            return Err(KernelError::cancelled("Cancelled"));
+        }
+        let mut start = 0;
+        while start < n {
+            if ctx.is_cancelled() {
+                return Err(KernelError::cancelled("Cancelled"));
+            }
+            let mid = (start + width).min(n);
+            let end = (start + width * 2).min(n);
+            let (mut i, mut j, mut k) = (start, mid, start);
+            while i < mid && j < end {
+                // `<=` keeps left-side rows first so equal keys preserve original order.
+                if cmp(indices[i], indices[j]) != Ordering::Greater {
+                    buf[k] = indices[i];
+                    i += 1;
+                } else {
+                    buf[k] = indices[j];
+                    j += 1;
+                }
+                k += 1;
+            }
+            if i < mid {
+                buf[k..end].copy_from_slice(&indices[i..mid]);
+            } else if j < end {
+                buf[k..end].copy_from_slice(&indices[j..end]);
+            }
+            start = end;
+        }
+        std::mem::swap(&mut indices, &mut buf);
+        width *= 2;
+    }
+    Ok(indices)
 }
 
 /// Sort table rows stably by up to four columns. Missing cells always sort
@@ -98,36 +146,20 @@ impl Kernel for SortRows {
         if ctx.is_cancelled() {
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        let count = clamp_count(inputs.get("count")) as usize;
+        let count = clamped_count(inputs, "count", SORT_MIN, SORT_MAX, SORT_INITIAL) as usize;
         let col_controls: Vec<String> = (0..count).map(|i| format!("col_{i}")).collect();
 
-        let table = match inputs.get("table") {
-            None | Some(Value::None) => {
-                publish_columns(ctx, &col_controls, None);
-                ctx.display("status", Value::str("Waiting for a table"));
-                return Ok(KernelOutput::Map(ValueMap::new()));
-            }
-            Some(v) => match borrowed_or_converted_table(v) {
-                Some(t) => t,
-                None => {
-                    publish_columns(ctx, &col_controls, None);
-                    return Err(KernelError::new(format!(
-                        "Input must be a table, got {}.",
-                        py::type_with_article(v)
-                    )));
-                }
-            },
+        let Some(table) = take_table_input(inputs, "table", &col_controls, ctx)? else {
+            return Ok(KernelOutput::Map(ValueMap::new()));
         };
 
-        // Publish columns before validating settings so errors still update the UI.
-        publish_columns(ctx, &col_controls, Some(&table));
-
-        let ignore_case = matches!(inputs.get("ignore_case"), Some(Value::Bool(true)));
+        let ignore_case = bool_param(inputs, "ignore_case");
         let mut keys = Vec::with_capacity(count);
         let mut ignored = 0usize;
         for i in 0..count {
             let name = str_param(inputs, &format!("col_{i}"));
-            if name.trim().is_empty() {
+            // Only truly empty names are empty; a column named " " stays valid.
+            if name.is_empty() {
                 ignored += 1;
                 continue;
             }
@@ -157,34 +189,33 @@ impl Kernel for SortRows {
             return out([("table", table.into_owned().into_value())]);
         }
 
-        if ctx.is_cancelled() {
-            return Err(KernelError::cancelled("Cancelled"));
-        }
-
-        let cols = table.columns();
-        let mut indices: Vec<usize> = (0..rows).collect();
-        // Rust's slice::sort_by is stable, keeping equal rows in original order.
-        if keys.len() == 1 {
+        let cols: &[Arc<Column>] = table.columns();
+        let indices: Vec<usize> = (0..rows).collect();
+        let sorted_indices = if keys.len() == 1 {
             let (col_idx, desc) = keys[0];
             let col = &cols[col_idx];
-            indices.sort_by(|&a, &b| col.cmp_rows(a, b, desc, ignore_case));
+            sort_indices_chunked(indices, |a, b| col.cmp_rows(a, b, desc, ignore_case), ctx)?
         } else {
-            indices.sort_by(|&a, &b| {
-                for &(col_idx, desc) in &keys {
-                    let ord = cols[col_idx].cmp_rows(a, b, desc, ignore_case);
-                    if ord != Ordering::Equal {
-                        return ord;
+            sort_indices_chunked(
+                indices,
+                |a, b| {
+                    for &(col_idx, desc) in &keys {
+                        let ord = cols[col_idx].cmp_rows(a, b, desc, ignore_case);
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
                     }
-                }
-                Ordering::Equal
-            });
-        }
+                    Ordering::Equal
+                },
+                ctx,
+            )?
+        };
 
         if ctx.is_cancelled() {
             return Err(KernelError::cancelled("Cancelled"));
         }
 
-        let sorted = table.take_rows(&indices).map_err(KernelError::new)?;
+        let sorted = table.take_rows(&sorted_indices).map_err(KernelError::new)?;
         let status = match ignored {
             0 => format!("{rows} rows in · {} rows out", sorted.height()),
             1 => format!("{rows} rows in · {} rows out (1 empty slot ignored)", sorted.height()),

@@ -6234,7 +6234,8 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     assert_eq!(form_before.get("col").unwrap().column_choices, None);
     assert_eq!(form_before.get("col").unwrap().missing_column_message("price"), None);
 
-    // Opening the dropdown before any table runs shows the calm empty message.
+    // Opening the dropdown before any table runs shows the calm empty message,
+    // and clicking the trigger again closes it cleanly (does not reopen).
     let trigger = format!("node-field:{n}:col:combo");
     click(&mut s, trigger.clone());
     assert!(
@@ -6242,6 +6243,10 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
         "empty message when no table has run yet"
     );
     click(&mut s, trigger.clone());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{n}:col:combo:popup"))).is_none(),
+        "clicking an open column chooser must close it, not reopen it"
+    );
 
     // Simulate the table arriving.
     s.view.update(&mut s.vcx, |w, cx| {
@@ -6258,7 +6263,7 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
         form_after.get("col").unwrap().missing_column_message("price").as_deref(),
         Some("The table has no column \"price\".")
     );
-    assert_eq!(form_after.get("col").unwrap().column_choices.as_ref().map(Vec::len), Some(3));
+    assert_eq!(form_after.get("col").unwrap().column_choices.as_ref().map(|c| c.len()), Some(3));
 
     // Clicking "Add all" on the list chooser appends remaining unchosen columns in order.
     click(&mut s, format!("node-field:{n}:cols:list:add-all"));
@@ -6278,4 +6283,156 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     assert_eq!(param(&mut s, &n, "col"), json!("total"));
     let form_fixed = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&n).expect("form"));
     assert_eq!(form_fixed.get("col").unwrap().missing_column_message("total"), None);
+}
+
+#[gpui_kit::test]
+fn column_chooser_handles_2000_columns_with_virtualized_list_and_component_view(cx: &mut TestAppContext) {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, Role};
+    use weave_core::table::{Column, Table, publish_columns};
+    use weave_core::value::{Value, ValueMap};
+
+    const KIND: &str = "WideColChooser";
+    fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .input("table", "dataframe")
+            .output("out", "int")
+            .param("col", Role::Internal, Value::str(""))
+            .param("cols", Role::Internal, Value::list(Vec::new()))
+    }
+    struct Factory;
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|_: &ValueMap, ctx: &mut Context| {
+                let names: Vec<String> = (0..2000).map(|i| format!("c_{i:04}")).collect();
+                let cols: Vec<Column> = (0..2000).map(|_| Column::Int(vec![Some(1)])).collect();
+                let t = Table::new(names, cols).expect("valid wide table");
+                publish_columns(ctx, &["col", "cols"], Some(&t));
+                Ok(KernelOutput::Scalar(Value::Int(1)))
+            });
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+    let mut d = Declaration::from_spec(KIND, &spec());
+    for c in &mut d.controls {
+        match c.name.as_deref() {
+            Some("col") => {
+                c.kind = "text".into();
+                c.columns_of = Some("table".into());
+            }
+            Some("cols") => {
+                c.kind = "list".into();
+                c.columns_of = Some("table".into());
+            }
+            _ => {}
+        }
+    }
+    // Put `col` inside an `x-weave.section` view as a `text` edit part so
+    // component_pane::component_edit must draw the column chooser.
+    d.controls.push(weave_core::declaration::ControlDecl {
+        kind: "x-weave.section".into(),
+        name: Some("col_section".into()),
+        role: Some("DISPLAY".into()),
+        datatype: Some("any".into()),
+        persisted: Some(false),
+        owns: Some(vec!["col".into()]),
+        view: Some(json!({
+            "format": "weave-control-view-1",
+            "ui": {"open": true},
+            "root": {
+                "section": {
+                    "title": "Column pick",
+                    "open": "ui:open",
+                    "children": [{"text": {"bind": "col"}}]
+                }
+            }
+        })),
+        ..Default::default()
+    });
+    let local = weave_view::Local {
+        control: weave_control::Control::new().with_drafts(true),
+        session: Box::new(weave_control::native::NativeSession::new(std::sync::Arc::new(Factory), vec![d])),
+    };
+
+    let mut s = open(cx, Box::new(local));
+    let n = add(&mut s, KIND, [40.0, 40.0], json!({}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Inside the component view, `col` draws the column chooser (not a plain LineEdit).
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{n}:col_section/col:input:widget:combo"))).is_some(),
+        "component view edit part must draw the column chooser"
+    );
+
+    // Add all 2,000 columns and confirm uniform_list only draws the visible slice.
+    click(&mut s, format!("node-field:{n}:cols:list:add-all"));
+    let chosen_len = param(&mut s, &n, "cols").as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(chosen_len, 2000);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{n}:cols:list:item:0"))).is_some(),
+        "first visible row is drawn"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{n}:cols:list:item:1500"))).is_none(),
+        "offscreen rows in a 2,000-column list must not be drawn"
+    );
+}
+
+#[gpui_kit::test]
+fn real_csv_filter_table_view_window_updates_and_marks_missing_column(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1b-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file_a = dir.join("with_price.csv");
+    let file_b = dir.join("without_price.csv");
+    std::fs::write(&file_a, "name,price\nApple,2\nBanana,5\nCherry,1\n").expect("write file_a");
+    std::fs::write(&file_b, "name,cost\nApple,2\nBanana,5\n").expect("write file_b");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": file_a.to_string_lossy()}));
+    let flt = add(&mut s, "FilterRows", [380.0, 40.0], json!({"count": 1}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": flt, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": flt, "output": "matched", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Choose column "price" (row 1) from FilterRows' dropdown in the window.
+    let col_trigger = format!("node-field:{flt}:col_0:combo");
+    click(&mut s, col_trigger.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{col_trigger}:popup"))).is_some(), "filter dropdown opens");
+    click(&mut s, format!("{col_trigger}:row:1"));
+    assert_eq!(param(&mut s, &flt, "col_0"), json!("price"));
+
+    // Filter price > 1 and verify TableView shows 2 rows (Apple and Banana).
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&flt, "op_0", json!("gt")).expect("op_0");
+        w.canvas.set_param(&flt, "val_0", json!("1")).expect("val_0");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("2 rows × 2 cols"));
+
+    // Point CsvReader at a file without "price": FilterRows errors, yet columns arrive
+    // and the chooser keeps "price" saved and marks it missing.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&csv, "path", json!(file_b.to_string_lossy())).expect("switch file");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &flt, "col_0"), json!("price"));
+    let form = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&flt).expect("form"));
+    assert_eq!(
+        form.get("col_0").unwrap().missing_column_message("price").as_deref(),
+        Some("The table has no column \"price\".")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

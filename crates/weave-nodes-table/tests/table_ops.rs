@@ -376,7 +376,7 @@ fn filter_types_dates_text_csv_and_errors() {
     let out = res.unwrap();
     assert_eq!(table_of(&out, "matched").height(), 3);
     assert_eq!(table_of(&out, "not_matched").height(), 0);
-    assert!(latest_display(&disp, "status").unwrap().as_str().unwrap().contains("incomplete test ignored"));
+    assert!(latest_display(&disp, "status").unwrap().as_str().unwrap().contains("Test 1 has no column yet"));
 
     // Unconnected input: no output, calm status.
     let (res, disp) = run_node(&mut node, map([]), false);
@@ -604,4 +604,156 @@ fn random_tables_match_simple_reference_for_filter_and_sort() {
         });
         assert_tables_same(&got, &t.take_rows(&expected_idx).unwrap());
     }
+}
+
+#[test]
+fn unfinished_tests_unicode_case_datetime_midnight_and_weird_column_names() {
+    let mut filter = FilterRows;
+    let mut sorter = SortRows;
+    let mut select = SelectColumns;
+
+    let d1 = days_from_civil(2026, 12, 28) as i32;
+    let d2 = days_from_civil(2026, 12, 29) as i32;
+    let ms_before = i64::from(d2) * 86_400_000 - 1;
+    let ms_midnight = i64::from(d2) * 86_400_000;
+    let ms_later = i64::from(d2) * 86_400_000 + 3_600_000;
+
+    let t = Table::new(
+        vec![" price ".into(), "Price".into(), "price".into(), "txt".into(), "ts".into(), "n".into()],
+        vec![
+            Column::Int(vec![Some(1), Some(2), Some(3), Some(4)]),
+            Column::Int(vec![Some(10), Some(20), Some(30), Some(40)]),
+            Column::Int(vec![Some(100), Some(200), Some(300), Some(400)]),
+            Column::Str(vec![
+                Some("ΟΔΟΣ".into()),
+                Some("Straße".into()),
+                Some("İstanbul".into()),
+                Some("".into()),
+            ]),
+            Column::Datetime(vec![
+                Some(i64::from(d1) * 86_400_000),
+                Some(ms_before),
+                Some(ms_midnight),
+                Some(ms_later),
+            ]),
+            Column::Int(vec![Some(5), Some(15), Some(25), Some(35)]),
+        ],
+    )
+    .unwrap();
+
+    // Unfinished number test + unfinished between + valid empty-text eq.
+    let (res, disp) = run_node(
+        &mut filter,
+        map([
+            ("table", t.clone().into_value()),
+            ("count", Value::Int(4)),
+            ("match_mode", Value::str("all")),
+            ("col_0", Value::str("txt")),
+            ("op_0", Value::str("eq")),
+            ("val_0", Value::str("")),
+            ("col_1", Value::str("n")),
+            ("op_1", Value::str("gt")),
+            ("val_1", Value::str("")),
+            ("col_2", Value::str("n")),
+            ("op_2", Value::str("between")),
+            ("val_2", Value::str("10")),
+            ("val_hi_2", Value::str("")),
+            ("col_3", Value::str("txt")),
+            ("op_3", Value::str("contains")),
+            ("val_3", Value::str("")),
+        ]),
+        false,
+    );
+    let out = res.unwrap();
+    assert_eq!(table_of(&out, "matched").height(), 1, "empty Text eq still matches row 3");
+    let status = latest_display(&disp, "status").unwrap().as_str().unwrap();
+    assert!(
+        status.contains("Test 2 has no value yet")
+            && status.contains("Test 3 has no value yet")
+            && status.contains("Test 4 has no value yet"),
+        "{status}"
+    );
+
+    // Unicode case folding: Greek final sigma ("ΟΔΟΣ" == "οδος"), ß, İ.
+    for (needle, expected_rows) in [("οδος", 1), ("straße", 1), ("i\u{307}stanbul", 1)] {
+        let (res, _) = run_node(
+            &mut filter,
+            map([
+                ("table", t.clone().into_value()),
+                ("count", Value::Int(1)),
+                ("ignore_case", Value::Bool(true)),
+                ("col_0", Value::str("txt")),
+                ("op_0", Value::str("eq")),
+                ("val_0", Value::str(needle)),
+            ]),
+            false,
+        );
+        assert_eq!(table_of(&res.unwrap(), "matched").height(), expected_rows, "eq {needle:?}");
+    }
+    let (res, _) = run_node(
+        &mut filter,
+        map([
+            ("table", t.clone().into_value()),
+            ("count", Value::Int(1)),
+            ("ignore_case", Value::Bool(true)),
+            ("col_0", Value::str("txt")),
+            ("op_0", Value::str("one_of")),
+            ("val_0", Value::str("οδος,straße,i\u{307}stanbul")),
+        ]),
+        false,
+    );
+    assert_eq!(table_of(&res.unwrap(), "matched").height(), 3);
+
+    // Date alone on a Date and time column reads as midnight (with surrounding spaces trimmed).
+    let (res, _) = run_node(
+        &mut filter,
+        map([
+            ("table", t.clone().into_value()),
+            ("count", Value::Int(1)),
+            ("col_0", Value::str("ts")),
+            ("op_0", Value::str("ge")),
+            ("val_0", Value::str("  2026-12-29  ")),
+        ]),
+        false,
+    );
+    assert_eq!(table_of(&res.unwrap(), "matched").height(), 2);
+
+    let (res, _) = run_node(
+        &mut filter,
+        map([
+            ("table", t.clone().into_value()),
+            ("count", Value::Int(1)),
+            ("col_0", Value::str("ts")),
+            ("op_0", Value::str("between")),
+            ("val_0", Value::str("2026-12-29")),
+            ("val_hi_0", Value::str("2026-12-29 00:30:00")),
+        ]),
+        false,
+    );
+    assert_eq!(table_of(&res.unwrap(), "matched").height(), 1);
+
+    // Column names differing only in leading/trailing space or case stay distinct.
+    let (res, _) = run_node(
+        &mut select,
+        map([
+            ("table", t.clone().into_value()),
+            ("mode", Value::str("keep")),
+            ("columns", Value::list(vec![Value::str(" price "), Value::str("Price")])),
+        ]),
+        false,
+    );
+    assert_eq!(table_of(&res.unwrap(), "table").names(), [" price ", "Price"]);
+
+    let (res, _) = run_node(
+        &mut sorter,
+        map([
+            ("table", t.into_value()),
+            ("count", Value::Int(1)),
+            ("col_0", Value::str(" price ")),
+            ("dir_0", Value::str("desc")),
+        ]),
+        false,
+    );
+    let sorted = table_of(&res.unwrap(), "table");
+    assert_eq!(sorted.columns()[0].value(0), Value::Int(4));
 }
