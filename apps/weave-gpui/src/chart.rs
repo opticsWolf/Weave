@@ -72,89 +72,75 @@ pub(crate) enum ChartEvent {
     RightClick(ChartMenuInfo),
 }
 
-/// Cached parsed chart, per-series sorted flags, layout, and per-place pointer state.
-pub(crate) struct ChartSlot {
-    raw: J,
-    legacy_plot: bool,
-    data_gen: u64,
-    parsed: Rc<Result<Option<ChartData>, String>>,
+/// Shared interior state behind one `Rc` for all handlers of one chart place.
+struct ChartShared {
+    data_gen: Cell<u64>,
+    parsed: RefCell<Rc<Result<Option<ChartData>, String>>>,
     /// Cached per-series sorted flags for line charts (computed once on data sync).
-    line_sorted: Rc<Vec<bool>>,
-    /// Cached data bounds keyed by `(data_gen, view_hidden_rev)`.
-    bounds_cache: Rc<RefCell<Option<CachedBounds>>>,
-    cache: Rc<RefCell<Option<CachedLayout>>>,
+    line_sorted: RefCell<Rc<Vec<bool>>>,
+    /// Cached data bounds keyed by `(data_gen, hidden_series)`.
+    bounds_cache: RefCell<Option<CachedBounds>>,
+    cache: RefCell<Option<CachedLayout>>,
     /// Pointer position relative to the chart bounds, in screen pixels.
-    hover: Rc<Cell<Option<[f32; 2]>>>,
+    hover: Cell<Option<[f32; 2]>>,
     /// Where the chart was last laid out, in window pixels.
-    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    bounds: Cell<Option<Bounds<Pixels>>>,
     /// Scale last used when painting (`z * fs` inside a node, `1.0` in a panel).
-    last_scale: Rc<Cell<f32>>,
+    last_scale: Cell<f32>,
     /// Last tooltip text shown, so mouse-move only notifies when it changes.
-    last_tip: Rc<RefCell<Option<String>>>,
+    last_tip: RefCell<Option<String>>,
     /// Active drag gesture on this place.
-    drag: Rc<RefCell<Option<ActiveDrag>>>,
-    /// Pointer down position on an inactive node chart, for click-to-activate.
-    pending_activate: Rc<Cell<Option<[f32; 2]>>>,
+    drag: RefCell<Option<ActiveDrag>>,
+    /// Window-space pointer down position on an inactive node chart, for click-to-activate.
+    pending_activate: Cell<Option<[f32; 2]>>,
     /// Current cursor shape requested by this place.
-    cursor: Rc<Cell<ChartCursor>>,
+    cursor: Cell<ChartCursor>,
     /// Accumulated smooth-scroll pixels.
-    wheel_rest: Rc<Cell<f32>>,
+    wheel_rest: Cell<f32>,
     /// Shared view state (same `Rc` across node, mirror and inspector).
-    view: Rc<RefCell<ChartViewState>>,
+    view: RefCell<Rc<RefCell<ChartViewState>>>,
 }
 
-struct CachedBounds {
-    data_gen: u64,
-    hidden: BTreeSet<String>,
-    bounds: DataBounds,
-}
-
-struct CachedLayout {
-    data_gen: u64,
-    view_rev: u64,
-    canvas_bits: [u32; 2],
-    build_gen: u64,
-    prepared: Result<PreparedChart, String>,
-}
-
-impl Default for ChartSlot {
+impl Default for ChartShared {
     fn default() -> Self {
         Self {
-            raw: J::Null,
-            legacy_plot: false,
-            data_gen: 0,
-            parsed: Rc::new(Ok(None)),
-            line_sorted: Rc::new(Vec::new()),
-            bounds_cache: Rc::default(),
-            cache: Rc::default(),
-            hover: Rc::default(),
-            bounds: Rc::default(),
-            last_scale: Rc::new(Cell::new(1.0)),
-            last_tip: Rc::default(),
-            drag: Rc::default(),
-            pending_activate: Rc::default(),
-            cursor: Rc::default(),
-            wheel_rest: Rc::default(),
-            view: Rc::default(),
+            data_gen: Cell::new(0),
+            parsed: RefCell::new(Rc::new(Ok(None))),
+            line_sorted: RefCell::new(Rc::new(Vec::new())),
+            bounds_cache: RefCell::default(),
+            cache: RefCell::default(),
+            hover: Cell::default(),
+            bounds: Cell::default(),
+            last_scale: Cell::new(1.0),
+            last_tip: RefCell::default(),
+            drag: RefCell::default(),
+            pending_activate: Cell::default(),
+            cursor: Cell::default(),
+            wheel_rest: Cell::default(),
+            view: RefCell::default(),
         }
     }
 }
 
-impl ChartSlot {
-    fn attach_view(&mut self, view: Rc<RefCell<ChartViewState>>) {
-        if !Rc::ptr_eq(&self.view, &view) {
-            self.view = view;
+/// A window-space pointer position mapped into chart-local coordinates.
+struct LocalPoint {
+    screen: [f32; 2],
+    logical: [f32; 2],
+    canvas: [f32; 2],
+    inside: bool,
+}
+
+impl ChartShared {
+    fn attach_view(&self, view: Rc<RefCell<ChartViewState>>) {
+        let same = Rc::ptr_eq(&self.view.borrow(), &view);
+        if !same {
+            *self.view.borrow_mut() = view;
             *self.cache.borrow_mut() = None;
         }
     }
 
-    fn sync(&mut self, value: &J, legacy_plot: bool) {
-        if self.legacy_plot == legacy_plot && self.raw == *value {
-            return;
-        }
-        self.raw = value.clone();
-        self.legacy_plot = legacy_plot;
-        self.data_gen = self.data_gen.wrapping_add(1);
+    fn sync_data(&self, value: &J, legacy_plot: bool) {
+        self.data_gen.set(self.data_gen.get().wrapping_add(1));
         let next = if legacy_plot {
             ChartData::from_plot(value)
         } else if value.is_null() {
@@ -173,100 +159,28 @@ impl ChartSlot {
             _ => Vec::new(),
         };
         if let Ok(Some(data)) = &next {
-            let mut v = self.view.borrow_mut();
+            let view_rc = self.view.borrow().clone();
+            let mut v = view_rc.borrow_mut();
             let all_bounds = DataBounds::compute(data, &BTreeSet::new());
             v.reconcile_data(&all_bounds);
         }
-        self.parsed = Rc::new(next);
-        self.line_sorted = Rc::new(sorted);
+        *self.parsed.borrow_mut() = Rc::new(next);
+        *self.line_sorted.borrow_mut() = Rc::new(sorted);
         *self.bounds_cache.borrow_mut() = None;
         *self.cache.borrow_mut() = None;
         *self.last_tip.borrow_mut() = None;
     }
 
-    /// True when this slot has a pending click-to-activate press.
-    pub(crate) fn has_pending_activate(&self) -> bool {
-        self.pending_activate.get().is_some()
-    }
-
-    /// Clears any pending click-to-activate press.
-    pub(crate) fn clear_pending_activate(&self) {
-        self.pending_activate.set(None);
-    }
-
-    /// True when this slot has a pointer drag running.
-    pub(crate) fn has_drag(&self) -> bool {
-        self.drag.borrow().is_some()
-    }
-
-    /// Updates a running drag from a window-space pointer position (continues
-    /// dragging even when the pointer leaves the chart).
-    pub(crate) fn drag_move(&self, window_pos: [f32; 2]) -> bool {
-        let Some(drag_ref) = self.drag.borrow().as_ref().copied() else { return false };
-        let Some(logical_pt) = self.window_to_logical(window_pos) else { return false };
-        let Some(plot) = self.last_plot_rect() else { return false };
-        let Some(bounds) = self.current_bounds() else { return false };
-        let mut drag = drag_ref;
-        let mut view = self.view.borrow_mut();
-        let changed = chart_view::update_drag(&mut view, &mut drag, &bounds, plot, logical_pt);
-        drop(view);
-        *self.drag.borrow_mut() = Some(drag);
-        self.hover.set(Some([logical_pt[0] * self.last_scale.get(), logical_pt[1] * self.last_scale.get()]));
-        changed
-    }
-
-    /// Clears any running drag on this slot.
-    pub(crate) fn drag_finish(&self) -> bool {
-        let Some(drag) = self.drag.borrow_mut().take() else { return false };
-        self.cursor.set(ChartCursor::Default);
-        let (Some(bounds), Some(plot)) = (self.current_bounds(), self.last_plot_rect()) else {
-            return false;
-        };
-        let mut view = self.view.borrow_mut();
-        chart_view::finish_drag(&mut view, drag, &bounds, plot)
-    }
-
-    /// Cancels a running drag (Escape), restoring pre-drag domains.
-    pub(crate) fn drag_cancel(&self) -> bool {
-        let Some(drag) = self.drag.borrow_mut().take() else { return false };
-        self.cursor.set(ChartCursor::Default);
-        let mut view = self.view.borrow_mut();
-        chart_view::cancel_drag(&mut view, drag);
-        true
-    }
-
-    /// True if `window_pos` falls inside this chart's last laid-out bounds.
-    pub(crate) fn contains_window_point(&self, window_pos: [f32; 2]) -> bool {
-        let Some(b) = self.bounds.get() else { return false };
-        let x = window_pos[0] - f32::from(b.origin.x);
-        let y = window_pos[1] - f32::from(b.origin.y);
-        x >= 0.0 && y >= 0.0 && x <= f32::from(b.size.width) && y <= f32::from(b.size.height)
-    }
-
-    /// Runs a typed chart context menu command on the shared view state.
-    pub(crate) fn apply_menu_command(&self, cmd: ChartMenuCommand) -> bool {
-        let Some(bounds) = self.current_bounds() else { return false };
-        let plot = self.last_plot_rect().unwrap_or(PlotRect::new(0.0, 0.0, 200.0, 120.0));
-        let mut view = self.view.borrow_mut();
-        view.apply_menu_command(cmd, &bounds, plot)
-    }
-
-    /// Exports visible chart data as tab-separated text with a header row.
-    pub(crate) fn tsv_data(&self) -> String {
-        let Ok(Some(data)) = self.parsed.as_ref() else { return String::new() };
-        let view = self.view.borrow();
-        chart_view::format_tsv(data, &view.hidden_series)
-    }
-
-    /// Last hover tooltip text recorded on this chart place.
-    pub(crate) fn last_tip(&self) -> Option<String> {
-        self.last_tip.borrow().clone()
-    }
-
-    fn window_to_logical(&self, window_pos: [f32; 2]) -> Option<[f32; 2]> {
+    fn window_to_local(&self, window_pos: [f32; 2]) -> Option<LocalPoint> {
         let b = self.bounds.get()?;
         let s = self.last_scale.get().max(0.1);
-        Some([(window_pos[0] - f32::from(b.origin.x)) / s, (window_pos[1] - f32::from(b.origin.y)) / s])
+        let lx = window_pos[0] - f32::from(b.origin.x);
+        let ly = window_pos[1] - f32::from(b.origin.y);
+        let w = f32::from(b.size.width);
+        let h = f32::from(b.size.height);
+        let inside = lx >= 0.0 && ly >= 0.0 && lx <= w && ly <= h;
+        let canvas = [(w / s).max(1.0), (h / s).max(1.0)];
+        Some(LocalPoint { screen: [lx, ly], logical: [lx / s, ly / s], canvas, inside })
     }
 
     fn last_plot_rect(&self) -> Option<PlotRect> {
@@ -277,9 +191,463 @@ impl ChartSlot {
     }
 
     fn current_bounds(&self) -> Option<DataBounds> {
-        let Ok(Some(data)) = self.parsed.as_ref() else { return None };
-        let view = self.view.borrow();
-        Some(cached_bounds(data, self.data_gen, &view.hidden_series, &self.bounds_cache))
+        let parsed = self.parsed.borrow().clone();
+        let Ok(Some(data)) = parsed.as_ref() else { return None };
+        let view_rc = self.view.borrow().clone();
+        let view = view_rc.borrow();
+        Some(cached_bounds(data, self.data_gen.get(), &view.hidden_series, &self.bounds_cache))
+    }
+
+    fn zone_and_plot(
+        &self,
+        view: &ChartViewState,
+        canvas: [f32; 2],
+        logical_pt: [f32; 2],
+    ) -> Option<(ChartZone, PlotRect, Option<String>)> {
+        let parsed = self.parsed.borrow().clone();
+        let sorted = self.line_sorted.borrow().clone();
+        with_prepared(
+            &parsed,
+            &sorted,
+            &self.bounds_cache,
+            self.data_gen.get(),
+            view,
+            canvas,
+            &self.cache,
+            |res| {
+                let p = res.as_ref().ok()?;
+                let zone = classify_zone(&p.chrome.frame, logical_pt);
+                let plot = PlotRect::new(
+                    p.chrome.frame.plot.x,
+                    p.chrome.frame.plot.y,
+                    p.chrome.frame.plot.width,
+                    p.chrome.frame.plot.height,
+                );
+                let legend_name = match zone {
+                    ChartZone::Legend(si) => p.bounds.legend_labels.get(si).cloned(),
+                    _ => None,
+                };
+                Some((zone, plot, legend_name))
+            },
+        )
+        .flatten()
+    }
+
+    fn hover_changed(&self, hovered: bool) -> bool {
+        if !hovered && self.drag.borrow().is_none() && self.hover.take().is_some() {
+            let _ = self.last_tip.borrow_mut().take();
+            if self.cursor.get() != ChartCursor::Default {
+                self.cursor.set(ChartCursor::Default);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn drag_move(&self, window_pos: [f32; 2]) -> bool {
+        let Some(mut drag) = *self.drag.borrow() else { return false };
+        let Some(LocalPoint { logical: logical_pt, .. }) = self.window_to_local(window_pos) else {
+            return false;
+        };
+        let Some(plot) = self.last_plot_rect() else { return false };
+        let Some(bounds) = self.current_bounds() else { return false };
+        let view_rc = self.view.borrow().clone();
+        let mut view = view_rc.borrow_mut();
+        let changed = chart_view::update_drag(&mut view, &mut drag, &bounds, plot, logical_pt);
+        drop(view);
+        *self.drag.borrow_mut() = Some(drag);
+        let s = self.last_scale.get().max(0.1);
+        self.hover.set(Some([logical_pt[0] * s, logical_pt[1] * s]));
+        changed
+    }
+
+    /// Single implementation of finishing a running drag.
+    fn drag_finish(&self) -> bool {
+        let Some(drag) = self.drag.borrow_mut().take() else { return false };
+        self.cursor.set(ChartCursor::Default);
+        let (Some(bounds), Some(plot)) = (self.current_bounds(), self.last_plot_rect()) else {
+            return false;
+        };
+        let view_rc = self.view.borrow().clone();
+        let mut view = view_rc.borrow_mut();
+        chart_view::finish_drag(&mut view, drag, &bounds, plot)
+    }
+
+    fn drag_cancel(&self) -> bool {
+        let Some(drag) = self.drag.borrow_mut().take() else { return false };
+        self.cursor.set(ChartCursor::Default);
+        let view_rc = self.view.borrow().clone();
+        let mut view = view_rc.borrow_mut();
+        chart_view::cancel_drag(&mut view, drag);
+        true
+    }
+
+    fn mouse_move(
+        &self,
+        window_pos: [f32; 2],
+        pressed: bool,
+        shift: bool,
+        interactive: bool,
+    ) -> (bool, Option<ChartEvent>) {
+        let Some(LocalPoint { screen: screen_pt, logical: logical_pt, canvas, inside }) =
+            self.window_to_local(window_pos)
+        else {
+            return (false, None);
+        };
+        let mut notify = false;
+        let mut event = None;
+
+        if self.drag.borrow().is_some() {
+            if !pressed {
+                // Button released outside window or focus lost: finish drag cleanly.
+                let _ = self.drag_finish();
+                notify = true;
+                event = Some(ChartEvent::DragFinished);
+            } else {
+                notify |= self.drag_move(window_pos);
+                let drag = *self.drag.borrow();
+                let next_cur = chart_view::cursor_for(interactive, ChartZone::Plot, drag, shift);
+                if self.cursor.get() != next_cur {
+                    self.cursor.set(next_cur);
+                    notify = true;
+                }
+            }
+        }
+
+        let prev_hover = self.hover.get();
+        let next_hover = inside.then_some(screen_pt);
+        self.hover.set(next_hover);
+
+        let view_rc = self.view.borrow().clone();
+        let v = view_rc.borrow();
+        let zone = next_hover
+            .and_then(|_| self.zone_and_plot(&v, canvas, logical_pt))
+            .map_or(ChartZone::Outside, |(z, _, _)| z);
+
+        let next_cur = chart_view::cursor_for(interactive, zone, *self.drag.borrow(), shift);
+        if self.cursor.get() != next_cur {
+            self.cursor.set(next_cur);
+            notify = true;
+        }
+        if v.show_crosshair && self.drag.borrow().is_none() && prev_hover != next_hover {
+            notify = true;
+        }
+
+        let next_tip = if v.show_tooltips && self.drag.borrow().is_none() {
+            next_hover.and_then(|_| {
+                let parsed = self.parsed.borrow().clone();
+                let sorted = self.line_sorted.borrow().clone();
+                with_prepared(
+                    &parsed,
+                    &sorted,
+                    &self.bounds_cache,
+                    self.data_gen.get(),
+                    &v,
+                    canvas,
+                    &self.cache,
+                    |res| res.as_ref().ok().and_then(|p| p.tooltip_text_at(logical_pt)),
+                )
+                .flatten()
+            })
+        } else {
+            None
+        };
+        drop(v);
+        let mut prev_tip = self.last_tip.borrow_mut();
+        if *prev_tip != next_tip {
+            *prev_tip = next_tip;
+            notify = true;
+        }
+        (notify, event)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn left_down(
+        &self,
+        window_pos: [f32; 2],
+        click_count: usize,
+        shift: bool,
+        ctrl: bool,
+        interactive: bool,
+        is_panel: bool,
+        is_active: bool,
+    ) -> (bool, bool, Option<ChartEvent>) {
+        let Some(LocalPoint { logical: logical_pt, canvas, .. }) = self.window_to_local(window_pos) else {
+            return (false, false, None);
+        };
+        let view_rc = self.view.borrow().clone();
+        let hit = {
+            let v = view_rc.borrow();
+            self.zone_and_plot(&v, canvas, logical_pt)
+        };
+        if let Some((ChartZone::Legend(_), _, Some(name))) = hit {
+            view_rc.borrow_mut().toggle_series(&name);
+            let ev = (!is_panel && !is_active).then_some(ChartEvent::Activate);
+            return (true, true, ev);
+        }
+        if !interactive {
+            // Inactive chart on canvas: let node selection & node drag work.
+            // Store window coords so dragging the node is not mistaken for a click.
+            self.pending_activate.set(Some(window_pos));
+            return (false, false, None);
+        }
+        if click_count >= 2 {
+            self.drag.borrow_mut().take();
+            view_rc.borrow_mut().reset_view();
+            return (true, true, None);
+        }
+        if let Some((_, plot, _)) = hit
+            && let Some(bounds) = self.current_bounds()
+        {
+            let v = view_rc.borrow();
+            if let Some(drag) = chart_view::begin_drag(&v, &bounds, plot, logical_pt, false, shift, ctrl) {
+                drop(v);
+                self.cursor.set(chart_view::cursor_for(true, ChartZone::Plot, Some(drag), shift));
+                *self.drag.borrow_mut() = Some(drag);
+                return (true, true, Some(ChartEvent::DragStarted));
+            }
+        }
+        (true, false, None)
+    }
+
+    fn left_up(
+        &self,
+        window_pos: [f32; 2],
+        shift: bool,
+        interactive: bool,
+    ) -> (bool, bool, Option<ChartEvent>) {
+        if let Some(start) = self.pending_activate.take() {
+            if (window_pos[0] - start[0]).hypot(window_pos[1] - start[1]) < MIN_BOX_ZOOM_PIXELS {
+                return (false, true, Some(ChartEvent::Activate));
+            }
+            return (false, false, None);
+        }
+        if self.drag.borrow().is_none() {
+            return (false, false, None);
+        }
+        let _ = self.drag_finish();
+        if let Some(LocalPoint { logical: logical_pt, canvas, .. }) = self.window_to_local(window_pos) {
+            let view_rc = self.view.borrow().clone();
+            let v = view_rc.borrow();
+            let zone = self.zone_and_plot(&v, canvas, logical_pt).map_or(ChartZone::Outside, |(z, _, _)| z);
+            self.cursor.set(chart_view::cursor_for(interactive, zone, None, shift));
+        }
+        (true, true, Some(ChartEvent::DragFinished))
+    }
+
+    fn middle_down(&self, window_pos: [f32; 2], interactive: bool) -> (bool, bool, Option<ChartEvent>) {
+        if !interactive {
+            return (false, false, None);
+        }
+        let Some(LocalPoint { logical: logical_pt, canvas, .. }) = self.window_to_local(window_pos) else {
+            return (false, false, None);
+        };
+        let view_rc = self.view.borrow().clone();
+        let hit = {
+            let v = view_rc.borrow();
+            self.zone_and_plot(&v, canvas, logical_pt)
+        };
+        if let Some((_, plot, _)) = hit
+            && let Some(bounds) = self.current_bounds()
+        {
+            let v = view_rc.borrow();
+            if let Some(drag) = chart_view::begin_drag(&v, &bounds, plot, logical_pt, true, false, false) {
+                drop(v);
+                self.cursor.set(ChartCursor::Grabbing);
+                *self.drag.borrow_mut() = Some(drag);
+                return (true, true, Some(ChartEvent::DragStarted));
+            }
+        }
+        (false, false, None)
+    }
+
+    fn middle_up(&self) -> (bool, bool, Option<ChartEvent>) {
+        if self.drag.borrow().is_none() {
+            return (false, false, None);
+        }
+        let _ = self.drag_finish();
+        self.cursor.set(ChartCursor::Crosshair);
+        (true, true, Some(ChartEvent::DragFinished))
+    }
+
+    fn right_down(&self, window_pos: [f32; 2]) -> Option<ChartMenuInfo> {
+        let LocalPoint { logical: logical_pt, canvas, .. } = self.window_to_local(window_pos)?;
+        let parsed = self.parsed.borrow().clone();
+        let sorted = self.line_sorted.borrow().clone();
+        let view_rc = self.view.borrow().clone();
+        let v = view_rc.borrow();
+        let bounds = parsed
+            .as_ref()
+            .as_ref()
+            .ok()
+            .and_then(|o| o.as_ref())
+            .map(|d| cached_bounds(d, self.data_gen.get(), &v.hidden_series, &self.bounds_cache));
+        let pointer_text = with_prepared(
+            &parsed,
+            &sorted,
+            &self.bounds_cache,
+            self.data_gen.get(),
+            &v,
+            canvas,
+            &self.cache,
+            |res| {
+                let p = res.as_ref().ok()?;
+                let plot = PlotRect::new(
+                    p.chrome.frame.plot.x,
+                    p.chrome.frame.plot.y,
+                    p.chrome.frame.plot.width,
+                    p.chrome.frame.plot.height,
+                );
+                if !plot.contains(logical_pt[0], logical_pt[1]) {
+                    return None;
+                }
+                p.tooltip_text_at(logical_pt).or_else(|| {
+                    chart_view::format_pointer_coords(logical_pt, plot, p.x_domain, p.y_domain, &p.bounds)
+                })
+            },
+        )
+        .flatten();
+        Some(ChartMenuInfo {
+            has_legend: bounds.as_ref().is_some_and(|b| b.legend_labels.len() > 1),
+            x_changed: v.x_range.is_some(),
+            y_changed: v.y_range.is_some(),
+            show_crosshair: v.show_crosshair,
+            show_tooltips: v.show_tooltips,
+            show_grid: v.show_grid,
+            show_legend: v.show_legend,
+            pointer_text,
+            has_data: bounds.as_ref().is_some_and(|b| b.has_visible_data),
+        })
+    }
+
+    fn wheel(&self, window_pos: [f32; 2], delta: ScrollDelta) -> bool {
+        let notches = match delta {
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) if l.y != 0.0 => l.y,
+            ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => 0.0,
+            ScrollDelta::Pixels(p) => {
+                let total = self.wheel_rest.get() + f32::from(p.y);
+                let n = (total / WHEEL_NOTCH_PX).trunc();
+                self.wheel_rest.set(total - n * WHEEL_NOTCH_PX);
+                n
+            }
+        };
+        if notches == 0.0 {
+            return false;
+        }
+        let Some(LocalPoint { logical: logical_pt, canvas, .. }) = self.window_to_local(window_pos) else {
+            return false;
+        };
+        let Some(bounds) = self.current_bounds() else { return false };
+        let view_rc = self.view.borrow().clone();
+        let mut v = view_rc.borrow_mut();
+        let Some((zone, plot, _)) = self.zone_and_plot(&v, canvas, logical_pt) else { return false };
+        chart_view::handle_wheel(&mut v, &bounds, plot, logical_pt, zone, notches)
+    }
+
+    fn pinch(&self, window_pos: [f32; 2], delta: f32) -> bool {
+        let Some(LocalPoint { logical: logical_pt, canvas, .. }) = self.window_to_local(window_pos) else {
+            return false;
+        };
+        let Some(bounds) = self.current_bounds() else { return false };
+        let view_rc = self.view.borrow().clone();
+        let mut v = view_rc.borrow_mut();
+        let Some((zone, plot, _)) = self.zone_and_plot(&v, canvas, logical_pt) else { return false };
+        chart_view::handle_pinch(&mut v, &bounds, plot, logical_pt, zone, delta)
+    }
+}
+
+/// Cached parsed chart, per-series sorted flags, layout, and per-place pointer state.
+#[derive(Default)]
+pub(crate) struct ChartSlot {
+    raw: J,
+    legacy_plot: bool,
+    shared: Rc<ChartShared>,
+}
+
+struct CachedBounds {
+    data_gen: u64,
+    hidden: BTreeSet<String>,
+    bounds: DataBounds,
+}
+
+struct CachedLayout {
+    data_gen: u64,
+    view_rev: u64,
+    canvas_bits: [u32; 2],
+    build_gen: u64,
+    prepared: Result<PreparedChart, String>,
+}
+
+impl ChartSlot {
+    fn attach_view(&self, view: Rc<RefCell<ChartViewState>>) {
+        self.shared.attach_view(view);
+    }
+
+    fn sync(&mut self, value: &J, legacy_plot: bool) {
+        if self.legacy_plot == legacy_plot && self.raw == *value {
+            return;
+        }
+        self.raw = value.clone();
+        self.legacy_plot = legacy_plot;
+        self.shared.sync_data(value, legacy_plot);
+    }
+
+    /// True when this slot has a pending click-to-activate press.
+    pub(crate) fn has_pending_activate(&self) -> bool {
+        self.shared.pending_activate.get().is_some()
+    }
+
+    /// Clears any pending click-to-activate press.
+    pub(crate) fn clear_pending_activate(&self) {
+        self.shared.pending_activate.set(None);
+    }
+
+    /// True when this slot has a pointer drag running.
+    pub(crate) fn has_drag(&self) -> bool {
+        self.shared.drag.borrow().is_some()
+    }
+
+    /// Updates a running drag from a window-space pointer position.
+    pub(crate) fn drag_move(&self, window_pos: [f32; 2]) -> bool {
+        self.shared.drag_move(window_pos)
+    }
+
+    /// Finishes any running drag on this slot.
+    pub(crate) fn drag_finish(&self) -> bool {
+        self.shared.drag_finish()
+    }
+
+    /// Cancels a running drag (Escape), restoring pre-drag domains.
+    pub(crate) fn drag_cancel(&self) -> bool {
+        self.shared.drag_cancel()
+    }
+
+    /// True if `window_pos` falls inside this chart's last laid-out bounds.
+    pub(crate) fn contains_window_point(&self, window_pos: [f32; 2]) -> bool {
+        self.shared.window_to_local(window_pos).is_some_and(|p| p.inside)
+    }
+
+    /// Runs a typed chart context menu command on the shared view state.
+    pub(crate) fn apply_menu_command(&self, cmd: ChartMenuCommand) -> bool {
+        let Some(bounds) = self.shared.current_bounds() else { return false };
+        let plot = self.shared.last_plot_rect().unwrap_or(PlotRect::new(0.0, 0.0, 200.0, 120.0));
+        let view_rc = self.shared.view.borrow().clone();
+        let mut view = view_rc.borrow_mut();
+        view.apply_menu_command(cmd, &bounds, plot)
+    }
+
+    /// Exports visible chart data as tab-separated text with a header row.
+    pub(crate) fn tsv_data(&self) -> String {
+        let parsed = self.shared.parsed.borrow().clone();
+        let Ok(Some(data)) = parsed.as_ref() else { return String::new() };
+        let view_rc = self.shared.view.borrow().clone();
+        let view = view_rc.borrow();
+        chart_view::format_tsv(data, &view.hidden_series)
+    }
+
+    /// Last hover tooltip text recorded on this chart place.
+    pub(crate) fn last_tip(&self) -> Option<String> {
+        self.shared.last_tip.borrow().clone()
     }
 }
 
@@ -366,35 +734,6 @@ fn classify_zone(frame: &FrameLayout, pt: [f32; 2]) -> ChartZone {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn slot_zone_and_plot(
-    parsed: &Result<Option<ChartData>, String>,
-    line_sorted: &[bool],
-    bounds_cache: &RefCell<Option<CachedBounds>>,
-    data_gen: u64,
-    view: &ChartViewState,
-    canvas: [f32; 2],
-    cache: &RefCell<Option<CachedLayout>>,
-    pt: [f32; 2],
-) -> Option<(ChartZone, PlotRect, Option<String>)> {
-    with_prepared(parsed, line_sorted, bounds_cache, data_gen, view, canvas, cache, |res| {
-        let p = res.as_ref().ok()?;
-        let zone = classify_zone(&p.chrome.frame, pt);
-        let plot = PlotRect::new(
-            p.chrome.frame.plot.x,
-            p.chrome.frame.plot.y,
-            p.chrome.frame.plot.width,
-            p.chrome.frame.plot.height,
-        );
-        let legend_name = match zone {
-            ChartZone::Legend(si) => p.bounds.legend_labels.get(si).cloned(),
-            _ => None,
-        };
-        Some((zone, plot, legend_name))
-    })
-    .flatten()
-}
-
 /// Draws *value*, a `DisplayFormat::Chart` or legacy `DisplayFormat::Plot` value,
 /// scaled by `scale` (`z * fs` inside a node, `1.0` in a panel).
 ///
@@ -411,132 +750,34 @@ pub(crate) fn chart_box<V: 'static>(
     scale: f32,
     is_panel: bool,
     is_active: bool,
+    menu_open: impl Fn(&V) -> bool + 'static,
     on_event: impl Fn(&mut V, ChartEvent, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
     slot.attach_view(view);
     slot.sync(value, legacy_plot);
     let scale = scale.max(0.1);
-    slot.last_scale.set(scale);
+    slot.shared.last_scale.set(scale);
     let interactive = is_panel || is_active;
 
-    let data_gen = slot.data_gen;
-    let parsed = Rc::clone(&slot.parsed);
-    let line_sorted = Rc::clone(&slot.line_sorted);
-    let bounds_cache = Rc::clone(&slot.bounds_cache);
-    let cache = Rc::clone(&slot.cache);
-    let hover = Rc::clone(&slot.hover);
-    let bounds_cell = Rc::clone(&slot.bounds);
-    let last_tip = Rc::clone(&slot.last_tip);
-    let drag_cell = Rc::clone(&slot.drag);
-    let pending_act = Rc::clone(&slot.pending_activate);
-    let cursor_cell = Rc::clone(&slot.cursor);
-    let wheel_rest = Rc::clone(&slot.wheel_rest);
-    let view_rc = Rc::clone(&slot.view);
+    let sh = Rc::clone(&slot.shared);
+    let menu_open = Rc::new(menu_open);
     let on_event = Rc::new(on_event);
     let selector = id.clone();
-
     let border_color = if is_active && !is_panel { cx.theme().colors.ring } else { cx.theme().border };
+    let cur_shape = cursor_style(sh.cursor.get());
 
-    let canvas_of = |b: Bounds<Pixels>, s: f32| {
-        [(f32::from(b.size.width) / s).max(1.0), (f32::from(b.size.height) / s).max(1.0)]
-    };
+    let (sh_hv, mo_hv) = (Rc::clone(&sh), Rc::clone(&menu_open));
+    let (sh_mv, mo_mv, ev_mv) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_ld, mo_ld, ev_ld) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_lu, mo_lu, ev_lu) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_md, mo_md, ev_md) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_mu, mo_mu, ev_mu) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_rd, mo_rd, ev_rd) = (Rc::clone(&sh), Rc::clone(&menu_open), Rc::clone(&on_event));
+    let (sh_sc, mo_sc) = (Rc::clone(&sh), Rc::clone(&menu_open));
+    let (sh_pn, mo_pn) = (Rc::clone(&sh), Rc::clone(&menu_open));
 
-    // Clone handles per handler.
-    let (h_leave, tip_leave, cur_leave, drag_leave) =
-        (Rc::clone(&hover), Rc::clone(&last_tip), Rc::clone(&cursor_cell), Rc::clone(&drag_cell));
-
-    let (mv_hover, mv_bounds, mv_tip, mv_parsed, mv_sorted, mv_bc, mv_cache, mv_view, mv_drag, mv_cur) = (
-        Rc::clone(&hover),
-        Rc::clone(&bounds_cell),
-        Rc::clone(&last_tip),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&drag_cell),
-        Rc::clone(&cursor_cell),
-    );
-
-    let (ld_bounds, ld_parsed, ld_sorted, ld_bc, ld_cache, ld_view, ld_drag, ld_pending, ld_cur, ld_ev) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&drag_cell),
-        Rc::clone(&pending_act),
-        Rc::clone(&cursor_cell),
-        Rc::clone(&on_event),
-    );
-
-    let (lu_bounds, lu_drag, lu_pending, lu_parsed, lu_sorted, lu_bc, lu_cache, lu_view, lu_cur, lu_ev) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&drag_cell),
-        Rc::clone(&pending_act),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&cursor_cell),
-        Rc::clone(&on_event),
-    );
-
-    let (md_bounds, md_parsed, md_sorted, md_bc, md_cache, md_view, md_drag, md_cur, md_ev) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&drag_cell),
-        Rc::clone(&cursor_cell),
-        Rc::clone(&on_event),
-    );
-
-    let (mu_drag, mu_parsed, mu_bc, mu_cache, mu_view, mu_cur, mu_ev) = (
-        Rc::clone(&drag_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&cursor_cell),
-        Rc::clone(&on_event),
-    );
-
-    let (rd_bounds, rd_parsed, rd_sorted, rd_bc, rd_cache, rd_view, rd_ev) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&on_event),
-    );
-
-    let (sc_bounds, sc_parsed, sc_sorted, sc_bc, sc_cache, sc_view, sc_rest) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-        Rc::clone(&wheel_rest),
-    );
-
-    let (pn_bounds, pn_parsed, pn_sorted, pn_bc, pn_cache, pn_view) = (
-        Rc::clone(&bounds_cell),
-        Rc::clone(&parsed),
-        Rc::clone(&line_sorted),
-        Rc::clone(&bounds_cache),
-        Rc::clone(&cache),
-        Rc::clone(&view_rc),
-    );
-
-    let cur_shape = cursor_style(cursor_cell.get());
+    let win_pt = |p: gpui_kit::Point<Pixels>| [f32::from(p.x), f32::from(p.y)];
 
     div()
         .id(SharedString::from(id))
@@ -549,90 +790,23 @@ pub(crate) fn chart_box<V: 'static>(
         .rounded_sm()
         .cursor(cur_shape)
         .debug_selector(move || selector)
-        .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-            if !*hovered && drag_leave.borrow().is_none() && h_leave.take().is_some() {
-                let _ = tip_leave.borrow_mut().take();
-                if cur_leave.get() != ChartCursor::Default {
-                    cur_leave.set(ChartCursor::Default);
-                }
-                // Always notify so crosshair and hover clear on mouse leave.
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if mo_hv(this) {
+                return;
+            }
+            if sh_hv.hover_changed(*hovered) {
                 cx.notify();
             }
         }))
-        .on_mouse_move(cx.listener(move |_, ev: &MouseMoveEvent, _, cx| {
-            let Some(b) = mv_bounds.get() else { return };
-            let lx = f32::from(ev.position.x - b.origin.x);
-            let ly = f32::from(ev.position.y - b.origin.y);
-            let w = f32::from(b.size.width);
-            let h = f32::from(b.size.height);
-            let inside = lx >= 0.0 && ly >= 0.0 && lx <= w && ly <= h;
-            let logical_pt = [lx / scale, ly / scale];
-            let canvas = canvas_of(b, scale);
-
-            let mut notify = false;
-            let active_drag = *mv_drag.borrow();
-            if let Some(mut drag) = active_drag
-                && let Ok(Some(data)) = mv_parsed.as_ref()
-            {
-                let mut v = mv_view.borrow_mut();
-                let bounds = cached_bounds(data, data_gen, &v.hidden_series, &mv_bc);
-                let plot = mv_cache
-                    .borrow()
-                    .as_ref()
-                    .and_then(|c| c.prepared.as_ref().ok())
-                    .map(|p| {
-                        let r = p.chrome.frame.plot;
-                        PlotRect::new(r.x, r.y, r.width, r.height)
-                    })
-                    .unwrap_or(PlotRect::new(0.0, 0.0, canvas[0], canvas[1]));
-                notify |= chart_view::update_drag(&mut v, &mut drag, &bounds, plot, logical_pt);
-                *mv_drag.borrow_mut() = Some(drag);
-                let next_cur =
-                    chart_view::cursor_for(interactive, ChartZone::Plot, Some(drag), ev.modifiers.shift);
-                if mv_cur.get() != next_cur {
-                    mv_cur.set(next_cur);
-                    notify = true;
-                }
+        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+            if mo_mv(this) {
+                return;
             }
-
-            let prev_hover = mv_hover.get();
-            let next_hover = inside.then_some([lx, ly]);
-            mv_hover.set(next_hover);
-
-            let v = mv_view.borrow();
-            let zone = next_hover
-                .and_then(|_| {
-                    slot_zone_and_plot(
-                        &mv_parsed, &mv_sorted, &mv_bc, data_gen, &v, canvas, &mv_cache, logical_pt,
-                    )
-                })
-                .map_or(ChartZone::Outside, |(z, _, _)| z);
-
-            let next_cur = chart_view::cursor_for(interactive, zone, *mv_drag.borrow(), ev.modifiers.shift);
-            if mv_cur.get() != next_cur {
-                mv_cur.set(next_cur);
-                notify = true;
-            }
-
-            if v.show_crosshair && mv_drag.borrow().is_none() && prev_hover != next_hover {
-                notify = true;
-            }
-
-            let next_tip = if v.show_tooltips && mv_drag.borrow().is_none() {
-                next_hover.and_then(|_| {
-                    with_prepared(&mv_parsed, &mv_sorted, &mv_bc, data_gen, &v, canvas, &mv_cache, |res| {
-                        res.as_ref().ok().and_then(|p| p.tooltip_text_at(logical_pt))
-                    })
-                    .flatten()
-                })
-            } else {
-                None
-            };
-            drop(v);
-            let mut prev_tip = mv_tip.borrow_mut();
-            if *prev_tip != next_tip {
-                *prev_tip = next_tip;
-                notify = true;
+            let pressed = ev.pressed_button.is_some();
+            let (notify, event) =
+                sh_mv.mouse_move(win_pt(ev.position), pressed, ev.modifiers.shift, interactive);
+            if let Some(event) = event {
+                ev_mv(this, event, window, cx);
             }
             if notify {
                 cx.notify();
@@ -641,109 +815,45 @@ pub(crate) fn chart_box<V: 'static>(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                let Some(b) = ld_bounds.get() else { return };
-                let lx = f32::from(ev.position.x - b.origin.x);
-                let ly = f32::from(ev.position.y - b.origin.y);
-                let logical_pt = [lx / scale, ly / scale];
-                let canvas = canvas_of(b, scale);
-
-                // Legend click toggles series visibility immediately (and activates node chart).
-                let hit = {
-                    let v = ld_view.borrow();
-                    slot_zone_and_plot(
-                        &ld_parsed, &ld_sorted, &ld_bc, data_gen, &v, canvas, &ld_cache, logical_pt,
-                    )
-                };
-                if let Some((ChartZone::Legend(_), _, Some(name))) = hit {
+                if mo_ld(this) {
+                    return;
+                }
+                let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                let (stop, notify, event) = sh_ld.left_down(
+                    win_pt(ev.position),
+                    ev.click_count,
+                    ev.modifiers.shift,
+                    ctrl,
+                    interactive,
+                    is_panel,
+                    is_active,
+                );
+                if stop {
                     cx.stop_propagation();
-                    ld_view.borrow_mut().toggle_series(&name);
-                    if !is_panel && !is_active {
-                        ld_ev(this, ChartEvent::Activate, window, cx);
-                    }
+                }
+                if let Some(event) = event {
+                    ev_ld(this, event, window, cx);
+                }
+                if notify {
                     cx.notify();
-                    return;
-                }
-
-                if !interactive {
-                    // Inactive chart on canvas: let node selection & node drag work.
-                    // Store window coords so dragging the node (which moves its bounds
-                    // along with the pointer) is not mistaken for a click.
-                    ld_pending.set(Some([f32::from(ev.position.x), f32::from(ev.position.y)]));
-                    return;
-                }
-
-                cx.stop_propagation();
-                if ev.click_count >= 2 {
-                    ld_drag.borrow_mut().take();
-                    ld_view.borrow_mut().reset_view();
-                    cx.notify();
-                    return;
-                }
-                if let Some((_, plot, _)) = hit
-                    && let Ok(Some(data)) = ld_parsed.as_ref()
-                {
-                    let v = ld_view.borrow();
-                    let bounds = cached_bounds(data, data_gen, &v.hidden_series, &ld_bc);
-                    let ctrl = ev.modifiers.control || ev.modifiers.platform;
-                    if let Some(drag) =
-                        chart_view::begin_drag(&v, &bounds, plot, logical_pt, false, ev.modifiers.shift, ctrl)
-                    {
-                        drop(v);
-                        let cur =
-                            chart_view::cursor_for(true, ChartZone::Plot, Some(drag), ev.modifiers.shift);
-                        ld_cur.set(cur);
-                        *ld_drag.borrow_mut() = Some(drag);
-                        ld_ev(this, ChartEvent::DragStarted, window, cx);
-                        cx.notify();
-                    }
                 }
             }),
         )
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
-                if let Some(start) = lu_pending.take() {
-                    let wx = f32::from(ev.position.x);
-                    let wy = f32::from(ev.position.y);
-                    if (wx - start[0]).hypot(wy - start[1]) < MIN_BOX_ZOOM_PIXELS {
-                        lu_ev(this, ChartEvent::Activate, window, cx);
-                        cx.notify();
-                    }
+                if mo_lu(this) {
                     return;
                 }
-                if let Some(drag) = lu_drag.borrow_mut().take()
-                    && let Some(b) = lu_bounds.get()
-                    && let Ok(Some(data)) = lu_parsed.as_ref()
-                {
+                let (stop, notify, event) =
+                    sh_lu.left_up(win_pt(ev.position), ev.modifiers.shift, interactive);
+                if stop {
                     cx.stop_propagation();
-                    let canvas = canvas_of(b, scale);
-                    let mut v = lu_view.borrow_mut();
-                    let bounds = cached_bounds(data, data_gen, &v.hidden_series, &lu_bc);
-                    let plot = lu_cache
-                        .borrow()
-                        .as_ref()
-                        .and_then(|c| c.prepared.as_ref().ok())
-                        .map(|p| {
-                            let r = p.chrome.frame.plot;
-                            PlotRect::new(r.x, r.y, r.width, r.height)
-                        })
-                        .unwrap_or(PlotRect::new(0.0, 0.0, canvas[0], canvas[1]));
-                    chart_view::finish_drag(&mut v, drag, &bounds, plot);
-                    let lx = f32::from(ev.position.x - b.origin.x) / scale;
-                    let ly = f32::from(ev.position.y - b.origin.y) / scale;
-                    let zone = slot_zone_and_plot(
-                        &lu_parsed,
-                        &lu_sorted,
-                        &lu_bc,
-                        data_gen,
-                        &v,
-                        canvas,
-                        &lu_cache,
-                        [lx, ly],
-                    )
-                    .map_or(ChartZone::Outside, |(z, _, _)| z);
-                    lu_cur.set(chart_view::cursor_for(interactive, zone, None, ev.modifiers.shift));
-                    lu_ev(this, ChartEvent::DragFinished, window, cx);
+                }
+                if let Some(event) = event {
+                    ev_lu(this, event, window, cx);
+                }
+                if notify {
                     cx.notify();
                 }
             }),
@@ -751,65 +861,35 @@ pub(crate) fn chart_box<V: 'static>(
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                if !interactive {
+                if mo_md(this) {
                     return;
                 }
-                let Some(b) = md_bounds.get() else { return };
-                let lx = f32::from(ev.position.x - b.origin.x) / scale;
-                let ly = f32::from(ev.position.y - b.origin.y) / scale;
-                let canvas = canvas_of(b, scale);
-                let hit = {
-                    let v = md_view.borrow();
-                    slot_zone_and_plot(
-                        &md_parsed,
-                        &md_sorted,
-                        &md_bc,
-                        data_gen,
-                        &v,
-                        canvas,
-                        &md_cache,
-                        [lx, ly],
-                    )
-                };
-                if let Some((_, plot, _)) = hit
-                    && let Ok(Some(data)) = md_parsed.as_ref()
-                {
+                let (stop, notify, event) = sh_md.middle_down(win_pt(ev.position), interactive);
+                if stop {
                     cx.stop_propagation();
-                    let v = md_view.borrow();
-                    let bounds = cached_bounds(data, data_gen, &v.hidden_series, &md_bc);
-                    if let Some(drag) =
-                        chart_view::begin_drag(&v, &bounds, plot, [lx, ly], true, false, false)
-                    {
-                        drop(v);
-                        md_cur.set(ChartCursor::Grabbing);
-                        *md_drag.borrow_mut() = Some(drag);
-                        md_ev(this, ChartEvent::DragStarted, window, cx);
-                        cx.notify();
-                    }
+                }
+                if let Some(event) = event {
+                    ev_md(this, event, window, cx);
+                }
+                if notify {
+                    cx.notify();
                 }
             }),
         )
         .on_mouse_up(
             MouseButton::Middle,
             cx.listener(move |this, _, window, cx| {
-                if let Some(drag) = mu_drag.borrow_mut().take() {
+                if mo_mu(this) {
+                    return;
+                }
+                let (stop, notify, event) = sh_mu.middle_up();
+                if stop {
                     cx.stop_propagation();
-                    if let Ok(Some(data)) = mu_parsed.as_ref() {
-                        let mut v = mu_view.borrow_mut();
-                        let bounds = cached_bounds(data, data_gen, &v.hidden_series, &mu_bc);
-                        let plot = mu_cache
-                            .borrow()
-                            .as_ref()
-                            .and_then(|c| c.prepared.as_ref().ok())
-                            .map(|p| {
-                                let r = p.chrome.frame.plot;
-                                PlotRect::new(r.x, r.y, r.width, r.height)
-                            })
-                            .unwrap_or(PlotRect::new(0.0, 0.0, 200.0, 120.0));
-                        chart_view::finish_drag(&mut v, drag, &bounds, plot);
-                    }
-                    mu_cur.set(ChartCursor::Crosshair);
-                    mu_ev(this, ChartEvent::DragFinished, window, cx);
+                }
+                if let Some(event) = event {
+                    ev_mu(this, event, window, cx);
+                }
+                if notify {
                     cx.notify();
                 }
             }),
@@ -817,135 +897,48 @@ pub(crate) fn chart_box<V: 'static>(
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                if mo_rd(this) {
+                    return;
+                }
                 // Do not stop propagation: canvas/panel still selects the node and opens the menu on release.
-                let Some(b) = rd_bounds.get() else { return };
-                let lx = f32::from(ev.position.x - b.origin.x) / scale;
-                let ly = f32::from(ev.position.y - b.origin.y) / scale;
-                let canvas = canvas_of(b, scale);
-                let v = rd_view.borrow();
-                let bounds = rd_parsed
-                    .as_ref()
-                    .as_ref()
-                    .ok()
-                    .and_then(|o| o.as_ref())
-                    .map(|d| cached_bounds(d, data_gen, &v.hidden_series, &rd_bc));
-                let pointer_text =
-                    with_prepared(&rd_parsed, &rd_sorted, &rd_bc, data_gen, &v, canvas, &rd_cache, |res| {
-                        let p = res.as_ref().ok()?;
-                        let plot = PlotRect::new(
-                            p.chrome.frame.plot.x,
-                            p.chrome.frame.plot.y,
-                            p.chrome.frame.plot.width,
-                            p.chrome.frame.plot.height,
-                        );
-                        if !plot.contains(lx, ly) {
-                            return None;
-                        }
-                        p.tooltip_text_at([lx, ly]).or_else(|| {
-                            chart_view::format_pointer_coords(
-                                [lx, ly],
-                                plot,
-                                p.x_domain,
-                                p.y_domain,
-                                &p.bounds,
-                            )
-                        })
-                    })
-                    .flatten();
-                let info = ChartMenuInfo {
-                    has_legend: bounds.as_ref().is_some_and(|b| b.legend_labels.len() > 1),
-                    x_changed: v.x_range.is_some(),
-                    y_changed: v.y_range.is_some(),
-                    show_crosshair: v.show_crosshair,
-                    show_tooltips: v.show_tooltips,
-                    show_grid: v.show_grid,
-                    show_legend: v.show_legend,
-                    pointer_text,
-                    has_data: bounds.as_ref().is_some_and(|b| b.has_visible_data),
-                };
-                drop(v);
-                rd_ev(this, ChartEvent::RightClick(info), window, cx);
+                if let Some(info) = sh_rd.right_down(win_pt(ev.position)) {
+                    ev_rd(this, ChartEvent::RightClick(info), window, cx);
+                }
             }),
         )
-        .on_scroll(cx.listener(move |_, ev: &ScrollEvent, _, cx| {
+        .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+            if mo_sc(this) {
+                cx.stop_propagation();
+                return;
+            }
             if !interactive {
                 return;
             }
             cx.stop_propagation();
-            let notches = match ev.delta {
-                ScrollDelta::Lines(l) | ScrollDelta::Pages(l) if l.y != 0.0 => l.y,
-                ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => 0.0,
-                ScrollDelta::Pixels(p) => {
-                    let total = sc_rest.get() + f32::from(p.y);
-                    let n = (total / WHEEL_NOTCH_PX).trunc();
-                    sc_rest.set(total - n * WHEEL_NOTCH_PX);
-                    n
-                }
-            };
-            if notches == 0.0 {
-                return;
-            }
-            let Some(b) = sc_bounds.get() else { return };
-            let Ok(Some(data)) = sc_parsed.as_ref() else { return };
-            let lx = f32::from(ev.position.x - b.origin.x) / scale;
-            let ly = f32::from(ev.position.y - b.origin.y) / scale;
-            let canvas = canvas_of(b, scale);
-            let mut v = sc_view.borrow_mut();
-            let hit =
-                slot_zone_and_plot(&sc_parsed, &sc_sorted, &sc_bc, data_gen, &v, canvas, &sc_cache, [lx, ly]);
-            if let Some((zone, plot, _)) = hit {
-                let bounds = cached_bounds(data, data_gen, &v.hidden_series, &sc_bc);
-                if chart_view::handle_wheel(&mut v, &bounds, plot, [lx, ly], zone, notches) {
-                    cx.notify();
-                }
+            if sh_sc.wheel(win_pt(ev.position), ev.delta) {
+                cx.notify();
             }
         }))
-        .on_pinch(cx.listener(move |_, ev: &PinchEvent, _, cx| {
+        .on_pinch(cx.listener(move |this, ev: &PinchEvent, _, cx| {
+            if mo_pn(this) {
+                cx.stop_propagation();
+                return;
+            }
             if !interactive {
                 return;
             }
             cx.stop_propagation();
-            let Some(b) = pn_bounds.get() else { return };
-            let Ok(Some(data)) = pn_parsed.as_ref() else { return };
-            let lx = f32::from(ev.position.x - b.origin.x) / scale;
-            let ly = f32::from(ev.position.y - b.origin.y) / scale;
-            let canvas = canvas_of(b, scale);
-            let mut v = pn_view.borrow_mut();
-            let hit =
-                slot_zone_and_plot(&pn_parsed, &pn_sorted, &pn_bc, data_gen, &v, canvas, &pn_cache, [lx, ly]);
-            if let Some((zone, plot, _)) = hit {
-                let bounds = cached_bounds(data, data_gen, &v.hidden_series, &pn_bc);
-                if chart_view::handle_pinch(&mut v, &bounds, plot, [lx, ly], zone, ev.delta) {
-                    cx.notify();
-                }
+            if sh_pn.pinch(win_pt(ev.position), ev.delta) {
+                cx.notify();
             }
         }))
-        .child(ChartElement {
-            parsed,
-            line_sorted,
-            bounds_cache,
-            data_gen,
-            view: view_rc,
-            cache,
-            scale,
-            hover,
-            drag: drag_cell,
-            bounds_cell,
-        })
+        .child(ChartElement { shared: sh, scale })
         .into_any_element()
 }
 
 struct ChartElement {
-    parsed: Rc<Result<Option<ChartData>, String>>,
-    line_sorted: Rc<Vec<bool>>,
-    bounds_cache: Rc<RefCell<Option<CachedBounds>>>,
-    data_gen: u64,
-    view: Rc<RefCell<ChartViewState>>,
-    cache: Rc<RefCell<Option<CachedLayout>>>,
+    shared: Rc<ChartShared>,
     scale: f32,
-    hover: Rc<Cell<Option<[f32; 2]>>>,
-    drag: Rc<RefCell<Option<ActiveDrag>>>,
-    bounds_cell: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Element for ChartElement {
@@ -983,7 +976,7 @@ impl Element for ChartElement {
         _: &mut Window,
         _: &mut App,
     ) {
-        self.bounds_cell.set(Some(bounds));
+        self.shared.bounds.set(Some(bounds));
     }
 
     fn paint(
@@ -1006,9 +999,12 @@ impl Element for ChartElement {
         let scale = self.scale;
         let logical = [(w / scale).max(1.0), (h / scale).max(1.0)];
         let origin = [f32::from(bounds.origin.x), f32::from(bounds.origin.y)];
-        let hover = self.hover.get().map(|[x, y]| [x / scale, y / scale]);
-        let drag = *self.drag.borrow();
-        let view = self.view.borrow();
+        let hover = self.shared.hover.get().map(|[x, y]| [x / scale, y / scale]);
+        let drag = *self.shared.drag.borrow();
+        let parsed = self.shared.parsed.borrow().clone();
+        let sorted = self.shared.line_sorted.borrow().clone();
+        let view_rc = self.shared.view.borrow().clone();
+        let view = view_rc.borrow();
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             let mut painter = ScaledPainter {
@@ -1021,18 +1017,18 @@ impl Element for ChartElement {
                 cx,
             };
             painter.rect(Rect::new(0.0, 0.0, logical[0], logical[1]), 0.0, style.plot.background);
-            match self.parsed.as_ref() {
+            match parsed.as_ref() {
                 Ok(None) => painter.centered_message("(no data)", logical, style.muted),
                 Err(msg) => painter.centered_message(msg, logical, style.foreground),
                 Ok(Some(_)) => {
                     let _ = with_prepared(
-                        &self.parsed,
-                        &self.line_sorted,
-                        &self.bounds_cache,
-                        self.data_gen,
+                        &parsed,
+                        &sorted,
+                        &self.shared.bounds_cache,
+                        self.shared.data_gen.get(),
                         &view,
                         logical,
-                        &self.cache,
+                        &self.shared.cache,
                         |res| match res {
                             Ok(prepared) => {
                                 paint_prepared(prepared, &view, &mut painter, logical, hover, drag)
@@ -2425,17 +2421,29 @@ impl ScaledPainter<'_> {
         if !plot.contains(pt[0], pt[1]) {
             return;
         }
-        let color = self.style.muted.opacity(0.65);
-        self.segment([pt[0], plot.y], [pt[0], plot.bottom()], color, 0.8);
-        self.segment([plot.x, pt[1]], [plot.right(), pt[1]], color, 0.8);
+        let color = self.style.foreground.opacity(0.45);
+        let t = (1.0 / self.scale.max(0.5)).max(0.75);
+        self.rect(Rect::new(pt[0] - t * 0.5, plot.y, t, plot.height), 0.0, color);
+        self.rect(Rect::new(plot.x, pt[1] - t * 0.5, plot.width, t), 0.0, color);
     }
 
     fn box_zoom_overlay(&mut self, plot: Rect, drag: ActiveDrag) {
         let Some((x0, y0, x1, y1, zoom_in)) = drag.box_rect() else { return };
         let Some(rect) = Rect::new(x0, y0, x1 - x0, y1 - y0).intersect(plot) else { return };
-        let base = if zoom_in { self.focus_color } else { self.style.muted };
-        self.rect(rect, 0.0, base.opacity(0.18));
-        self.outline_rect(rect, base.opacity(0.85), 1.0);
+        let (fill, border) = if zoom_in {
+            (self.focus_color.opacity(0.20), self.focus_color.opacity(0.95))
+        } else {
+            (self.style.foreground.opacity(0.16), self.style.foreground.opacity(0.80))
+        };
+        let bounds = self.screen_bounds(rect);
+        self.window.paint_quad(quad(
+            bounds,
+            px(0.0),
+            fill,
+            px((1.0 * self.scale).max(1.0)),
+            border,
+            BorderStyle::Solid,
+        ));
     }
 
     fn chrome(
@@ -2735,16 +2743,31 @@ fn paint_prepared(
                 series_colors = vec![series_color];
             }
         }
-        if view.show_crosshair
-            && drag.is_none()
-            && let Some(pt) = hover
-        {
-            p.crosshair(plot, pt);
-        }
-        if let Some(d) = drag {
-            p.box_zoom_overlay(plot, d);
-        }
     });
+
+    // Paint crosshair and box-zoom frame in a dedicated layer after all data
+    // so quads (bars, heatmap cells) never cover them.
+    let show_cross = view.show_crosshair && drag.is_none() && hover.is_some();
+    if show_cross || drag.is_some() {
+        let overlay_mask = painter.screen_bounds(plot);
+        painter.window.paint_layer(overlay_mask, |window| {
+            let mut p = ScaledPainter {
+                style: painter.style,
+                focus_color: painter.focus_color,
+                origin: painter.origin,
+                scale: painter.scale,
+                clip: plot,
+                window,
+                cx: painter.cx,
+            };
+            if show_cross && let Some(pt) = hover {
+                p.crosshair(plot, pt);
+            }
+            if let Some(d) = drag {
+                p.box_zoom_overlay(plot, d);
+            }
+        });
+    }
 
     painter.clip = full;
     painter.chrome(&prepared.chrome, colorbar_ref, &series_colors, canvas);
