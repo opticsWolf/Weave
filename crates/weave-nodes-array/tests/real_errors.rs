@@ -110,7 +110,6 @@ fn every_array_node_returns_real_error_on_failing_input() {
         ("SignalGenerator1D", vec![("signal_type", Value::str("nope"))]),
         ("SignalGenerator2D", vec![("signal_type", Value::str("nope"))]),
         ("ArraySlice", vec![("A", a23.clone()), ("mode_0", Value::str("index")), ("idx_0", Value::Int(5))]),
-        ("ArrayTable", vec![("A", bad_str.clone())]),
         ("Correlation", vec![("A", a3.clone()), ("B", a2.clone()), ("op", Value::str("pearson"))]),
         ("CovarianceMatrix", vec![("A", f64_2d(2, 2, &[1.0; 4])), ("B", f64_2d(2, 3, &[1.0; 6]))]),
         ("CrossCorrelation", vec![("A", a3.clone()), ("B", a2.clone()), ("mode", Value::str("bogus"))]),
@@ -412,5 +411,13 @@ fn array_errors_use_plain_type_names() {
     assert_eq!(
         Nd::from_value(&Value::Bytes(vec![1, 2].into())).unwrap_err(),
         "Cannot read bytes as an array."
+    );
+    assert_eq!(
+        run_expect_err("ArrayRange1D", &[("start", Value::list(vec![Value::Int(1)]))]),
+        "Start must be a number, got a list."
+    );
+    assert_eq!(
+        run_expect_err("SignalGenerator1D", &[("sample_rate", Value::list(vec![Value::Int(1)]))]),
+        "Sample rate must be a number, got a list."
     );
 }

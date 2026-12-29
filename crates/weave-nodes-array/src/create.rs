@@ -82,7 +82,7 @@ impl ArrayNode {
         for d in 0..clamp_dims(get(inputs, "dims")) {
             let size = match get(inputs, &format!("dim_{d}")) {
                 Value::None => 3,
-                v => weave_stdlib::py::int(v)?,
+                v => weave_stdlib::py::int_for(&format!("Dimension {}", d + 1), v)?,
             };
             shape.push(size.max(1) as usize);
         }

@@ -129,8 +129,8 @@ fn text_files_save_and_load_as_v6() {
     let file = dir.join("sub").join("note.txt");
     let file_s = file.to_string_lossy().into_owned();
 
-    // Save writes only after the button.
-    let entry = weave_stdlib::catalog().get("SimpleTextWriter").unwrap().clone();
+    // Save writes only after the button (auto_save defaults to false).
+    let entry = weave_stdlib::catalog().get("TextFileWriter").unwrap().clone();
     let mut saver = (entry.make)();
     let hooks = saver.hooks().unwrap();
     let inputs: ValueMap =
@@ -148,17 +148,24 @@ fn text_files_save_and_load_as_v6() {
     assert_eq!(o["saved_path"], Value::str(&file_s));
     assert_eq!(ctx.displays().last().unwrap().1, Value::str("Saved 3 chars."));
 
+    // Pressing Save Now again overwrites even when text and path did not change.
+    std::fs::write(&file, "modified externally").unwrap();
+    hooks.on_action("btn_save", &mut ui).unwrap();
+    let mut ctx2 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    saver.compute(&inputs, &mut ctx2).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n"), "a\nb");
+
     // The loader reads it back with universal newlines.
-    let (o, d) = run("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
+    let (o, d) = run("TextFileReader", &[("filepath", Value::str(&file_s))]);
     assert_eq!(o["text"], Value::str("a\nb"));
     assert_eq!(d["status"], Value::str("Loaded 3 chars."));
     let err = run_err("TextFileReader", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
     assert!(err.contains("File not found"), "{err}");
     std::fs::write(&file, b"caf\xe9").unwrap();
-    let err = run_err("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
+    let err = run_err("TextFileReader", &[("filepath", Value::str(&file_s))]);
     assert!(err.contains("Could not decode") && err.contains("utf-8"), "{err}");
 
-    // Writers fail with a real error when the destination is an existing directory.
+    // Writer fails with a real error when the destination is an existing directory.
     let dir_s = dir.to_string_lossy().into_owned();
     let mut saver = (entry.make)();
     let hooks = saver.hooks().unwrap();
@@ -299,7 +306,7 @@ fn the_converter_reports_as_v6() {
     let (_, d) = run("FloatToInteger", &[]);
     assert_eq!(d["status"], Value::str("Waiting for input"));
     let (_, d) = run("FloatToInteger", &[("val", Value::Float(f64::INFINITY))]);
-    assert_eq!(d["status"], Value::str("Error: cannot convert float infinity to integer"));
+    assert_eq!(d["status"], Value::str("Error: Value must be a finite whole number, got infinity."));
     let (_, d) = run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]);
     assert_eq!(d["status"], Value::str("Error: Unknown method: x"));
 }

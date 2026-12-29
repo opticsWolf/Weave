@@ -34,7 +34,10 @@ fn bool_token(v: &Value) -> bool {
 pub struct IntInput;
 impl Kernel for IntInput {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        out([("value", Value::Int(py::int(&get_or(inputs, "internal_value", Value::Int(0))).map_err(err)?))])
+        out([(
+            "value",
+            Value::Int(py::int_for("Value", &get_or(inputs, "internal_value", Value::Int(0))).map_err(err)?),
+        )])
     }
 }
 
@@ -43,7 +46,7 @@ impl Kernel for IntInput {
 pub struct FloatInput;
 impl Kernel for FloatInput {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        let v = py::float(&get_or(inputs, "internal_value", Value::Float(0.0))).map_err(err)?;
+        let v = py::float_for("Value", &get_or(inputs, "internal_value", Value::Float(0.0))).map_err(err)?;
         out([("value", Value::Float(v))])
     }
 }
@@ -160,9 +163,9 @@ impl Kernel for FloatToInt {
 pub struct IntRange;
 impl IntRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
-        let start = py::int(&get_or(inputs, "start", Value::Int(0)))?;
-        let stop = py::int(&get_or(inputs, "stop", Value::Int(10)))?;
-        let step = match py::int(&get_or(inputs, "step", Value::Int(1)))? {
+        let start = py::int_for("Start", &get_or(inputs, "start", Value::Int(0)))?;
+        let stop = py::int_for("Stop", &get_or(inputs, "stop", Value::Int(10)))?;
+        let step = match py::int_for("Step", &get_or(inputs, "step", Value::Int(1)))? {
             0 => 1,
             s => s,
         };
@@ -206,9 +209,9 @@ pub(crate) fn arange(start: f64, stop: f64, step: f64) -> Result<Vec<f64>, Strin
 pub struct FloatRange;
 impl FloatRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
-        let start = py::float(&get_or(inputs, "start", Value::Float(0.0)))?;
-        let stop = py::float(&get_or(inputs, "stop", Value::Float(10.0)))?;
-        let step = match py::float(&get_or(inputs, "step", Value::Float(1.0)))? {
+        let start = py::float_for("Start", &get_or(inputs, "start", Value::Float(0.0)))?;
+        let stop = py::float_for("Stop", &get_or(inputs, "stop", Value::Float(10.0)))?;
+        let step = match py::float_for("Step", &get_or(inputs, "step", Value::Float(1.0)))? {
             0.0 => 1.0,
             s => s,
         };

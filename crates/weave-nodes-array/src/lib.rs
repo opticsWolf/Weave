@@ -56,7 +56,6 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/signal_generator.json"),
     include_str!("../declarations/slicer.json"),
     include_str!("../declarations/statistics.json"),
-    include_str!("../declarations/tableview.json"),
     include_str!("../declarations/unary_math.json"),
 ];
 
@@ -189,12 +188,21 @@ pub(crate) fn get_str(inputs: &ValueMap, name: &str, default: &str) -> String {
     }
 }
 
+fn input_label(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => "Value".into(),
+    }
+}
+
 /// `float(inputs.get(name, default))`.
 pub(crate) fn get_f64(inputs: &ValueMap, name: &str, default: f64) -> Result<f64, String> {
-    weave_stdlib::py::float(&get_or(inputs, name, Value::Float(default)))
+    weave_stdlib::py::float_for(&input_label(name), &get_or(inputs, name, Value::Float(default)))
 }
 
 /// `int(inputs.get(name, default))`.
 pub(crate) fn get_i64(inputs: &ValueMap, name: &str, default: i64) -> Result<i64, String> {
-    weave_stdlib::py::int(&get_or(inputs, name, Value::Int(default)))
+    weave_stdlib::py::int_for(&input_label(name), &get_or(inputs, name, Value::Int(default)))
 }

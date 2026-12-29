@@ -130,20 +130,7 @@ pub fn result_type(a: DType, b: DType) -> DType {
     pick_loop(&LOOPS, &[a, b]).unwrap_or(DType::C128)
 }
 
-/// A plain-English name for a value's type, used in array error messages.
-pub fn value_type_name(v: &Value) -> String {
-    match v {
-        Value::None => "empty value".into(),
-        Value::Bool(_) => "true/false value".into(),
-        Value::Int(_) | Value::Float(_) => "number".into(),
-        Value::Str(_) => "text".into(),
-        Value::List(_) => "list".into(),
-        Value::Map(_) => "dictionary".into(),
-        Value::Bytes(_) => "bytes".into(),
-        Value::Array(_) => "array".into(),
-        Value::Opaque(o) => o.type_name(),
-    }
-}
+pub use weave_stdlib::py::value_type_name;
 
 /// Plain-English error when an operation does not support the input dtype(s).
 pub fn not_supported(name: &str, dtypes: &[DType]) -> String {

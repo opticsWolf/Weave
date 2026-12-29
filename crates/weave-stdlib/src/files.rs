@@ -410,7 +410,11 @@ impl Kernel for FileKeywordSearch {
         let raw_kw = get(inputs, "keyword");
         let keyword = if py::truthy(raw_kw) { py::str(raw_kw).trim().to_string() } else { String::new() };
         let raw_limit = get(inputs, "char_limit");
-        let limit = if py::truthy(raw_limit) { py::int(raw_limit).map_err(KernelError::new)? } else { 2000 };
+        let limit = if py::truthy(raw_limit) {
+            py::int_for("Character limit", raw_limit).map_err(KernelError::new)?
+        } else {
+            2000
+        };
         let limit = usize::try_from(limit).unwrap_or(0);
 
         if files.is_empty() || keyword.is_empty() {
