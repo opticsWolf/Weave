@@ -12,8 +12,13 @@ use std::sync::Arc;
 
 use polars::prelude::*;
 use weave_core::table::{Column as WCol, Table as WTable};
+use weave_nodes_table::clean::{KeepDuplicate, MissingAction, handle_missing, remove_duplicates};
 use weave_nodes_table::group::{Agg, AggKind, group_by as w_group_by};
 use weave_nodes_table::join::{DEFAULT_MAX_JOIN_ROWS, JoinKind, join_tables as w_join_tables};
+use weave_nodes_table::reshape::{
+    AppendColumns, DEFAULT_MAX_PIVOT_CELLS, DEFAULT_MAX_PIVOT_COLS, DEFAULT_MAX_UNPIVOT_ROWS, append_tables,
+    pivot as w_pivot, unpivot as w_unpivot,
+};
 
 /// Intentional differences between Weave and Polars (`docs/TABLES_PLAN.md` §5).
 const INTENTIONAL_DIFFERENCES: &[(&str, &str)] = &[
@@ -25,6 +30,10 @@ const INTENTIONAL_DIFFERENCES: &[(&str, &str)] = &[
     (
         "Right join key column position",
         "Weave keeps left columns first; Polars 0.55.2 places coalesced key at right column's position.",
+    ),
+    (
+        "Pivot empty cell sum",
+        "Weave returns missing for an empty pivot cell; Polars 0.55.2 returns 0 for sum in some aggregations.",
     ),
     ("Sum, average, standard deviation of Float", "Compared with a relative tolerance of 1e-9."),
 ];
@@ -58,6 +67,12 @@ const CHECKS: &[(&str, CheckFn)] = &[
     ("sort", check_sort),
     ("group_by", check_group_by),
     ("join", check_join),
+    ("remove_duplicates", check_remove_duplicates),
+    ("fill_above", check_fill_above),
+    ("drop_missing", check_drop_missing),
+    ("append", check_append),
+    ("pivot", check_pivot),
+    ("unpivot", check_unpivot),
 ];
 
 fn parse_args() -> Config {
@@ -531,6 +546,194 @@ fn check_join(rng: &mut Rng, trial: usize) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn check_remove_duplicates(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = rng.pick(60);
+    let kf: Vec<Option<f64>> = (0..n)
+        .map(|_| match rng.pick(6) {
+            0 => None,
+            1 => Some(-0.0),
+            2 => Some(0.0),
+            3 => Some(f64::NAN),
+            4 => Some(1.0),
+            _ => Some(2.0),
+        })
+        .collect();
+    let v: Vec<Option<i64>> = (0..n).map(|i| Some(i as i64)).collect();
+    let t = WTable::new(vec!["k".into(), "v".into()], vec![WCol::Float(kf), WCol::Int(v)])?;
+    let df = to_polars_df(&t);
+
+    for (wkeep, pkeep, label) in [
+        (KeepDuplicate::First, UniqueKeepStrategy::First, "first"),
+        (KeepDuplicate::Last, UniqueKeepStrategy::Last, "last"),
+        (KeepDuplicate::None, UniqueKeepStrategy::None, "none"),
+    ] {
+        let w_out = remove_duplicates(&t, &["k"], wkeep, &never)?.table;
+        let p_out = df.unique_stable(Some(&["k".to_string()]), pkeep, None).map_err(|e| e.to_string())?;
+        cmp_tables(&format!("remove_duplicates ({label}) trial {trial}"), &w_out, &p_out, &[])?;
+    }
+    Ok(())
+}
+
+fn check_fill_above(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = rng.pick(60);
+    let vals: Vec<Option<i64>> =
+        (0..n).map(|_| if rng.pick(3) == 0 { None } else { Some((rng.next_u64() % 50) as i64) }).collect();
+    let t = WTable::new(vec!["x".into()], vec![WCol::Int(vals)])?;
+    let w_out = handle_missing(&t, &["x"], &MissingAction::FillAbove, &never)?.table;
+    let p_out = to_polars_df(&t).fill_null(FillNullStrategy::Forward(None)).map_err(|e| e.to_string())?;
+    cmp_tables(&format!("fill_above trial {trial}"), &w_out, &p_out, &[])
+}
+
+fn check_drop_missing(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = rng.pick(60);
+    let a: Vec<Option<i64>> =
+        (0..n).map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 20) as i64) }).collect();
+    let b: Vec<Option<f64>> = (0..n)
+        .map(|_| match rng.pick(5) {
+            0 => None,
+            1 => Some(f64::NAN),
+            _ => Some((rng.next_u64() % 20) as f64),
+        })
+        .collect();
+    let t = WTable::new(vec!["a".into(), "b".into()], vec![WCol::Int(a), WCol::Float(b)])?;
+    let w_out = handle_missing(&t, &["a", "b"], &MissingAction::DropAny, &never)?.table;
+    let p_out =
+        to_polars_df(&t).drop_nulls(Some(&["a".to_string(), "b".to_string()])).map_err(|e| e.to_string())?;
+    cmp_tables(&format!("drop_missing trial {trial}"), &w_out, &p_out, &[])
+}
+
+fn check_append(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n1 = rng.pick(30);
+    let n2 = rng.pick(30);
+    let make = |rng: &mut Rng, n: usize| {
+        WTable::new(
+            vec!["a".into(), "b".into()],
+            vec![
+                WCol::Int(
+                    (0..n)
+                        .map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 20) as i64) })
+                        .collect(),
+                ),
+                WCol::Str(
+                    (0..n)
+                        .map(|_| match rng.pick(3) {
+                            0 => None,
+                            1 => Some(Arc::from("x")),
+                            _ => Some(Arc::from("y")),
+                        })
+                        .collect(),
+                ),
+            ],
+        )
+        .unwrap()
+    };
+    let t1 = make(rng, n1);
+    let t2 = make(rng, n2);
+    let w_out = append_tables(&[&t1, &t2], AppendColumns::Error, None, &never)?;
+    let p_out = to_polars_df(&t1).vstack(&to_polars_df(&t2)).map_err(|e| e.to_string())?;
+    cmp_tables(&format!("append trial {trial}"), &w_out, &p_out, &[])
+}
+
+fn check_pivot(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = 1 + rng.pick(40);
+    let rs: Vec<Option<Arc<str>>> = (0..n)
+        .map(|_| match rng.pick(3) {
+            0 => Some(Arc::from("r1")),
+            1 => Some(Arc::from("r2")),
+            _ => Some(Arc::from("r3")),
+        })
+        .collect();
+    let cs: Vec<Option<Arc<str>>> = (0..n)
+        .map(|_| match rng.pick(3) {
+            0 => Some(Arc::from("c1")),
+            1 => Some(Arc::from("c2")),
+            _ => Some(Arc::from("c3")),
+        })
+        .collect();
+    let vs: Vec<Option<i64>> =
+        (0..n).map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 50) as i64) }).collect();
+    let t = WTable::new(
+        vec!["r".into(), "c".into(), "v".into()],
+        vec![WCol::Str(rs.clone()), WCol::Str(cs.clone()), WCol::Int(vs.clone())],
+    )?;
+    let w_out = w_pivot(
+        &t,
+        &["r"],
+        "c",
+        "v",
+        Some(AggKind::Sum),
+        ",",
+        DEFAULT_MAX_PIVOT_COLS,
+        DEFAULT_MAX_PIVOT_CELLS,
+        &never,
+    )?;
+    // Compare each pivot cell against Polars group_by_stable sum (since pivot
+    // feature is optional in Polars).
+    let df = to_polars_df(&t);
+    let p_grp = df
+        .lazy()
+        .group_by_stable([col("r"), col("c")])
+        .agg([col("v").sum().alias("s")])
+        .collect()
+        .map_err(|e| e.to_string())?;
+    let mut expected = std::collections::HashMap::new();
+    for i in 0..p_grp.height() {
+        let rk = read_p_cell(p_grp.column("r").unwrap(), i);
+        let ck = read_p_cell(p_grp.column("c").unwrap(), i);
+        let sv = read_p_cell(p_grp.column("s").unwrap(), i);
+        if let (Cell::Str(r), Cell::Str(c)) = (rk, ck) {
+            expected.insert((r, c), sv);
+        }
+    }
+    for row in 0..w_out.height() {
+        let Cell::Str(r_lbl) = read_w_cell(&w_out.columns()[0], row) else { continue };
+        for c_idx in 1..w_out.width() {
+            let c_lbl = &w_out.names()[c_idx];
+            let actual = read_w_cell(&w_out.columns()[c_idx], row);
+            let exp = expected.get(&(r_lbl.clone(), c_lbl.clone())).cloned().unwrap_or(Cell::Null);
+            if matches!(actual, Cell::Null) && matches!(exp, Cell::Int(0)) {
+                continue;
+            }
+            if !cells_equal(&actual, &exp, 0.0) {
+                return Err(format!(
+                    "pivot trial {trial}: cell ({r_lbl}, {c_lbl}): Weave={actual:?} Polars={exp:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_unpivot(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = rng.pick(30);
+    let id: Vec<Option<i64>> = (0..n).map(|i| Some(i as i64)).collect();
+    let x: Vec<Option<i64>> =
+        (0..n).map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 20) as i64) }).collect();
+    let y: Vec<Option<i64>> =
+        (0..n).map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 20) as i64) }).collect();
+    let t = WTable::new(
+        vec!["id".into(), "x".into(), "y".into()],
+        vec![WCol::Int(id), WCol::Int(x), WCol::Int(y)],
+    )?;
+    let w_out = w_unpivot(&t, &["id"], &["x", "y"], "name", "value", DEFAULT_MAX_UNPIVOT_ROWS, &never)?;
+    let p_out = to_polars_df(&t)
+        .lazy()
+        .unpivot(UnpivotArgsDSL {
+            on: Some(Selector::ByName {
+                names: Arc::new([PlSmallStr::from("x"), PlSmallStr::from("y")]),
+                strict: true,
+            }),
+            index: Selector::ByName { names: Arc::new([PlSmallStr::from("id")]), strict: true },
+            variable_name: Some("name".into()),
+            value_name: Some("value".into()),
+        })
+        // Polars unpivot orders column-major; sort stably by id to match Weave's row-major order.
+        .sort(["id"], SortMultipleOptions::default().with_maintain_order(true))
+        .collect()
+        .map_err(|e| e.to_string())?;
+    cmp_tables(&format!("unpivot trial {trial}"), &w_out, &p_out, &[])
 }
 
 fn measure_nan_and_signed_zero() {
