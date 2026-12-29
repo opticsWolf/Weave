@@ -278,6 +278,12 @@ passages.
 If and Switch choose between values. Both inputs are still computed: the engine has no
 branches that are skipped, and this plan does not add them.
 
+Many of these nodes give a value of any type. The engine refused a wire from such an output
+to a typed input, so their results could go almost nowhere. G1 changes that: the wire is
+allowed, and the value is checked and converted when it arrives, as a wire of its own type
+would do. Numbers and the texts "true" and "false" also become true/false; other texts are
+an error.
+
 ### Wave 4: plots, tables, science
 
 | Task | Nodes | Class |
@@ -364,4 +370,7 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | Python's own words in an error text: "float() argument must be a string or a real number" | L2, N2 |
 | N2 | missed problem | – | An error text names a control differently from its label ("Stop 0" for "Dim 0 Stop") | L3 |
 | N2 | missed problem | – | A truth test on a text input drops 0 and false (Text File Writer wrote an empty file) | L3 |
+| coordinator | missed problem | tier 3 | Sees no nodes in Craie (`impl` inside a macro) or Silk (its own node trait) | L2 |
+| coordinator | false alarm | WL518, WL551 | "Standard error: 0.25", "The selected object is not on the canvas" (made-up cases) | L2 |
+| G1 | false alarm | WL191 | An example that expects an error may not use a value of the wrong type | G1 |
 | coordinator | missed problem | – | Merging two nodes lost what one could show: a plain list in Table View | review only |
