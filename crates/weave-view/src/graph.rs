@@ -71,8 +71,11 @@ pub struct NodeView {
     /// new table when this moved.
     pub described: usize,
     /// Its last run's error message (`node.describe` sends `{"message",
-    /// "traceback"}`; a bare string is taken as the message).
+    /// "traceback", "upstream"?}`; a bare string is taken as the message).
     pub error: Option<String>,
+    /// `true` when `error` is a follow-up failure caused only by an upstream
+    /// node failing (`node.describe` sends `"upstream": true`).
+    pub error_upstream: bool,
     /// It failed in the background and does not run again until an edit or
     /// a Run Node (`"waiting"`, weave-control 1.1-draft).
     pub waiting: bool,
@@ -217,6 +220,8 @@ impl NodeView {
                 }
             }
         }
+        let error = j["error"].as_str().or_else(|| j["error"]["message"].as_str()).map(str::to_string);
+        let error_upstream = error.is_some() && j["error"]["upstream"].as_bool().unwrap_or(false);
         NodeView {
             uid: s(&j["uid"]),
             kind: s(&j["kind"]),
@@ -235,7 +240,8 @@ impl NodeView {
             controls: j["controls"].as_array().cloned(),
             displays,
             described: 0,
-            error: j["error"].as_str().or_else(|| j["error"]["message"].as_str()).map(str::to_string),
+            error,
+            error_upstream,
             waiting: j["waiting"].as_bool().unwrap_or(false),
             busy: j["busy"].as_bool().unwrap_or(false),
             progress,
@@ -419,7 +425,10 @@ impl GraphModel {
                 node.controls = previous.controls.clone();
                 node.displays = previous.displays.clone();
                 node.described = previous.described;
-                node.error = node.error.or_else(|| previous.error.clone());
+                if node.error.is_none() {
+                    node.error = previous.error.clone();
+                    node.error_upstream = previous.error_upstream;
+                }
                 node.progress = node.progress.or(previous.progress);
                 node.streams = previous.streams.clone();
                 node.stream_dropped = previous.stream_dropped.clone();
@@ -445,6 +454,33 @@ impl GraphModel {
             .collect();
         self.groups = graph["groups"].as_array().cloned().unwrap_or_default();
         Ok(())
+    }
+
+    /// For a follow-up failure on *uid*, walk upstream through follow-up
+    /// failures to find the first node that failed for its own reason.
+    /// Returns `(uid, title)`. Cycle-safe.
+    pub fn root_cause(&self, uid: &str) -> Option<(String, String)> {
+        let start = self.nodes.get(uid)?;
+        if start.error.is_none() || !start.error_upstream {
+            return None;
+        }
+        let mut visited = BTreeSet::from([uid.to_string()]);
+        let mut queue = std::collections::VecDeque::from([uid.to_string()]);
+        while let Some(cur) = queue.pop_front() {
+            for w in &self.wires {
+                if w.dst != cur || !visited.insert(w.src.clone()) {
+                    continue;
+                }
+                let Some(src) = self.nodes.get(&w.src) else { continue };
+                if src.error.is_some() {
+                    if !src.error_upstream {
+                        return Some((src.uid.clone(), src.title.clone()));
+                    }
+                    queue.push_back(w.src.clone());
+                }
+            }
+        }
+        None
     }
 
     /// Read one node with `node.describe` (its parameters too).
