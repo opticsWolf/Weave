@@ -352,3 +352,11 @@ in the window in a dark and a light theme.
 | M1 | unclear | tier 3 | Clippy findings are printed twice, once per cargo target | L2 |
 | coordinator | missed problem | – | An error text from another language's library, such as "module 'numpy' has no attribute" | L2 |
 | M1 | missed problem | WL518 | An error text returned as a normal output (Markdown Display's "Conversion Error") | R1 |
+| A1 | missed problem | WL518 | An error text shown inside a closure (`done(...)`), or carried in a tuple before it is shown | L2 |
+| A1 | missed problem | WL203 | `examples.rs` looked a node up by its type name only and did not know wired inputs | A1 |
+| A1, C1 | unclear | `--update-manifest` | Writes two spaces of indent where the file has one, so every line changes | A1 |
+| R1 | missed problem | WL518 | An error text that passes through two helpers before it is shown | L2 |
+| R1 | missed problem | – | An error dropped without a word by `if let Ok(..)` | L2 |
+| S1 | missed problem | tier 3 | Does not follow `compute` into a helper module behind `#[cfg(...)]` | L2 |
+| coordinator | missed problem | – | A node whose inputs are not connected returns an empty value, so the next node fails | L2 |
+| coordinator | missed problem | – | A node reports success ("Found 0 matches") when every path was unreadable | review only |
