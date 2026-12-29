@@ -87,6 +87,8 @@ const STDLIB_SHAPE_KINDS: &[&str] = &[
     "CodeInput",
     "CodeEdit",
     "CodeDiff",
+    "JoinText",
+    "TextTemplate",
 ];
 
 /// The same for `weave_nodes_array::structure`.

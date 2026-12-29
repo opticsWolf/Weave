@@ -32,17 +32,13 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     let mut doc = Document::new(Arc::new(weave_stdlib::catalog()));
     let loaded = doc.load(&mut eng, &session).unwrap();
 
-    // The V6 fixture holds the 39 ported V6 nodes; the 7 Logic nodes were added in Rust.
-    let v6_kinds: Vec<&str> = weave_stdlib::kinds()
+    // The fixture holds the nodes ported from V6; these modules were added in Rust.
+    const ADDED: [&str; 2] = ["weave.library.logic", "weave.library.text"];
+    let v6_kinds = weave_stdlib::kinds()
         .into_iter()
-        .filter(|k| {
-            !matches!(
-                *k,
-                "Compare" | "BooleanLogic" | "Not" | "IfElse" | "Switch" | "IsEmpty" | "DefaultValue"
-            )
-        })
-        .collect();
-    assert_eq!(loaded.nodes.len(), v6_kinds.len());
+        .filter(|k| !ADDED.contains(&weave_stdlib::declaration(k).module.as_str()))
+        .count();
+    assert_eq!(loaded.nodes.len(), v6_kinds);
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);

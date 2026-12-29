@@ -9888,6 +9888,7 @@ dependencies = [
  "rayon",
  "regex",
  "serde_json",
+ "unicode-segmentation",
  "weave-array",
  "weave-contracts",
  "weave-core",

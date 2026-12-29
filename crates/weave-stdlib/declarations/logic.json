@@ -226,7 +226,7 @@
    "title": "Compare",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "Compare",
   "ports": {
    "inputs": [
@@ -425,7 +425,7 @@
    "title": "And / Or",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "BooleanLogic",
   "ports": {
    "inputs": [
@@ -564,7 +564,7 @@
    "title": "Not",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "Not",
   "ports": {
    "inputs": [
@@ -709,7 +709,7 @@
    "title": "If",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "IfElse",
   "ports": {
    "inputs": [
@@ -907,7 +907,7 @@
    "title": "Switch",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "Switch",
   "ports": {
    "inputs": [
@@ -1071,7 +1071,7 @@
    "title": "Is Empty",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "IsEmpty",
   "ports": {
    "inputs": [
@@ -1222,7 +1222,7 @@
    "title": "Default Value",
    "version": null
   },
-  "module": "weave.stdlib.logic",
+  "module": "weave.library.logic",
   "native_kernel": "DefaultValue",
   "ports": {
    "inputs": [
