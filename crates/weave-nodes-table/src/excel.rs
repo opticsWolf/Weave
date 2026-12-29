@@ -363,6 +363,8 @@ pub fn write_excel(df: &Table, sheet: &str, path: &Path, autofit: bool) -> Resul
         let bold = Format::new().set_bold();
         let when = Format::new().set_num_format("yyyy-mm-dd hh:mm:ss");
         let day = Format::new().set_num_format("yyyy-mm-dd");
+        let dur_whole = Format::new().set_num_format("[h]:mm:ss");
+        let dur_ms = Format::new().set_num_format("[h]:mm:ss.000");
         for (c, name) in df.names().iter().enumerate() {
             let c = u16::try_from(c).map_err(|_| "more columns than Excel holds".to_string())?;
             ws.write_string_with_format(0, c, name, &bold).map_err(e)?;
@@ -401,6 +403,12 @@ pub fn write_excel(df: &Table, sheet: &str, path: &Path, autofit: bool) -> Resul
                         if let Some(d) = v[r] {
                             ws.write_number_with_format(row, c, serial(i64::from(d) * 86_400_000), &day)
                                 .map_err(e)?;
+                        }
+                    }
+                    Column::Duration(v) => {
+                        if let Some(ms) = v[r] {
+                            let fmt = if ms % 1000 != 0 { &dur_ms } else { &dur_whole };
+                            ws.write_number_with_format(row, c, ms as f64 / 86_400_000.0, fmt).map_err(e)?;
                         }
                     }
                 }

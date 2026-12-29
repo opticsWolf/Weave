@@ -746,8 +746,11 @@ impl CanvasRenderer<'_> {
         self.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         self.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         self.edits.charts.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.sync_chart_refs();
+        self.edits.retain_active_chart(&self.canvas.selection);
         self.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         let nodes = &self.canvas.graph.nodes;
+        self.edits.chart_views.retain(|(uid, _), _| nodes.contains_key(uid));
         self.cards.slides.retain(|u, _| nodes.contains_key(u));
         self.cards.pulses.retain(|u, _| nodes.contains_key(u));
         self.cards.folds.retain(|u, _| nodes.contains_key(u));
@@ -1621,6 +1624,10 @@ impl CanvasRenderer<'_> {
                         .on_mouse_down(MouseButton::Left, {
                             let u = uid.clone();
                             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                if this.edits.has_pending_chart_activate() || this.menus.menu().is_some() {
+                                    // Inactive chart or open menu: let the canvas handle drag or close the menu.
+                                    return;
+                                }
                                 cx.stop_propagation();
                                 if !this.canvas.selection.contains(&u) {
                                     if !(ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform)
@@ -1631,6 +1638,7 @@ impl CanvasRenderer<'_> {
                                     // A pane's node selects its whole group.
                                     let sel = std::mem::take(&mut this.canvas.selection);
                                     this.canvas.selection = this.canvas.layout.whole_groups(sel);
+                                    this.edits.retain_active_chart(&this.canvas.selection);
                                     this.canvas.generation += 1;
                                 }
                                 this.canvas.raise_selected(&u);

@@ -5,6 +5,17 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Calculate Column and Duration column type
+
+- Added **Calculate Column** (**Table / Transform**): write a formula such as
+  `price * amount * 1.19` or `if(b == 0, missing, a / b)` and get a new column, or replace one.
+  There are functions for conditions, numbers, text, dates and durations. Mistakes are marked while
+  you type, with the name you probably meant.
+- Added the **Duration** column type (milliseconds, formatted as `1 d 02:03:04.5`, negative allowed)
+  across tables, sorting, filtering, grouping (sum/average/median/min/max/first/last/count), joining,
+  cleaning, reshaping, **Describe Table**, **Change Column Type** (Text <-> Duration), CSV Writer, and
+  Excel Writer (real time span). **Table to Array** refuses Duration columns.
+
 ### Sharper node linters (L3)
 
 - `weave-lint-rust` now checks every folder passed on the command line in one run with a single summary, follows closures written directly inside macro arguments, allows `if let Ok(..) = table.column_index(..)` existence checks, and reports a fault in a helper shared by several nodes once with all node names.
@@ -13,6 +24,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - Added tier 2 example warnings `WL204` (validates `chart` display outputs with the strict chart reader) and `WL205` (flags error texts over 300 characters or repeating long inputs).
 - Added tier 3 source warnings `WL553` (`byte as char` in messages), `WL554` (`let _ = name;` leftover variables), `WL555` (number before a fixed plural in messages), `WL556` (`allow(dead_code)` outside tests), `WL557` (a text naming a control differently from its label, also with other capitals), `WL558` (second table type outside `weave-core`), and `WL559` (duplicate type registrations across crates).
 - Fixed **Slice Array**'s slice stop minimum (`-(size + 1)` instead of `-size`) so users can reverse an entire axis using the control, and aligned bundled declaration labels (`WL159`, `WL161`, `WL162`: cleared 10 duplicate checkbox labels in `text.json`, set 45 status display labels to `"Status"`, and converted the Title Case control labels and checkbox texts to sentence case, with the error texts and descriptions that name them). Status texts say `1 item`, not `1 items`.
+
 
 ### Cleaning, describing, and reshaping table nodes
 
@@ -102,6 +114,39 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   **Square root**).
 
 ### Plot nodes and chart displays
+
+- Charts (line, scatter, bar, histogram, heatmap, box, and legacy plots) now support full
+  mouse interaction in the inspector, mirror panels, and canvas nodes:
+  - In a panel, wheel and drag belong to the chart immediately. In a node on the canvas, wheel
+    and drag stay with the canvas until you click the chart (highlighting it with a focus
+    frame); clicking elsewhere, pressing Escape, or deselecting the node hands them back.
+    Hover tooltips continue to work without clicking, and the field's general description
+    bubble no longer covers the chart area.
+  - Wheel and pinch zoom around the pointer (over X or Y axis labels, only that axis; on bar,
+    histogram, and box charts, wheel, pinch, and menu zoom inside the plot zoom only the X
+    axis so bars stay anchored at 0), left drag draws a zoom frame painted above bars and
+    heatmaps (left to right zooms in, right to left zooms out; under 4 px is a click), middle
+    drag or Shift + left drag pans (keeping the visible category count constant on category
+    axes), Ctrl + left drag stretches one axis around the pressed point, double-click resets
+    to the whole data, and clicking a legend entry hides or shows that series (remembered by
+    name; the legend remains when everything is hidden).
+  - Crosshairs are painted above bars and heatmaps. Releasing the mouse button outside the
+    window or losing focus ends an active drag cleanly.
+  - View state (ranges, hidden series, crosshair, tooltips, grid, legend) belongs to the node
+    field and stays in sync across the node, its mirror, and the inspector. New data keeps
+    user-set ranges that still overlap it and resets otherwise or when the chart kind changes.
+    Category axes zoom in whole categories, log axes stay positive, zoom-out stops at 10x the
+    data, and all drawing is strictly clipped to the plot area.
+  - While any menu is open, a left press outside only closes the menu, a right press
+    opens the menu of what is there, and chart hover, wheel, and drag stay paused until then.
+  - Right-click opens Weave's menu with Tabler icons: **Reset view**, **Zoom in**, **Zoom
+    out**, **Reset X axis**, **Reset Y axis**, **Show crosshair**, **Show tooltips**, **Show
+    grid**, **Show legend** (when present), **Copy values at pointer**, **Copy data** (visible
+    series as tab-separated text with a header row, tabs/newlines replaced by spaces, and full
+    numeric precision), and **Copy as JSON** (the full JSON value).
+  - Line, scatter, bar, histogram, heatmap, and box layouts cull off-screen data before layout
+    (keeping one neighbour on each side for lines) and decimate large sorted line segments so
+    100,000-point line zooms stay fast.
 
 - Updated the six built-in chart nodes (**Line Chart**, **Scatter Chart**, **Bar Chart**,
   **Histogram Chart**, **Heatmap**, **Box Plot**):

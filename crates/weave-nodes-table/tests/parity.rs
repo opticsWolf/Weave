@@ -66,6 +66,7 @@ fn saved_state_matches_the_v6_manifest() {
         [
             "AppendTables",
             "ArrayToTable",
+            "CalculateColumn",
             "ChangeColumnType",
             "CsvReader",
             "CsvWriter",
@@ -97,6 +98,7 @@ fn saved_state_matches_the_v6_manifest() {
     for k in [
         "AppendTables",
         "ArrayToTable",
+        "CalculateColumn",
         "ChangeColumnType",
         "DescribeTable",
         "FilterRows",

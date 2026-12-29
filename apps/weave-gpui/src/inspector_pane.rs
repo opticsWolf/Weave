@@ -1149,6 +1149,8 @@ fn drop_unshown(
     edits.markdown_edits.retain(|k, _| !gone(k));
     edits.code_editors.retain(|k, _| !gone(k));
     edits.text_areas.retain(|k, _| !gone(k));
+    edits.charts.retain(|k, _| !gone(k));
+    edits.sync_chart_refs();
     item_views.retain(|k, _| !gone(k));
 }
 
@@ -1250,6 +1252,69 @@ struct ViewWatch<'a> {
 pub(crate) struct TallBox {
     pub(crate) id: String,
     pub(crate) height: Pixels,
+}
+
+/// Validate a formula field against the connected table's columns, using the
+/// single parser in `weave-nodes-table`. Returns `None` when no table columns
+/// are known yet or the formula is empty.
+fn formula_error(f: &Field, text: &str) -> Option<String> {
+    if !f.is_formula_field() || text.trim().is_empty() {
+        return None;
+    }
+    let choices = f.column_choices.as_ref()?;
+    let schema: Vec<(&str, &str)> = choices.iter().map(|c| (c.name.as_str(), c.dtype.as_str())).collect();
+    weave_nodes_table::formula::check_formula_labels(text, &schema).err().map(|e| e.message)
+}
+
+/// Where a multi-line text box is drawn: its height, the scale of a node's
+/// zoom and font (1 in a panel), and whether a mark may make it taller.
+struct AreaSpec {
+    height: Pixels,
+    scale: f32,
+    grows: bool,
+}
+
+/// A multi-line text box. A formula with a mistake gets a red frame and says
+/// what is wrong: below the box in a panel, in one line of the box's own
+/// height in a node, whose size is set. The frame is always there and only
+/// changes colour, so typing goes on undisturbed.
+fn text_area(
+    paint: &mut RenderCx<'_, '_, '_>,
+    id: &str,
+    target: FieldRef<'_>,
+    spec: AreaSpec,
+) -> gpui_kit::Div {
+    let FieldRef { uid, f, place } = target;
+    let AreaSpec { height, scale, grows } = spec;
+    let place_div = div().flex_1().min_w_0();
+    let input = format!("{id}:input");
+    if !f.is_formula_field() {
+        let area = paint.ctx.edits.text_area_box(input, uid, f, place, height, paint.window, paint.cx);
+        return place_div.child(area);
+    }
+    let error = formula_error(f, &paint.ctx.edits.live_text_area_value(uid, f, place, paint.cx));
+    let (frame, line) = (px(scale), px(16.0 * scale));
+    let taken = if error.is_some() && !grows { line } else { px(0.0) };
+    let area_height = (height - frame * 2.0 - taken).max(line);
+    let area = paint.ctx.edits.text_area_box(input, uid, f, place, area_height, paint.window, paint.cx);
+    let danger = paint.cx.theme().danger;
+    let framed = div()
+        .id(ElementId::Name(SharedString::from(format!("{id}:frame"))))
+        .border(frame)
+        .rounded(px(4.0 * scale))
+        .border_color(if error.is_some() { danger } else { danger.opacity(0.0) })
+        .hint(error.clone().unwrap_or_default())
+        .child(area);
+    let message = error.map(|text| {
+        let says = div()
+            .debug_selector(sel(format!("{id}:error")))
+            .text_size(px(11.0 * scale))
+            .line_height(line)
+            .text_color(danger)
+            .child(SharedString::from(text));
+        if grows { says } else { says.h(line).truncate() }
+    });
+    place_div.child(framed).children(message)
 }
 
 /// The inspector's queries, what its views report, and its drawing: a
@@ -1983,8 +2048,13 @@ impl InspectorPanel {
             None if panel_tall(f) => self.panel_tall_row(paint, row, target),
             None => Self::panel_plain_row(paint, row, target),
         };
-        // A checkbox and a button say it themselves.
-        if captioned || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator) {
+        // A checkbox, a button, and charts/plots (which show their own value tooltips) omit the field help bubble.
+        let is_chart =
+            matches!(f.widget, Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. });
+        if captioned
+            || is_chart
+            || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator)
+        {
             return Some(row.into_any_element());
         }
         Some(hinted(row, f, key).w_full().into_any_element())
@@ -2005,16 +2075,9 @@ impl InspectorPanel {
                 row.child(control_box(format!("{id}:input"), spin).min_w_0())
             }
             Widget::Text { multiline: true, .. } => {
-                let area = paint.ctx.edits.text_area_box(
-                    format!("{id}:input"),
-                    uid,
-                    f,
-                    place,
-                    px(110.0),
-                    paint.window,
-                    paint.cx,
-                );
-                row.items_start().child(div().flex_1().min_w_0().child(area))
+                let spec = AreaSpec { height: px(110.0), scale: 1.0, grows: true };
+                let area = text_area(paint, &id, target.field(), spec);
+                row.items_start().child(area)
             }
             Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
             Widget::Text { .. } if f.is_column_chooser() => {
@@ -2067,11 +2130,18 @@ impl InspectorPanel {
                 .edits
                 .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, paint.cx)
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, true, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, place, px(200.0), 1.0, paint.cx)
-            }
+            Widget::Display { format: DisplayFormat::Chart, .. } => paint.ctx.edits.chart_box(
+                format!("{id}:chart"),
+                uid,
+                f,
+                place,
+                px(200.0),
+                1.0,
+                true,
+                paint.cx,
+            ),
             Widget::List { .. } if f.is_column_chooser() => {
                 let set = target.field().setter(&paint.ctx.emit);
                 column_picker::column_list_box(f, format!("{id}:list"), px(180.0), set)
@@ -2488,7 +2558,14 @@ impl InspectorPanel {
                 {
                     Self::node_field_editor(&mut paint, target, fr)
                 }
-                _ if panel_tall(f) => self.node_field_tall(&mut paint, target, fr),
+                _ if panel_tall(f) => {
+                    // Charts show their own hover tooltips instead of the field description bubble.
+                    own = matches!(
+                        f.widget,
+                        Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. }
+                    );
+                    self.node_field_tall(&mut paint, target, fr)
+                }
                 _ => {
                     own = !matches!(
                         f.widget,
@@ -2514,18 +2591,9 @@ impl InspectorPanel {
         let FieldRow { id, row, column, tall, z, fs } = fr;
         let control = match &f.widget {
             Widget::Text { multiline: true, .. } => {
-                let area = paint.ctx.edits.text_area_box(
-                    format!("{id}:input"),
-                    uid,
-                    f,
-                    "node",
-                    tall,
-                    paint.window,
-                    paint.cx,
-                );
-                return with_caption(row.items_start(), f, column, &id)
-                    .child(div().flex_1().min_w_0().child(area))
-                    .into_any_element();
+                let spec = AreaSpec { height: tall, scale: z * fs, grows: false };
+                let area = text_area(paint, &id, FieldRef { uid, f, place: "node" }, spec);
+                return with_caption(row.items_start(), f, column, &id).child(area).into_any_element();
             }
             Widget::Path { .. } => {
                 let path = Self::path_field(paint, &id, target, z * fs);
@@ -2569,10 +2637,21 @@ impl InspectorPanel {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, selected, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(
+                    format!("{id}:chart"),
+                    uid,
+                    f,
+                    "node",
+                    h,
+                    z * fs,
+                    selected,
+                    paint.cx,
+                )
             }
             Widget::List { .. } if f.is_column_chooser() => {
                 let set = target.setter(&paint.ctx.emit);

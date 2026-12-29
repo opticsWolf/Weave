@@ -13,7 +13,8 @@ use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::table::{
-    Column, Table, canonical_float_bits, cmp_str_ignore_case, fold_case, parse_iso_date, parse_iso_datetime,
+    Column, Table, canonical_float_bits, cmp_str_ignore_case, fold_case, parse_duration_ms, parse_iso_date,
+    parse_iso_datetime,
 };
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
@@ -302,6 +303,11 @@ fn parse_bool_value(raw: &str) -> Result<bool, &'static str> {
 
 fn parse_date_value(raw: &str) -> Result<i32, &'static str> {
     parse_iso_date(raw.trim()).ok_or("expected YYYY-MM-DD")
+}
+
+/// Parse a duration as tables show it.
+fn parse_duration_value(raw: &str) -> Result<i64, &'static str> {
+    parse_duration_ms(raw).ok_or("expected a duration like \"1 d 02:03:04.5\" or \"02:03:04\"")
 }
 
 /// Parse a Date and time value, accepting a bare ISO date (`YYYY-MM-DD`) as midnight.
@@ -770,6 +776,19 @@ fn apply_rule(
             mask,
             ctx,
             parse_datetime_value,
+        ),
+        Column::Duration(vs) => apply_ord_rule(
+            vs,
+            col_name,
+            col_type,
+            rule_num,
+            op,
+            val_raw,
+            val_hi_raw,
+            match_all,
+            mask,
+            ctx,
+            parse_duration_value,
         ),
         Column::Str(vs) => {
             apply_str_rule(vs, col_name, rule_num, op, val_raw, val_hi_raw, ignore_case, match_all, mask, ctx)

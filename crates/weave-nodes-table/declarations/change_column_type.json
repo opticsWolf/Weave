@@ -50,6 +50,11 @@
       "doc": "Dates with clock time.",
       "label": "Date and time",
       "value": "datetime"
+     },
+     {
+      "doc": "Time spans such as 1 d 02:03:04.5 or 00:05:00.",
+      "label": "Duration",
+      "value": "duration"
      }
     ],
     "persisted": true,
@@ -260,7 +265,7 @@
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:bb8a66d7090b8b8121ce369e1ec87f8addc17efb30dfa9c6c8167e25352313e7"
+   "signature": "sha256:efc64256abe08737f1625a85bb865735f7d1e89c90c53966bdcb2f9288c5dbfe"
   },
   "structure": {
    "dynamic": false,

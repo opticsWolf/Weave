@@ -162,6 +162,11 @@ macro_rules! with_col {
                 use Column::Datetime as $wrap;
                 $body
             }
+            Column::Duration($vec) => {
+                #[allow(unused_imports)]
+                use Column::Duration as $wrap;
+                $body
+            }
         }
     };
 }
@@ -306,9 +311,16 @@ pub fn validate_agg(kind: AggKind, col_name: Option<&str>, col: Option<&Column>)
         return Err(format!("Calculation \"{}\" needs a column.", kind.label()));
     };
     let name = col_name.unwrap_or("<unnamed>");
-    if matches!(kind, AggKind::Sum | AggKind::Mean | AggKind::Median | AggKind::Std)
-        && !matches!(col, Column::Int(_) | Column::Float(_) | Column::Bool(_))
+    if matches!(kind, AggKind::Sum | AggKind::Mean | AggKind::Median)
+        && !matches!(col, Column::Int(_) | Column::Float(_) | Column::Bool(_) | Column::Duration(_))
     {
+        return Err(format!(
+            "Cannot calculate {} of column {name:?} because its type is {}.",
+            kind.label(),
+            col.type_label()
+        ));
+    }
+    if kind == AggKind::Std && !matches!(col, Column::Int(_) | Column::Float(_) | Column::Bool(_)) {
         return Err(format!(
             "Cannot calculate {} of column {name:?} because its type is {}.",
             kind.label(),
@@ -372,7 +384,7 @@ impl PartialEq for RowKey<'_> {
         let b = other.row;
         for col in self.cols {
             let same = match col {
-                Column::Int(v) | Column::Datetime(v) => v[a] == v[b],
+                Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => v[a] == v[b],
                 Column::Float(v) => v[a].map(canonical_float_bits) == v[b].map(canonical_float_bits),
                 Column::Bool(v) => v[a] == v[b],
                 Column::Str(v) => v[a].as_deref() == v[b].as_deref(),
@@ -394,7 +406,7 @@ impl Hash for RowKey<'_> {
         let r = self.row;
         for col in self.cols {
             match col {
-                Column::Int(v) | Column::Datetime(v) => v[r].hash(state),
+                Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => v[r].hash(state),
                 Column::Float(v) => v[r].map(canonical_float_bits).hash(state),
                 Column::Bool(v) => v[r].hash(state),
                 Column::Str(v) => v[r].as_deref().hash(state),
@@ -490,7 +502,9 @@ pub(crate) fn build_group_index_limited(
 
     if key_cols.len() == 1 {
         match key_cols[0] {
-            Column::Int(v) | Column::Datetime(v) => assign_single!(v, |x: &Option<i64>| *x),
+            Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => {
+                assign_single!(v, |x: &Option<i64>| *x)
+            }
             Column::Float(v) => assign_single!(v, |x: &Option<f64>| x.map(canonical_float_bits)),
             Column::Date(v) => assign_single!(v, |x: &Option<i32>| *x),
             Column::Str(v) => {
@@ -685,6 +699,12 @@ fn finalize_int_sum(col_name: &str, sum: i128, has_val: bool) -> Result<Option<i
         .map_err(|_| format!("Sum of column {col_name:?} overflowed the 64-bit integer range ({sum})."))
 }
 
+fn div_round_i128(sum: i128, count: usize) -> i128 {
+    let c = count as i128;
+    let half = c / 2;
+    if sum >= 0 { (sum + half) / c } else { (sum - half) / c }
+}
+
 fn median_i64(vals: &mut [i64]) -> Option<f64> {
     let n = vals.len();
     if n == 0 {
@@ -740,9 +760,14 @@ fn empty_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
         AggKind::Count | AggKind::CountDistinct => Column::Int(Vec::new()),
         AggKind::Sum => match col {
             Some(Column::Float(_)) => Column::Float(Vec::new()),
+            Some(Column::Duration(_)) => Column::Duration(Vec::new()),
             _ => Column::Int(Vec::new()),
         },
-        AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(Vec::new()),
+        AggKind::Mean | AggKind::Median => match col {
+            Some(Column::Duration(_)) => Column::Duration(Vec::new()),
+            _ => Column::Float(Vec::new()),
+        },
+        AggKind::Std => Column::Float(Vec::new()),
         AggKind::JoinText => Column::Str(Vec::new()),
         AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => {
             col.expect("validated").column_type().empty_with_capacity(0)
@@ -810,7 +835,9 @@ pub fn aggregate(
                 }};
             }
             match col {
-                Column::Int(v) | Column::Datetime(v) => distinct_scan!(v, |x: &i64| *x),
+                Column::Int(v) | Column::Datetime(v) | Column::Duration(v) => {
+                    distinct_scan!(v, |x: &i64| *x)
+                }
                 Column::Float(v) => distinct_scan!(v, |x: &f64| canonical_float_bits(*x)),
                 Column::Date(v) => distinct_scan!(v, |x: &i32| *x),
                 Column::Str(v) => {
@@ -886,6 +913,24 @@ pub fn aggregate(
                 }
                 Ok(Column::Float(sums))
             }
+            Column::Duration(v) => {
+                let mut sums = vec![0_i128; ng];
+                let mut has = vec![false; ng];
+                for (r, item) in v.iter().enumerate() {
+                    check_cancel(r, cancelled)?;
+                    if let Some(x) = item {
+                        let gid = groups.group_of(r);
+                        sums[gid] += i128::from(*x);
+                        has[gid] = true;
+                    }
+                }
+                let mut out = Vec::with_capacity(ng);
+                for gid in 0..ng {
+                    check_cancel(gid, cancelled)?;
+                    out.push(finalize_int_sum(name, sums[gid], has[gid])?);
+                }
+                Ok(Column::Duration(out))
+            }
             _ => unreachable!("validated"),
         },
 
@@ -939,6 +984,24 @@ pub fn aggregate(
                     .collect();
                 Ok(Column::Float(out))
             }
+            Column::Duration(v) => {
+                let mut sums = vec![0_i128; ng];
+                let mut counts = vec![0_usize; ng];
+                for (r, item) in v.iter().enumerate() {
+                    check_cancel(r, cancelled)?;
+                    if let Some(x) = item {
+                        let gid = groups.group_of(r);
+                        sums[gid] += i128::from(*x);
+                        counts[gid] += 1;
+                    }
+                }
+                let out = sums
+                    .into_iter()
+                    .zip(counts)
+                    .map(|(s, c)| if c == 0 { None } else { Some(div_round_i128(s, c) as i64) })
+                    .collect();
+                Ok(Column::Duration(out))
+            }
             _ => unreachable!("validated"),
         },
 
@@ -977,6 +1040,33 @@ pub fn aggregate(
                 let (ones, counts) = count_bool_ones(v, groups, cancelled)?;
                 let out = ones.into_iter().zip(counts).map(|(o, c)| median_bool(c, o)).collect();
                 Ok(Column::Float(out))
+            }
+            Column::Duration(v) => {
+                let mut buckets: Vec<Vec<i64>> = (0..ng).map(|_| Vec::new()).collect();
+                for (r, item) in v.iter().enumerate() {
+                    check_cancel(r, cancelled)?;
+                    if let Some(x) = item {
+                        buckets[groups.group_of(r)].push(*x);
+                    }
+                }
+                let mut out = Vec::with_capacity(ng);
+                for (gid, mut b) in buckets.into_iter().enumerate() {
+                    check_cancel(gid, cancelled)?;
+                    out.push(if b.is_empty() {
+                        None
+                    } else {
+                        let mid = b.len() / 2;
+                        b.select_nth_unstable(mid);
+                        let upper = b[mid];
+                        if b.len() % 2 == 1 {
+                            Some(upper)
+                        } else {
+                            let lower = *b[..mid].iter().max().expect("non-empty left half");
+                            Some(div_round_i128(i128::from(lower) + i128::from(upper), 2) as i64)
+                        }
+                    });
+                }
+                Ok(Column::Duration(out))
             }
             _ => unreachable!("validated"),
         },
@@ -1039,6 +1129,7 @@ pub fn aggregate(
             match col.expect("validated") {
                 Column::Int(v) => extremum_ord!(v, Column::Int),
                 Column::Datetime(v) => extremum_ord!(v, Column::Datetime),
+                Column::Duration(v) => extremum_ord!(v, Column::Duration),
                 Column::Date(v) => extremum_ord!(v, Column::Date),
                 Column::Bool(v) => extremum_ord!(v, Column::Bool),
                 Column::Str(v) => extremum_ord!(v, Column::Str),

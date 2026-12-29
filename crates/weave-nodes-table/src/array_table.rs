@@ -129,7 +129,7 @@ impl Kernel for TableToArray {
                     has_float = true;
                     first_num.get_or_insert(name.as_str());
                 }
-                Column::Str(_) | Column::Date(_) | Column::Datetime(_) => {
+                Column::Str(_) | Column::Date(_) | Column::Datetime(_) | Column::Duration(_) => {
                     return Err(KernelError::new(format!(
                         "Cannot convert column {name:?} ({}) to an array. Only Integer, Float, and True/False columns are supported.",
                         col.type_label()
