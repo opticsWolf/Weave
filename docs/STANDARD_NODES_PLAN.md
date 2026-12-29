@@ -301,7 +301,7 @@ an error.
 | **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
-| **L3** | Linter improvements from waves 3 and 4 | – |
+| **L3** (done) | Linter improvements from waves 3 and 4 | – |
 
 **Decided for B1:** Weave's own table code. Measured with one million rows, best of five:
 plain one-thread Rust filters in 11 ms, sorts in 72, groups in 11 and joins in 70; Polars
@@ -378,8 +378,8 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | A node whose inputs are not connected returns an empty value, so the next node fails | L2 |
 | coordinator | missed problem | – | A node reports success ("Found 0 matches") when every path was unreadable | review only |
 | coordinator | missed problem | – | Python's own words in an error text: "float() argument must be a string or a real number" | L2, N2 |
-| N2 | missed problem | – | An error text names a control differently from its label ("Stop 0" for "Dim 0 Stop") | L3 |
-| N2 | missed problem | – | A truth test on a text input drops 0 and false (Text File Writer wrote an empty file) | L3 |
+| N2 | missed problem | – | An error text names a control differently from its label ("Stop 0" for "Dim 0 Stop") | L3 (WL557) |
+| N2 | missed problem | – | A truth test on a text input drops 0 and false (Text File Writer wrote an empty file) | Review: no reliable sign in the source |
 | coordinator | missed problem | tier 3 | Sees no nodes in Craie (`impl` inside a macro) or Silk (its own node trait) | L2 |
 | coordinator | false alarm | WL518, WL551 | "Standard error: 0.25", "The selected object is not on the canvas" (made-up cases) | L2 |
 | G1 | false alarm | WL191 | An example that expects an error may not use a value of the wrong type | G1 |
@@ -388,35 +388,38 @@ in the window in a dark and a light theme.
 | L2 | unclear | WL519 | A fault in a helper that three nodes share is reported three times | L3 |
 | coordinator | missed problem | – | An allowed finding needs a reason in the code (`// weave-lint: allow(WL519) …`), and unused ones are reported | L2 (WL552) |
 | T1, D1 | false alarm | WL191 | Error examples with a wrong-typed value or an unknown choice | G1 |
-| D1 | missed problem | WL191 | A list passes as a dictionary, and inputs of dynamic ports are not checked | L3 |
-| coordinator | missed problem | – | A loop that checks the whole rest of a text again for every character (Read JSON took 34 s) | L3 |
-| coordinator | missed problem | – | An error text that repeats the whole input, one million characters long | L3 |
-| coordinator | missed problem | – | `byte as char` in an error text cuts non-English letters apart | L3 |
-| coordinator | missed problem | – | `let _ = name;` that hides a leftover variable | L3 |
+| D1 | missed problem | WL191 | A list passes as a dictionary, and inputs of dynamic ports are not checked | L3 (WL190, WL191) |
+| coordinator | missed problem | – | A loop that checks the whole rest of a text again for every character (Read JSON took 34 s) | Review, and long inputs in tests |
+| coordinator | missed problem | – | An error text that repeats the whole input, one million characters long | L3 (WL205) |
+| coordinator | missed problem | – | `byte as char` in an error text cuts non-English letters apart | L3 (WL553) |
+| coordinator | missed problem | – | `let _ = name;` that hides a leftover variable | L3 (WL554) |
 | coordinator | missed problem | – | Port types that connect but whose conversion can never run (61 pairs) | G2 |
 | G2 | missed problem | `weave-lint-rust` | With several folders given, it checks only the last one and does not say so | L3 |
-| coordinator | missed problem | WL551 | Python's words in a wire conversion: "float() argument must be a number" | L3 |
-| coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | L3 |
-| coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 |
-| coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 |
-| F1 | missed problem | – | Two crates give their own type the same type name ("DataFrame"), so nodes connect but refuse each other's value | L3 |
-| P1 | missed problem | WL191 | Example outputs of a `chart` display are not read with the strict chart reader (a node put out a chart its own reader refused) | L3 |
-| P1 | missed problem | – | "1 points": a number in front of a fixed plural | L3 |
-| coordinator | missed problem | – | Code only a test uses, kept by `cfg_attr(not(test), allow(dead_code))`: the test passes while the real path is broken | L3 |
-| coordinator | missed problem | – | A result without a limit: a node that hands the window a million bars, bins or points | L3 |
-| T2 | missed problem | – | Texts of bundled nodes that use a type's identifier ("DataFrame", "Generic", "int") instead of the name people read (Table, Any, Integer) | L3 |
-| owner | missed problem | – | A chart input of type Any that takes numbers only | L3 |
-| owner | missed problem | – | y before x in the order of the inputs | L3 |
+| coordinator | missed problem | WL551 | Python's words in a wire conversion: "float() argument must be a number" | Review |
+| coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | Review |
+| coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 (WL159) |
+| coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 (WL161, WL162) |
+| F1 | missed problem | – | Two crates give their own type the same type name ("DataFrame"), so nodes connect but refuse each other's value | L3 (WL139, WL559) |
+| P1 | missed problem | WL191 | Example outputs of a `chart` display are not read with the strict chart reader (a node put out a chart its own reader refused) | L3 (WL204) |
+| P1 | missed problem | – | "1 points": a number in front of a fixed plural | L3 (WL555) |
+| coordinator | missed problem | – | Code only a test uses, kept by `cfg_attr(not(test), allow(dead_code))`: the test passes while the real path is broken | L3 (WL556) |
+| coordinator | missed problem | – | A result without a limit: a node that hands the window a million bars, bins or points | Review |
+| T2 | missed problem | – | Texts of bundled nodes that use a type's identifier ("DataFrame", "Generic", "int") instead of the name people read (Table, Any, Integer) | L3 (WL156) |
+| owner | missed problem | – | A chart input of type Any that takes numbers only | Review |
+| owner | missed problem | – | y before x in the order of the inputs | L3 (WL157) |
 | C2 | wrong check | `--run-examples` | Examples ran with raw values; a real wire converts them first | Fixed in C2: examples convert like a wire |
-| B1a | missed problem | – | A second table type outside weave-core, or its own reading of a table beside the shared one | L3 |
+| B1a | missed problem | – | A second table type outside weave-core, or its own reading of a table beside the shared one | L3 (WL558) |
 | coordinator | missed check | – | The compiler tests (compile_m7, compile_m7_2) run in CI only; two had old names of the node suites for days | Fixed: part of the local checks |
 | B1b | missed problem | WL138 (new) | A control that offers the columns of an input that is missing or not a table | Fixed in B1b |
 | B1b | wrong check | `--run-examples` | Could not compare tables, and did not build the ports of dynamic table nodes | Fixed in B1b |
-| coordinator | missed problem | – | A dynamic node whose ports the graph compiler cannot build; only a test in weave-dev notices it | L3 |
-| B1f | missed problem | – | `meta.icon` names an icon that is not in `weave/resources/node_icons` | L3 |
+| coordinator | missed problem | – | A dynamic node whose ports the graph compiler cannot build; only a test in weave-dev notices it | Test in weave-dev, part of the local checks |
+| B1f | missed problem | – | `meta.icon` names an icon that is not in `weave/resources/node_icons` | L3 (WL155) |
 | B1b | false alarm | WL519 | `if let Ok(..) = table.column_index(..)` used only to ask whether a column exists | L3 |
-| coordinator | missed problem | – | Input names that count from 0 (`table_0`) beside texts that count from 1 | L3 |
+| coordinator | missed problem | – | Input names that count from 0 (`table_0`) beside texts that count from 1 | L3 (WL158) |
 | B1.5 | missed problem | – | A checked type and the value it stands for differ (`if(true, 1, 2.5)` is a Float but gave an Integer), and the next step crashes | Review, random test in the node |
 | B1.5 | missed problem | – | A function that calls itself for every part of a typed text: a long formula overflows the stack | Review |
 | B1.5 | missed problem | – | A long error text in a node is drawn over the rows below it | Fixed in the window |
+| coordinator | missed problem | WL557 | Labels were renamed ("Sample rate") while error texts and descriptions kept the old capitals ("Sample Rate"), 90 places | L3 (WL557 compares capitals) |
+| coordinator | wrong fix | WL162 | The proposed text made "Hz" to "hz", and "Replace With" and checkbox texts were not seen | L3 |
+| coordinator | wrong check | WL557 to WL559 | Did not honour an allow comment | L3 |
 | coordinator | review only | – | An error text that names a type the node does not take; row numbers in messages that start at 0 | Review |
