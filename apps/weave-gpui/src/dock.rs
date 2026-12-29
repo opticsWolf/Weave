@@ -1459,7 +1459,7 @@ impl CanvasRenderer<'_> {
         (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
         let (w, h) = (r.w as f32, r.h as f32);
         let header_base = t.header(node.color);
-        let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+        let (overlay, opacity) = state_visual(&node.state, node.error.is_some() && !node.error_upstream);
         let hovered = self.cards.hovered.as_deref() == Some(uid.as_str());
         let edge = highlight(header_base, -25, -25);
         let cap_h = (b.header.h as f32 * z).round();
@@ -1775,9 +1775,10 @@ impl CanvasRenderer<'_> {
         let g = th.geometry;
         let line = w.polyline(weave_view::geometry::CURVE_STEPS);
         let src = self.canvas.graph.nodes.get(&w.wire.src);
-        // A wire from a passthrough, disabled or failed node takes its
+        // A wire from a passthrough, disabled or real failed node takes its
         // tint and fades with it.
-        let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let overlay =
+            src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some() && !n.error_upstream).0);
         let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
         let color = if w.dangling {
             [255, 70, 70, 255]

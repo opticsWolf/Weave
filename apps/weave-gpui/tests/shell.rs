@@ -3940,6 +3940,7 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds(leak(format!("error:{g}"))).is_some(), "the error under the group");
     let failure = s.view.read_with(&s.vcx, |w, _| w.canvas.group_error(&g)).unwrap();
     assert!(failure.0.ends_with(": boom"), "{failure:?}");
+    assert!(!failure.2, "real member error is not upstream");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)), Some("NORMAL".into()));
     click(&mut s, format!("state:{g}"));
     assert_eq!(
@@ -5529,4 +5530,114 @@ fn demo_nodes_leave_browse_menu_but_stay_searchable(cx: &mut TestAppContext) {
     refresh(&mut s);
     let nodes = call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().clone();
     assert_eq!(nodes.len(), 2);
+}
+
+#[gpui_kit::test]
+fn followup_failure_is_quiet_omits_waiting_note_and_links_to_first_real_cause(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "IntegerInput", [0.0, 0.0], json!({}));
+    let b = add(&mut s, "IntegerInput", [0.0, 140.0], json!({}));
+    let div = add(&mut s, "weave.math.arithmetic", [260.0, 40.0], json!({}));
+    let add_n = add(&mut s, "weave.math.arithmetic", [560.0, 40.0], json!({}));
+    let sqrt = add(&mut s, "weave.math.unary", [860.0, 40.0], json!({}));
+
+    call(&mut s, "node.rename", json!({"uid": div, "title": "Divide"}));
+    call(&mut s, "node.rename", json!({"uid": add_n, "title": "Add"}));
+    call(&mut s, "node.rename", json!({"uid": sqrt, "title": "Sqrt"}));
+    call(&mut s, "param.set", json!({"uid": a, "name": "internal_value", "value": 10}));
+    call(&mut s, "param.set", json!({"uid": b, "name": "internal_value", "value": 0}));
+    call(&mut s, "param.set", json!({"uid": div, "name": "op", "value": "true_divide"}));
+    call(&mut s, "param.set", json!({"uid": sqrt, "name": "op", "value": "sqrt"}));
+    call(&mut s, "wire.connect", json!({"src": a, "output": "value", "dst": div, "input": "A"}));
+    call(&mut s, "wire.connect", json!({"src": b, "output": "value", "dst": div, "input": "B"}));
+    call(&mut s, "wire.connect", json!({"src": div, "output": "result", "dst": add_n, "input": "B"}));
+    call(&mut s, "wire.connect", json!({"src": add_n, "output": "result", "dst": sqrt, "input": "val"}));
+
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Confirm upstream flags and port-label wording on Sqrt.
+    let (div_node, add_node, sqrt_node) = s.view.read_with(&s.vcx, |w, _| {
+        (
+            w.canvas.graph.nodes[&div].clone(),
+            w.canvas.graph.nodes[&add_n].clone(),
+            w.canvas.graph.nodes[&sqrt].clone(),
+        )
+    });
+    assert!(!div_node.error_upstream);
+    assert_eq!(div_node.error.as_deref(), Some("Cannot divide by zero"));
+    assert!(add_node.error_upstream);
+    assert!(sqrt_node.error_upstream);
+    assert_eq!(sqrt_node.error.as_deref(), Some("No value for val (number): \"Add\" failed"));
+
+    // Mark all three waiting: only the real failure shows the waiting note.
+    s.view.update(&mut s.vcx, |w, cx| {
+        for u in [&div, &add_n, &sqrt] {
+            w.canvas.graph.nodes.get_mut(u).unwrap().waiting = true;
+        }
+        w.canvas.selection.clear();
+        w.canvas.selection.insert(sqrt.clone());
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+
+    assert!(s.vcx.debug_bounds(leak(format!("error:{div}"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("waiting:{div}"))).is_some(), "real failure shows waiting note");
+    assert!(s.vcx.debug_bounds(leak(format!("error:{add_n}"))).is_some());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("waiting:{add_n}"))).is_none(),
+        "follow-up must not show waiting note"
+    );
+    assert!(s.vcx.debug_bounds(leak(format!("error:{sqrt}"))).is_some());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("waiting:{sqrt}"))).is_none(),
+        "follow-up must not show waiting note"
+    );
+    assert!(
+        s.vcx.debug_bounds("inspector:waiting").is_none(),
+        "inspector must not show waiting note for follow-up failure"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("inspector:cause:{sqrt}"))).is_some(),
+        "inspector shows link to first real cause"
+    );
+
+    // Move viewport far away, then click the cause link: selects Divide (not Add) and centres it.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.viewport.pan = weave_view::Point::new(-5000.0, -5000.0);
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    click(&mut s, format!("inspector:cause:{sqrt}"));
+    let (sel, pan, div_rect) = s.view.read_with(&s.vcx, |w, _| {
+        (w.canvas.selection.clone(), w.canvas.viewport.pan, w.canvas.layout.node(&div).unwrap().rect)
+    });
+    assert!(sel.contains(&div), "expected Divide selected, got {sel:?}");
+    assert!(!sel.contains(&add_n), "must jump to first real cause, not direct neighbour");
+    assert!(pan.x > -4000.0 && pan.y > -4000.0, "expected viewport moved to Divide, got {pan:?}");
+    let div_bounds = s.vcx.debug_bounds(leak(format!("node:{div}"))).expect("Divide node drawn in view");
+    assert!(div_bounds.size.width > gpui_kit::px(0.0) && div_rect.w > 0.0);
+
+    // Real failure gets red tint; follow-up gets none.
+    assert!(weave_gpui::theme::state_visual(&div_node.state, !div_node.error_upstream).0[3] > 0);
+    assert_eq!(weave_gpui::theme::state_visual(&sqrt_node.state, !sqrt_node.error_upstream).0[3], 0);
+
+    // Muted text colour stays readable against canvas_bg in dark, light and dark_neo.
+    let rel_lum = |rgb: [f32; 3]| {
+        let lin = |c: f32| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+    };
+    for theme in ["dark", "light", "dark_neo"] {
+        let ratio = s.view.update(&mut s.vcx, |w, cx| {
+            use gpui_kit::component::ActiveTheme as _;
+            assert!(w.set_theme(theme, cx), "theme {theme}");
+            let m = cx.theme().muted_foreground.to_rgb();
+            let bg = w.style.theme.canvas_bg;
+            let l1 = rel_lum([m.r, m.g, m.b]);
+            let l2 = rel_lum([bg[0] as f32 / 255.0, bg[1] as f32 / 255.0, bg[2] as f32 / 255.0]);
+            (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+        });
+        assert!(ratio >= 3.0, "muted error contrast too low in {theme}: {ratio:.2}");
+    }
 }
