@@ -261,7 +261,7 @@
     "default": "Ready",
     "description": "Search and indexing status message.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -378,7 +378,7 @@
     "bm25"
    ],
    "class": "Search",
-   "description": "Splits text documents into overlapping passages (with Markdown headings as titles and HTML converted to text) and searches them by full-text ranking using a saved index under ~/.weave/search-index/. Only text formats are indexed (txt, md, code, csv, json, html); PDF, Word, images, and binary files are skipped and counted in the status. Updates incrementally by file size and modification time, keeps up to 512 MiB of saved indexes (oldest unused removed first), and indexes wire-supplied documents in memory only. To remove saved indexes manually, delete the folder ~/.weave/search-index/ (on Windows: %USERPROFILE%\\.weave\\search-index\\). Supports words, \"exact phrases\", and -exclusions; punctuation never fails. Word endings default to English because most documentation and notes are written in English; change to Off for exact word forms or pick another language.",
+   "description": "Splits text documents into overlapping passages (with Markdown headings as titles and HTML converted to text) and searches them by full-text ranking using a saved index under ~/.weave/search-index/. Only text formats are indexed (txt, md, code, csv, json, html); PDF, Word, images, and binary files are skipped and counted in the status. Updates incrementally by file size and modification time, keeps up to 512 MiB of saved indexes (oldest unused removed first), and indexes wire-supplied documents in memory only. When both folder and documents are searched together, each source is ranked separately and scores are shown relative to each source's best match (1.00). To remove saved indexes manually, delete the folder ~/.weave/search-index/ (on Windows: %USERPROFILE%\\.weave\\search-index\\). Supports words, \"exact phrases\", and -exclusions; punctuation never fails. Word endings default to English because most documentation and notes are written in English; change to Off for exact word forms or pick another language.",
    "icon": "list-search",
    "name": "Document Search",
    "subclass": "Documents",

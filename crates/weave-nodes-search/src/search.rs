@@ -25,10 +25,11 @@ use weave_stdlib::py;
 
 use crate::chunker::{Passage, chunk_document, html_to_text, is_html_extension, is_markdown_extension};
 use crate::index_store::{
-    FileStamp, INDEX_FORMAT_VERSION, IndexKeyParts, IndexMeta, MAX_TOTAL_INDEX_BYTES, RebuildReason,
-    SearchHit, WriterLockError, acquire_writer, add_passages, compute_index_key, create_fresh_disk_index,
-    create_ram_index, delete_by_path_key, diff_manifest, evict_old_indexes, execute_search, file_stamp,
-    index_root, save_meta_and_touch, sort_hits, touch_on_search, try_open_disk_index,
+    FileEntry, FileStatus, INDEX_FORMAT_VERSION, IndexKeyParts, IndexMeta, MAX_TOTAL_INDEX_BYTES,
+    RebuildReason, SearchHit, WriterLockError, acquire_dir_lock, acquire_writer, add_passages,
+    compute_index_key, create_fresh_disk_index, create_ram_index, delete_by_path_key, diff_manifest,
+    evict_old_indexes, execute_search, file_stamp, format_score, index_root, normalize_scores,
+    save_meta_and_touch, sort_hits, touch_during_build, touch_on_search, try_open_disk_index,
 };
 use crate::query::{MatchMode, build_query};
 use crate::tokenizer::StemLanguage;
@@ -265,7 +266,7 @@ impl Table for SearchTable {
         let Some(h) = self.hits.get(row) else { return String::new() };
         match col {
             0 => (row + 1).to_string(),
-            1 => format!("{:.4}", h.score),
+            1 => format_score(h.score),
             2 => h.title.clone(),
             3 => h.path.clone(),
             4 => h.line.to_string(),
@@ -575,10 +576,10 @@ impl SkipCounts {
 
 enum IndexedFileOutcome {
     Cancelled,
-    SkippedBinary,
-    SkippedTooLarge,
+    SkippedBinary(FileEntry),
+    SkippedTooLarge(FileEntry),
     SkippedUnreadable(String),
-    Indexed { passages: Vec<Passage>, stamp: FileStamp },
+    Indexed { passages: Vec<Passage>, entry: FileEntry },
 }
 
 fn read_and_chunk_file(
@@ -595,8 +596,12 @@ fn read_and_chunk_file(
     };
     let text = match read_text_file(&candidate.path, max_file_size_bytes, cancel) {
         ReadTextOutcome::Cancelled => return IndexedFileOutcome::Cancelled,
-        ReadTextOutcome::Binary => return IndexedFileOutcome::SkippedBinary,
-        ReadTextOutcome::TooLarge => return IndexedFileOutcome::SkippedTooLarge,
+        ReadTextOutcome::Binary => {
+            return IndexedFileOutcome::SkippedBinary(FileEntry { status: FileStatus::Binary, ..stamp });
+        }
+        ReadTextOutcome::TooLarge => {
+            return IndexedFileOutcome::SkippedTooLarge(FileEntry { status: FileStatus::TooLarge, ..stamp });
+        }
         ReadTextOutcome::NotReadable(e) => return IndexedFileOutcome::SkippedUnreadable(e),
         ReadTextOutcome::Text(s) => s,
     };
@@ -618,7 +623,7 @@ fn read_and_chunk_file(
     let Some(passages) = chunk_document(&body, &title, parse_md, cancel) else {
         return IndexedFileOutcome::Cancelled;
     };
-    IndexedFileOutcome::Indexed { passages, stamp }
+    IndexedFileOutcome::Indexed { passages, entry: FileEntry { status: FileStatus::Indexed, ..stamp } }
 }
 
 fn report(ctx: &mut Context, msg: String, fraction: f64) {
@@ -678,7 +683,8 @@ fn search_documents_in_ram(
         .commit()
         .map_err(|e| KernelError::new(format!("Could not finalize in-memory search index: {e}")))?;
     drop(writer);
-    let hits = execute_search(&index, fields, q.as_ref(), cfg.max_results)?;
+    let mut hits = execute_search(&index, fields, q.as_ref(), cfg.max_results)?;
+    normalize_scores(&mut hits);
     Ok(Some(hits))
 }
 
@@ -691,6 +697,52 @@ struct DiskSearchResult {
     notes: Vec<String>,
     cancelled: bool,
     no_searchable_terms: bool,
+}
+
+/// Computes what changed between `prev_files` and `candidates` without
+/// opening file contents. Unchanged `Binary`/`TooLarge` files are counted from
+/// the manifest and never re-read. Files whose metadata cannot be read are
+/// recorded as unreadable immediately (and flagged if previously indexed).
+fn diff_candidates<'a>(
+    candidates: &'a [Candidate],
+    prev_files: &BTreeMap<String, FileEntry>,
+    need_fresh: bool,
+    skips: &mut SkipCounts,
+    unreadable_kept_old: &mut usize,
+    cancel: &AtomicBool,
+) -> (Vec<&'a Candidate>, bool) {
+    let mut to_index = Vec::new();
+    for c in candidates {
+        if cancel.load(Ordering::Relaxed) {
+            return (to_index, true);
+        }
+        if need_fresh {
+            to_index.push(c);
+            continue;
+        }
+        match prev_files.get(&c.dedup_key) {
+            None => to_index.push(c),
+            Some(old) => match file_stamp(&c.path, &c.display) {
+                Ok(cur) if cur.size == old.size && cur.mtime_ns == old.mtime_ns => match old.status {
+                    FileStatus::Indexed => {}
+                    FileStatus::Binary => skips.binary += 1,
+                    FileStatus::TooLarge => skips.too_large += 1,
+                },
+                Ok(_) => to_index.push(c),
+                Err(detail) => {
+                    skips.record_unreadable(c.display.clone(), detail);
+                    if old.status == FileStatus::Indexed {
+                        *unreadable_kept_old += 1;
+                    }
+                }
+            },
+        }
+    }
+    (to_index, false)
+}
+
+fn count_indexed(files: &BTreeMap<String, FileEntry>) -> usize {
+    files.values().filter(|e| e.status == FileStatus::Indexed).count()
 }
 
 fn search_folder_on_disk(
@@ -732,14 +784,14 @@ fn search_folder_on_disk(
         },
         cancel,
     );
-    let mut skips = SkipCounts::default();
+    let mut base_skips = SkipCounts::default();
     for (p, detail) in walk_unreadable {
-        skips.record_unreadable(p, detail);
+        base_skips.record_unreadable(p, detail);
     }
     if cancelled {
         return Ok(DiskSearchResult {
             hits: Vec::new(),
-            skips,
+            skips: base_skips,
             indexed_files: 0,
             updated_files: 0,
             removed_files: 0,
@@ -754,16 +806,105 @@ fn search_folder_on_disk(
         if is_supported_text_file(&c.path) {
             candidates.push(c);
         } else {
-            skips.unsupported += 1;
+            base_skips.unsupported += 1;
         }
     }
+    let current_keys: HashSet<String> = candidates.iter().map(|c| c.dedup_key.clone()).collect();
 
-    let mut notes = Vec::new();
-    let (mut existing, open_reason) = if force_rebuild {
+    // Fast read path: if no rebuild is requested and nothing changed relative to
+    // the current manifest, search immediately without taking any lock or writer.
+    let fast_open = if force_rebuild { None } else { try_open_disk_index(&index_dir, cfg.language).0 };
+    if let Some((idx, flds, meta)) = fast_open {
+        let mut fast_skips = SkipCounts {
+            unsupported: base_skips.unsupported,
+            binary: 0,
+            too_large: 0,
+            unreadable: base_skips.unreadable,
+            first_unreadable: base_skips.first_unreadable.clone(),
+        };
+        let mut kept_old = 0usize;
+        let deleted_keys = diff_manifest(&meta.files, &current_keys);
+        let (to_index, was_cancelled) =
+            diff_candidates(&candidates, &meta.files, false, &mut fast_skips, &mut kept_old, cancel);
+        if was_cancelled {
+            return Ok(DiskSearchResult {
+                hits: Vec::new(),
+                skips: fast_skips,
+                indexed_files: count_indexed(&meta.files),
+                updated_files: 0,
+                removed_files: 0,
+                notes: Vec::new(),
+                cancelled: true,
+                no_searchable_terms: false,
+            });
+        }
+        if deleted_keys.is_empty() && to_index.is_empty() {
+            let indexed_files = count_indexed(&meta.files);
+            let mut notes = Vec::new();
+            if kept_old > 0 {
+                notes.push(format!(
+                    "Kept previous text for {} unreadable {}.",
+                    kept_old,
+                    if kept_old == 1 { "file" } else { "files" }
+                ));
+            }
+            touch_on_search(&index_dir);
+            if indexed_files == 0
+                && fast_skips.unsupported == 0
+                && fast_skips.binary == 0
+                && fast_skips.too_large == 0
+                && fast_skips.unreadable > 0
+                && let Some((path, reason)) = fast_skips.first_unreadable.clone()
+            {
+                return Err(KernelError::new(format!("Could not read {path}: {reason}")));
+            }
+            return run_disk_query(idx, flds, cfg, fast_skips, indexed_files, 0, 0, notes);
+        }
+        drop(idx);
+    }
+
+    // Write path: take the external lock on `<root>/<key>.lock` FIRST so no
+    // other window or eviction deletes or writes `<root>/<key>/` concurrently.
+    let _dir_lock = match acquire_dir_lock(&root, &key, cancel) {
+        Ok(lock) => lock,
+        Err(WriterLockError::Cancelled) => {
+            return Ok(DiskSearchResult {
+                hits: Vec::new(),
+                skips: base_skips,
+                indexed_files: 0,
+                updated_files: 0,
+                removed_files: 0,
+                notes: Vec::new(),
+                cancelled: true,
+                no_searchable_terms: false,
+            });
+        }
+        Err(WriterLockError::Busy) => {
+            if !force_rebuild
+                && let (Some((old_idx, old_flds, old_meta)), _) =
+                    try_open_disk_index(&index_dir, cfg.language)
+            {
+                let notes = vec!["Index is busy in another window; searched existing index.".into()];
+                let indexed_files = count_indexed(&old_meta.files);
+                return run_disk_query(old_idx, old_flds, cfg, base_skips, indexed_files, 0, 0, notes);
+            }
+            return Err(KernelError::new(
+                "The search index is being built by another process. Try again in a moment.",
+            ));
+        }
+        Err(WriterLockError::Other(msg)) => {
+            return Err(KernelError::new(format!("Could not lock search index: {msg}")));
+        }
+    };
+
+    // Re-open and re-read meta.json AFTER holding the lock so concurrent commits
+    // from another window are never overwritten with a stale manifest.
+    let (existing, open_reason) = if force_rebuild {
         (None, RebuildReason::Requested)
     } else {
         try_open_disk_index(&index_dir, cfg.language)
     };
+    let mut notes = Vec::new();
     match open_reason {
         RebuildReason::FormatChanged => notes.push("Rebuilt index for new format version.".into()),
         RebuildReason::Damaged => notes.push("Rebuilt damaged index.".into()),
@@ -771,163 +912,73 @@ fn search_folder_on_disk(
         RebuildReason::None => {}
     }
 
-    let current_keys: HashSet<String> = candidates.iter().map(|c| c.dedup_key.clone()).collect();
-    let (prev_files, need_fresh) = match &existing {
-        Some((_, _, meta)) => (&meta.files, false),
-        None => (&const_empty_manifest(), true),
-    };
-
+    let mut skips = base_skips;
+    let mut unreadable_kept_old = 0usize;
+    let need_fresh = existing.is_none();
+    let empty_manifest = BTreeMap::new();
+    let prev_files = existing.as_ref().map(|(_, _, m)| &m.files).unwrap_or(&empty_manifest);
     let deleted_keys = if need_fresh { Vec::new() } else { diff_manifest(prev_files, &current_keys) };
-    let mut to_index: Vec<&Candidate> = Vec::new();
-    if need_fresh {
-        to_index.extend(candidates.iter());
-    } else {
-        for c in &candidates {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(DiskSearchResult {
-                    hits: Vec::new(),
-                    skips,
-                    indexed_files: prev_files.len(),
-                    updated_files: 0,
-                    removed_files: 0,
-                    notes,
-                    cancelled: true,
-                    no_searchable_terms: false,
-                });
-            }
-            match prev_files.get(&c.dedup_key) {
-                None => to_index.push(c),
-                Some(old) => match file_stamp(&c.path, &c.display) {
-                    Ok(cur) if cur.size == old.size && cur.mtime_ns == old.mtime_ns => {}
-                    Ok(_) | Err(_) => to_index.push(c),
-                },
-            }
-        }
+    let (to_index, was_cancelled) =
+        diff_candidates(&candidates, prev_files, need_fresh, &mut skips, &mut unreadable_kept_old, cancel);
+    if was_cancelled {
+        return Ok(DiskSearchResult {
+            hits: Vec::new(),
+            skips,
+            indexed_files: count_indexed(prev_files),
+            updated_files: 0,
+            removed_files: 0,
+            notes,
+            cancelled: true,
+            no_searchable_terms: false,
+        });
     }
 
+    // Another window may have already caught up while we waited for the lock.
+    if !need_fresh && deleted_keys.is_empty() && to_index.is_empty() {
+        let (idx, flds, meta) = existing.unwrap();
+        let indexed_files = count_indexed(&meta.files);
+        if unreadable_kept_old > 0 {
+            notes.push(format!(
+                "Kept previous text for {} unreadable {}.",
+                unreadable_kept_old,
+                if unreadable_kept_old == 1 { "file" } else { "files" }
+            ));
+        }
+        touch_on_search(&index_dir);
+        if indexed_files == 0
+            && skips.unsupported == 0
+            && skips.binary == 0
+            && skips.too_large == 0
+            && skips.unreadable > 0
+            && let Some((path, reason)) = skips.first_unreadable.clone()
+        {
+            return Err(KernelError::new(format!("Could not read {path}: {reason}")));
+        }
+        return run_disk_query(idx, flds, cfg, skips, indexed_files, 0, 0, notes);
+    }
+
+    let (idx, flds, mut next_files) = if need_fresh {
+        let (i, f) = create_fresh_disk_index(&index_dir, cfg.language)?;
+        // Mark last_used right away so long builds never look unused to eviction.
+        touch_during_build(&index_dir);
+        (i, f, BTreeMap::new())
+    } else {
+        let (i, f, meta) = existing.unwrap();
+        touch_during_build(&index_dir);
+        (i, f, meta.files)
+    };
+
     let mut updated_files = 0usize;
-    let removed_files = deleted_keys.len();
-    let mut indexed_files = if need_fresh { 0 } else { prev_files.len() };
+    let mut removed_files = 0usize;
+    let mut dirty = need_fresh;
 
-    let (index, fields) = if need_fresh || !to_index.is_empty() || !deleted_keys.is_empty() {
-        let (idx, flds, mut next_files) = if need_fresh {
-            match create_fresh_disk_index(&index_dir, cfg.language) {
-                Ok((i, f)) => (i, f, BTreeMap::new()),
-                Err(e) => {
-                    // If rebuilding failed because another process holds it, fall
-                    // back to searching the existing readable index if any.
-                    if let (Some((old_idx, old_flds, _)), _) = try_open_disk_index(&index_dir, cfg.language)
-                        && !force_rebuild
-                    {
-                        notes.push("Index is busy in another window; searched existing index.".into());
-                        existing = Some((
-                            old_idx,
-                            old_flds,
-                            IndexMeta { format_version: INDEX_FORMAT_VERSION, files: BTreeMap::new() },
-                        ));
-                        let (i, f, _) = existing.take().unwrap();
-                        return run_disk_query(i, f, cfg, skips, indexed_files, 0, 0, notes);
-                    }
-                    return Err(e);
-                }
-            }
-        } else {
-            let (i, f, meta) = existing.take().unwrap();
-            (i, f, meta.files)
-        };
-
-        let (mut writer, _res) = match acquire_writer(&idx, to_index.len(), cancel) {
-            Ok(w) => w,
-            Err(WriterLockError::Cancelled) => {
-                return Ok(DiskSearchResult {
-                    hits: Vec::new(),
-                    skips,
-                    indexed_files,
-                    updated_files: 0,
-                    removed_files: 0,
-                    notes,
-                    cancelled: true,
-                    no_searchable_terms: false,
-                });
-            }
-            Err(WriterLockError::Busy) => {
-                if !need_fresh {
-                    notes.push("Index is busy in another window; searched existing index.".into());
-                    return run_disk_query(idx, flds, cfg, skips, indexed_files, 0, 0, notes);
-                }
-                return Err(KernelError::new(
-                    "The search index is being built by another process. Try again in a moment.",
-                ));
-            }
-            Err(WriterLockError::Other(msg)) => {
-                return Err(KernelError::new(format!("Could not open search index for writing: {msg}")));
-            }
-        };
-
-        for k in &deleted_keys {
-            delete_by_path_key(&writer, flds, k);
-            next_files.remove(k);
-        }
-
-        let total_to_index = to_index.len();
-        let pool = budget::pool();
-        let mut last_emit = Instant::now();
-        let mut done = 0usize;
-        let mut was_cancelled = false;
-
-        for batch in to_index.chunks(INDEX_BATCH_SIZE) {
-            if cancel.load(Ordering::Relaxed) {
-                was_cancelled = true;
-                break;
-            }
-            let outcomes: Vec<IndexedFileOutcome> = pool.install(|| {
-                batch.par_iter().map(|c| read_and_chunk_file(c, cfg.max_file_size_bytes, cancel)).collect()
-            });
-            for (c, outcome) in batch.iter().zip(outcomes) {
-                match outcome {
-                    IndexedFileOutcome::Cancelled => {
-                        was_cancelled = true;
-                        break;
-                    }
-                    IndexedFileOutcome::SkippedBinary => {
-                        delete_by_path_key(&writer, flds, &c.dedup_key);
-                        next_files.remove(&c.dedup_key);
-                        skips.binary += 1;
-                    }
-                    IndexedFileOutcome::SkippedTooLarge => {
-                        delete_by_path_key(&writer, flds, &c.dedup_key);
-                        next_files.remove(&c.dedup_key);
-                        skips.too_large += 1;
-                    }
-                    IndexedFileOutcome::SkippedUnreadable(detail) => {
-                        skips.record_unreadable(c.display.clone(), detail);
-                    }
-                    IndexedFileOutcome::Indexed { passages, stamp } => {
-                        delete_by_path_key(&writer, flds, &c.dedup_key);
-                        add_passages(&writer, flds, &c.dedup_key, &c.display, &passages)?;
-                        next_files.insert(c.dedup_key.clone(), stamp);
-                        updated_files += 1;
-                    }
-                }
-            }
-            if was_cancelled {
-                break;
-            }
-            done += batch.len();
-            if last_emit.elapsed() >= UPDATE_INTERVAL || done == total_to_index {
-                let frac = if total_to_index == 0 { 1.0 } else { done as f64 / total_to_index as f64 };
-                report(ctx, format!("Indexing {done}/{total_to_index} files..."), frac);
-                last_emit = Instant::now();
-            }
-        }
-
-        if was_cancelled || cancel.load(Ordering::Relaxed) {
-            // Drop uncommitted writer: previously committed index stays intact.
-            drop(writer);
+    let (mut writer, _res) = match acquire_writer(&idx, to_index.len(), cancel) {
+        Ok(w) => w,
+        Err(WriterLockError::Cancelled) => {
             return Ok(DiskSearchResult {
                 hits: Vec::new(),
                 skips,
-                indexed_files,
+                indexed_files: count_indexed(&next_files),
                 updated_files: 0,
                 removed_files: 0,
                 notes,
@@ -935,19 +986,142 @@ fn search_folder_on_disk(
                 no_searchable_terms: false,
             });
         }
+        Err(WriterLockError::Busy) => {
+            if !need_fresh {
+                notes.push("Index is busy in another window; searched existing index.".into());
+                let indexed_files = count_indexed(&next_files);
+                return run_disk_query(idx, flds, cfg, skips, indexed_files, 0, 0, notes);
+            }
+            return Err(KernelError::new(
+                "The search index is being built by another process. Try again in a moment.",
+            ));
+        }
+        Err(WriterLockError::Other(msg)) => {
+            return Err(KernelError::new(format!("Could not open search index for writing: {msg}")));
+        }
+    };
 
+    for k in &deleted_keys {
+        if let Some(prev) = next_files.remove(k) {
+            if prev.status == FileStatus::Indexed {
+                delete_by_path_key(&writer, flds, k);
+            }
+            removed_files += 1;
+            dirty = true;
+        }
+    }
+
+    let total_to_index = to_index.len();
+    let pool = budget::pool();
+    let mut last_emit = Instant::now();
+    let mut last_heartbeat = Instant::now();
+    let mut done = 0usize;
+    let mut was_cancelled = false;
+
+    for batch in to_index.chunks(INDEX_BATCH_SIZE) {
+        if cancel.load(Ordering::Relaxed) {
+            was_cancelled = true;
+            break;
+        }
+        let outcomes: Vec<IndexedFileOutcome> = pool.install(|| {
+            batch.par_iter().map(|c| read_and_chunk_file(c, cfg.max_file_size_bytes, cancel)).collect()
+        });
+        for (c, outcome) in batch.iter().zip(outcomes) {
+            match outcome {
+                IndexedFileOutcome::Cancelled => {
+                    was_cancelled = true;
+                    break;
+                }
+                IndexedFileOutcome::SkippedBinary(entry) => {
+                    if let Some(prev) = next_files.get(&c.dedup_key)
+                        && prev.status == FileStatus::Indexed
+                    {
+                        delete_by_path_key(&writer, flds, &c.dedup_key);
+                    }
+                    next_files.insert(c.dedup_key.clone(), entry);
+                    dirty = true;
+                    skips.binary += 1;
+                }
+                IndexedFileOutcome::SkippedTooLarge(entry) => {
+                    if let Some(prev) = next_files.get(&c.dedup_key)
+                        && prev.status == FileStatus::Indexed
+                    {
+                        delete_by_path_key(&writer, flds, &c.dedup_key);
+                    }
+                    next_files.insert(c.dedup_key.clone(), entry);
+                    dirty = true;
+                    skips.too_large += 1;
+                }
+                IndexedFileOutcome::SkippedUnreadable(detail) => {
+                    skips.record_unreadable(c.display.clone(), detail);
+                    if let Some(prev) = next_files.get(&c.dedup_key)
+                        && prev.status == FileStatus::Indexed
+                    {
+                        unreadable_kept_old += 1;
+                    }
+                }
+                IndexedFileOutcome::Indexed { passages, entry } => {
+                    delete_by_path_key(&writer, flds, &c.dedup_key);
+                    add_passages(&writer, flds, &c.dedup_key, &c.display, &passages)?;
+                    next_files.insert(c.dedup_key.clone(), entry);
+                    updated_files += 1;
+                    dirty = true;
+                }
+            }
+        }
+        if was_cancelled {
+            break;
+        }
+        done += batch.len();
+        if last_heartbeat.elapsed() >= Duration::from_secs(15) {
+            touch_during_build(&index_dir);
+            last_heartbeat = Instant::now();
+        }
+        if last_emit.elapsed() >= UPDATE_INTERVAL || done == total_to_index {
+            let frac = if total_to_index == 0 { 1.0 } else { done as f64 / total_to_index as f64 };
+            report(ctx, format!("Indexing {done}/{total_to_index} files..."), frac);
+            last_emit = Instant::now();
+        }
+    }
+
+    if was_cancelled || cancel.load(Ordering::Relaxed) {
+        // Drop uncommitted writer: previously committed index stays intact.
+        drop(writer);
+        return Ok(DiskSearchResult {
+            hits: Vec::new(),
+            skips,
+            indexed_files: count_indexed(&next_files),
+            updated_files: 0,
+            removed_files: 0,
+            notes,
+            cancelled: true,
+            no_searchable_terms: false,
+        });
+    }
+
+    let indexed_files = count_indexed(&next_files);
+    if dirty {
         let new_meta = IndexMeta { format_version: INDEX_FORMAT_VERSION, files: next_files };
-        indexed_files = new_meta.files.len();
         writer.commit().map_err(|e| KernelError::new(format!("Could not commit search index: {e}")))?;
         drop(writer);
         save_meta_and_touch(&index_dir, &new_meta)?;
-        evict_old_indexes(&root, &index_dir, MAX_TOTAL_INDEX_BYTES);
-        (idx, flds)
     } else {
-        let (i, f, _) = existing.take().unwrap();
+        // Only unreadable files failed — do not commit or rewrite meta.json.
+        drop(writer);
         touch_on_search(&index_dir);
-        (i, f)
-    };
+    }
+    drop(_dir_lock);
+    if dirty {
+        evict_old_indexes(&root, &index_dir, MAX_TOTAL_INDEX_BYTES);
+    }
+
+    if unreadable_kept_old > 0 {
+        notes.push(format!(
+            "Kept previous text for {} unreadable {}.",
+            unreadable_kept_old,
+            if unreadable_kept_old == 1 { "file" } else { "files" }
+        ));
+    }
 
     if indexed_files == 0
         && skips.unsupported == 0
@@ -959,11 +1133,7 @@ fn search_folder_on_disk(
         return Err(KernelError::new(format!("Could not read {path}: {reason}")));
     }
 
-    run_disk_query(index, fields, cfg, skips, indexed_files, updated_files, removed_files, notes)
-}
-
-fn const_empty_manifest() -> BTreeMap<String, FileStamp> {
-    BTreeMap::new()
+    run_disk_query(idx, flds, cfg, skips, indexed_files, updated_files, removed_files, notes)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -989,7 +1159,8 @@ fn run_disk_query(
             no_searchable_terms: true,
         });
     };
-    let hits = execute_search(&index, fields, q.as_ref(), cfg.max_results)?;
+    let mut hits = execute_search(&index, fields, q.as_ref(), cfg.max_results)?;
+    normalize_scores(&mut hits);
     Ok(DiskSearchResult {
         hits,
         skips,
@@ -1034,6 +1205,7 @@ pub fn compute(
     let mut skip_suffix = None;
     let mut no_searchable_terms = false;
     let mut update_info = None;
+    let both_sources = cfg.has_folder_input && cfg.has_docs_input && !cfg.documents.is_empty();
 
     if cfg.has_folder_input {
         let disk = search_folder_on_disk(&cfg, force_rebuild, &cancel, ctx)?;
@@ -1059,13 +1231,16 @@ pub fn compute(
             return empty_output();
         };
         all_hits.extend(ram_hits);
-        // Check if query had no searchable terms when there was no folder.
         if !cfg.has_folder_input {
             let (_, fields) = create_ram_index(cfg.language);
             if build_query(&cfg.query, fields.title, fields.body, cfg.language, cfg.match_mode).is_none() {
                 no_searchable_terms = true;
             }
         }
+    }
+
+    if both_sources {
+        notes.push("Folder and documents were ranked separately.".into());
     }
 
     sort_hits(&mut all_hits);

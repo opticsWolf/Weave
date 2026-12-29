@@ -5,18 +5,22 @@
 //!
 //! Disk indexes live under `<home>/.weave/search-index/<sha256>/`, where
 //! `<home>` comes from `HOME` or `USERPROFILE` (matching `weave-provider`).
+//! A sibling lock file `<home>/.weave/search-index/<sha256>.lock` lives
+//! **outside** the index directory so deleting, rebuilding, or evicting an
+//! index directory never races with a live process holding the lock.
+//!
 //! Each directory holds:
 //! - `tantivy/` — the tantivy `MmapDirectory` index
-//! - `meta.json` — format version and file stamp manifest (`size`, `mtime_ns`)
+//! - `meta.json` — format version and file entry manifest (`size`, `mtime_ns`, `status`)
 //! - `last_used` — Unix epoch millis, touched gently for LRU eviction
 //!
-//! Never touches or deletes a lock file held by a live process: tantivy uses
-//! `fs4` advisory OS file locks (`.tantivy-writer.lock`) that release
-//! automatically if a process exits.
+//! Never touches or deletes a lock file held by a live process: OS advisory
+//! locks (`std::fs::File::try_lock` on `<sha256>.lock` and tantivy's
+//! `.tantivy-writer.lock`) release automatically if a process exits.
 
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,7 +46,7 @@ use crate::tokenizer::{StemLanguage, TokenMode, build_analyzer};
 
 /// On-disk index format version. Bump when the schema, tokenizer, chunking
 /// contract, or manifest format changes so old indexes rebuild cleanly.
-pub const INDEX_FORMAT_VERSION: u32 = 1;
+pub const INDEX_FORMAT_VERSION: u32 = 2;
 
 /// Total size limit across all saved search indexes under
 /// `<home>/.weave/search-index/` (512 MiB). Oldest unused indexes are removed
@@ -96,19 +100,36 @@ pub struct SearchHit {
     pub passage: String,
 }
 
-/// File modification stamp used for incremental index updates.
+/// Outcome recorded in `meta.json` for a file so unchanged skipped files
+/// (`Binary` and `TooLarge`) are not re-read on every search. Unreadable files
+/// are never cached and are retried on each search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileStatus {
+    Indexed,
+    Binary,
+    TooLarge,
+}
+
+fn default_file_status() -> FileStatus {
+    FileStatus::Indexed
+}
+
+/// File modification stamp and outcome used for incremental index updates.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileStamp {
+pub struct FileEntry {
     pub path: String,
     pub size: u64,
     pub mtime_ns: i128,
+    #[serde(default = "default_file_status")]
+    pub status: FileStatus,
 }
 
 /// Persisted metadata alongside each disk index.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexMeta {
     pub format_version: u32,
-    pub files: BTreeMap<String, FileStamp>,
+    pub files: BTreeMap<String, FileEntry>,
 }
 
 /// Parameters that define the identity of a saved disk index.
@@ -220,7 +241,60 @@ fn fields_from_schema(schema: &Schema) -> Option<Fields> {
     })
 }
 
-pub fn file_stamp(path: &Path, display: &str) -> Result<FileStamp, String> {
+/// Exclusive OS advisory lock on `<root>/<key>.lock` (outside `<root>/<key>/`).
+/// Released automatically when dropped or if the holding process exits.
+pub struct DirLock(#[allow(dead_code)] fs::File);
+
+fn lock_file_path(root: &Path, key: &str) -> PathBuf {
+    root.join(format!("{key}.lock"))
+}
+
+/// Attempts once to take the exclusive lock for index `key` without blocking.
+/// Returns `Ok(None)` if another window or process already holds it.
+pub fn try_lock_dir(root: &Path, key: &str) -> Result<Option<DirLock>, KernelError> {
+    fs::create_dir_all(root)
+        .map_err(|e| KernelError::new(format!("Could not create search index folder: {e}")))?;
+    let path = lock_file_path(root, key);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| KernelError::new(format!("Could not open search index lock: {e}")))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(DirLock(file))),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(KernelError::new(format!("Could not lock search index: {e}"))),
+    }
+}
+
+/// Acquires the exclusive lock for index `key`, retrying until
+/// [`LOCK_WAIT_TIMEOUT`] while checking `cancel`. Never removes the lock file.
+pub fn acquire_dir_lock(
+    root: &Path,
+    key: &str,
+    cancel: &Arc<AtomicBool>,
+) -> Result<DirLock, WriterLockError> {
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(WriterLockError::Cancelled);
+        }
+        match try_lock_dir(root, key) {
+            Ok(Some(lock)) => return Ok(lock),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    return Err(WriterLockError::Busy);
+                }
+                std::thread::sleep(LOCK_RETRY_STEP);
+            }
+            Err(e) => return Err(WriterLockError::Other(e.to_string())),
+        }
+    }
+}
+
+pub fn file_stamp(path: &Path, display: &str) -> Result<FileEntry, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     let mtime_ns = meta
         .modified()
@@ -228,7 +302,7 @@ pub fn file_stamp(path: &Path, display: &str) -> Result<FileStamp, String> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos() as i128)
         .unwrap_or(0);
-    Ok(FileStamp { path: display.to_string(), size: meta.len(), mtime_ns })
+    Ok(FileEntry { path: display.to_string(), size: meta.len(), mtime_ns, status: FileStatus::Indexed })
 }
 
 fn now_epoch_ms() -> u64 {
@@ -435,6 +509,13 @@ pub fn touch_on_search(dir: &Path) {
     let _ = touch_last_used(dir, false);
 }
 
+/// Refreshes `last_used` while a long build is actively indexing so eviction
+/// never considers an in-progress index stale.
+pub fn touch_during_build(dir: &Path) {
+    // weave-lint: allow(WL519) best-effort LRU heartbeat during build; real write errors surface on commit/meta save
+    let _ = touch_last_used(dir, true);
+}
+
 /// Computes the total size in bytes of files under `dir`.
 pub fn dir_size(dir: &Path) -> u64 {
     let mut total = 0u64;
@@ -456,14 +537,15 @@ fn is_hex_key(name: &str) -> bool {
 }
 
 /// Enforces `MAX_TOTAL_INDEX_BYTES` across saved index directories by removing
-/// the least recently used sibling indexes first. Skips `keep_dir` and any
-/// index touched within the grace window or currently locked by the OS.
+/// the least recently used sibling indexes first. Skips `keep_dir`, any index
+/// touched within the grace window, and any index whose sibling `.lock` file
+/// is held by another window or process.
 pub fn evict_old_indexes(root: &Path, keep_dir: &Path, max_bytes: u64) {
     let Ok(entries) = fs::read_dir(root) else { return };
     let now = now_epoch_ms();
     let keep_name = keep_dir.file_name().and_then(|n| n.to_str());
     let mut total = 0u64;
-    let mut candidates: Vec<(u64, u64, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(u64, u64, String, PathBuf)> = Vec::new();
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -485,16 +567,24 @@ pub fn evict_old_indexes(root: &Path, keep_dir: &Path, max_bytes: u64) {
         if now.saturating_sub(last_used) < EVICT_GRACE_MS {
             continue;
         }
-        candidates.push((last_used, size, path));
+        candidates.push((last_used, size, name.to_string(), path));
     }
 
     if total <= max_bytes {
         return;
     }
-    candidates.sort_by_key(|(last_used, _, path)| (*last_used, path.clone()));
-    for (_, size, path) in candidates {
+    candidates.sort_by_key(|(last_used, _, _, path)| (*last_used, path.clone()));
+    for (_, size, key, path) in candidates {
         if total <= max_bytes {
             break;
+        }
+        // Take the external lock before deleting; skip if another window/process holds it.
+        let Ok(Some(_lock)) = try_lock_dir(root, &key) else {
+            continue;
+        };
+        // Re-check last_used under the lock in case it was refreshed while waiting.
+        if now_epoch_ms().saturating_sub(read_last_used(&path)) < EVICT_GRACE_MS {
+            continue;
         }
         if fs::remove_dir_all(&path).is_ok() {
             total = total.saturating_sub(size);
@@ -582,7 +672,7 @@ impl Collector for DeterministicTopK {
                 if heap.len() < self.limit {
                     heap.push(item);
                 } else if let Some(worst) = heap.peek()
-                    && item > *worst
+                    && item < *worst
                 {
                     heap.pop();
                     heap.push(item);
@@ -634,7 +724,7 @@ impl SegmentCollector for DeterministicSegmentCollector {
         if self.heap.len() < self.limit {
             self.heap.push(candidate);
         } else if let Some(worst) = self.heap.peek()
-            && candidate > *worst
+            && candidate < *worst
         {
             self.heap.pop();
             self.heap.push(candidate);
@@ -687,6 +777,35 @@ pub fn execute_search(
     Ok(hits)
 }
 
+/// Normalizes hit scores relative to the best hit in `hits` so the top hit
+/// has score `1.0`. Leaves hits untouched when `max_score <= 0.0`.
+pub fn normalize_scores(hits: &mut [SearchHit]) {
+    let max_score = hits.iter().map(|h| h.score).fold(0.0_f64, f64::max);
+    if max_score > 0.0 && max_score.is_finite() {
+        for h in hits {
+            h.score /= max_score;
+        }
+    }
+}
+
+/// Formats a normalized score with clean readability: `1.00` for `1.0`,
+/// otherwise 4 significant digits (so small relative scores never collapse to `0.0000`).
+pub fn format_score(score: f64) -> String {
+    if !score.is_finite() || score == 0.0 {
+        return "0.00".to_string();
+    }
+    let abs = score.abs();
+    if (score - 1.0).abs() < 1e-12 {
+        return "1.00".to_string();
+    }
+    if (0.001..10.0).contains(&abs) {
+        let decimals = (3 - abs.log10().floor() as i32).clamp(0, 6) as usize;
+        format!("{score:.decimals$}")
+    } else {
+        format!("{score:.3e}")
+    }
+}
+
 /// Deterministically sorts hits by score descending, then path ascending, then
 /// line ascending.
 pub fn sort_hits(hits: &mut [SearchHit]) {
@@ -695,8 +814,8 @@ pub fn sort_hits(hits: &mut [SearchHit]) {
     });
 }
 
-/// Computes which keys are deleted, which need reading (new or changed).
-pub fn diff_manifest(prev: &BTreeMap<String, FileStamp>, current_keys: &HashSet<String>) -> Vec<String> {
+/// Computes which keys are deleted from `prev` (no longer in `current_keys`).
+pub fn diff_manifest(prev: &BTreeMap<String, FileEntry>, current_keys: &HashSet<String>) -> Vec<String> {
     prev.keys().filter(|k| !current_keys.contains(*k)).cloned().collect()
 }
 

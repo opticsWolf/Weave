@@ -15,7 +15,9 @@ use weave_core::node::{Context, KernelError, KernelOutput, Ui, UiEffect};
 use weave_core::value::{Table, Value, ValueMap};
 use weave_lint::{Options, Severity, check_manifest};
 use weave_nodes_search::index_store::{
-    INDEX_FORMAT_VERSION, IndexKeyParts, compute_index_key, dir_size, evict_old_indexes, index_root_under,
+    FileStatus, INDEX_FORMAT_VERSION, IndexKeyParts, IndexMeta, add_passages, compute_index_key,
+    create_ram_index, dir_size, evict_old_indexes, execute_search, format_score, index_root_under,
+    try_lock_dir,
 };
 use weave_nodes_search::search::SearchTable;
 use weave_nodes_search::tokenizer::StemLanguage;
@@ -702,6 +704,375 @@ fn contended_writer_lock_searches_existing_index_without_removing_lock() {
         assert_eq!(out2["count"], Value::Int(1), "should search existing committed index");
         assert!(status_of(&disp2).contains("busy"), "status: {}", status_of(&disp2));
         assert!(idx_dir.join("tantivy/.tantivy-writer.lock").exists(), "must not delete live lock");
+    });
+}
+
+#[test]
+fn deterministic_top_k_finds_best_matches_across_positions_and_segments() {
+    use weave_nodes_search::chunker::Passage;
+
+    let filler = " ordinary filler text without the target fruit ".repeat(20);
+    for best_pos in [0usize, 100, 200] {
+        let mut docs = Vec::with_capacity(201);
+        for i in 0..201 {
+            let text =
+                if i == best_pos { format!("apple apple apple{filler}") } else { format!("apple{filler}") };
+            docs.push(Value::str(text));
+        }
+        let (res, _) = run(
+            inputs(&[
+                ("documents", Value::list(docs)),
+                ("query", Value::str("apple")),
+                ("max_results", Value::Int(5)),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let out = res.unwrap();
+        assert_eq!(out["count"], Value::Int(5));
+        let rows = rows_of(&out);
+        assert_eq!(
+            rows[0]["path"],
+            Value::str(format!("document:{}", best_pos + 1)),
+            "best doc at pos {best_pos} must rank first: {:?}",
+            rows.iter().map(|r| &r["path"]).collect::<Vec<_>>()
+        );
+        assert_eq!(rows[0]["score"], Value::Float(1.0));
+    }
+
+    // Multi-segment verification against full sort and tie-breaking at cutoff.
+    let (index, fields) = create_ram_index(StemLanguage::English);
+    let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+    for batch in 0..5usize {
+        for j in 0..40usize {
+            let idx = batch * 40 + j;
+            let path = format!("p/{idx:03}.md");
+            let body = if idx == 187 {
+                format!("apple apple apple apple{filler}")
+            } else if idx == 53 {
+                format!("apple apple apple{filler}")
+            } else {
+                format!("apple{filler}")
+            };
+            add_passages(
+                &writer,
+                fields,
+                &path,
+                &path,
+                &[Passage { title: "Doc".into(), line: 1, text: body }],
+            )
+            .unwrap();
+        }
+        writer.commit().unwrap();
+    }
+    drop(writer);
+    let mut q_builder = tantivy::query::TermQuery::new(
+        tantivy::Term::from_field_text(fields.body, "appl"),
+        tantivy::schema::IndexRecordOption::WithFreqsAndPositions,
+    );
+    let top5 = execute_search(&index, fields, &q_builder, 5).unwrap();
+    let all = execute_search(&index, fields, &q_builder, 200).unwrap();
+    assert_eq!(top5.len(), 5);
+    assert_eq!(
+        top5.iter().map(|h| (h.path.as_str(), h.line)).collect::<Vec<_>>(),
+        all[..5].iter().map(|h| (h.path.as_str(), h.line)).collect::<Vec<_>>(),
+        "top 5 across multiple segments must equal full sorted prefix"
+    );
+    assert_eq!(top5[0].path, "p/187.md");
+    assert_eq!(top5[1].path, "p/053.md");
+    // Remaining 3 slots are ties -> smallest paths in ascending order.
+    assert_eq!(top5[2].path, "p/000.md");
+    assert_eq!(top5[3].path, "p/001.md");
+    assert_eq!(top5[4].path, "p/002.md");
+    let _ = &mut q_builder;
+}
+
+#[test]
+fn skipped_binary_and_too_large_are_cached_without_rewriting_manifest() {
+    let home = TempDir::new("skip-cache-home");
+    let docs = TempDir::new("skip-cache-docs");
+    docs.write("ok.txt", "cachetoken hello world");
+    let bin = docs.write_bytes("bin.txt", b"binary\0data");
+    docs.write("big.txt", &"cachetoken ".repeat(5000));
+
+    with_temp_home(home.path(), || {
+        let (r1, d1) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("cachetoken")),
+                ("max_file_size_mb", Value::Float(0.01)),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r1.unwrap()["count"], Value::Int(1));
+        assert!(status_of(&d1).contains("1 binary"), "{}", status_of(&d1));
+        assert!(status_of(&d1).contains("1 too large"), "{}", status_of(&d1));
+
+        let root_key =
+            weave_stdlib::file_scan::path_dedup_key(&weave_stdlib::file_scan::clean_path(docs.path()));
+        let key = compute_index_key(&IndexKeyParts {
+            roots: &[root_key],
+            include_raw: "",
+            exclude_raw: "",
+            subfolders: true,
+            respect_gitignore: true,
+            language: StemLanguage::English,
+            max_file_size_bytes: Some((0.01 * 1_048_576.0_f64).round() as u64),
+        });
+        let meta_path = index_root_under(home.path()).join(&key).join("meta.json");
+        let meta1: IndexMeta = serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
+        assert!(meta1.files.values().any(|e| e.status == FileStatus::Binary));
+        assert!(meta1.files.values().any(|e| e.status == FileStatus::TooLarge));
+        let mtime1 = fs::metadata(&meta_path).unwrap().modified().unwrap();
+
+        std::thread::sleep(Duration::from_millis(30));
+        let (r2, d2) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("cachetoken")),
+                ("max_file_size_mb", Value::Float(0.01)),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r2.unwrap()["count"], Value::Int(1));
+        let st2 = status_of(&d2);
+        assert!(st2.contains("1 binary"), "{st2}");
+        assert!(st2.contains("1 too large"), "{st2}");
+        assert!(!st2.contains("Index updated"), "{st2}");
+        let mtime2 = fs::metadata(&meta_path).unwrap().modified().unwrap();
+        assert_eq!(mtime1, mtime2, "meta.json must not be rewritten when nothing changed");
+
+        // Replacing binary file with text updates only that file.
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(&bin, "cachetoken now text").unwrap();
+        let (r3, d3) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("cachetoken")),
+                ("max_file_size_mb", Value::Float(0.01)),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r3.unwrap()["count"], Value::Int(2));
+        assert!(status_of(&d3).contains("1 written"), "{}", status_of(&d3));
+    });
+}
+
+#[test]
+fn indexed_file_becoming_unreadable_reports_kept_old_text_and_does_not_commit() {
+    let home = TempDir::new("unread-home");
+    let docs = TempDir::new("unread-docs");
+    let target = docs.write("note.txt", "keptoldtoken original content");
+
+    with_temp_home(home.path(), || {
+        let (r1, _) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("keptoldtoken")),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r1.unwrap()["count"], Value::Int(1));
+
+        let root_key =
+            weave_stdlib::file_scan::path_dedup_key(&weave_stdlib::file_scan::clean_path(docs.path()));
+        let key = compute_index_key(&IndexKeyParts {
+            roots: &[root_key],
+            include_raw: "",
+            exclude_raw: "",
+            subfolders: true,
+            respect_gitignore: true,
+            language: StemLanguage::English,
+            max_file_size_bytes: Some(16 * 1024 * 1024),
+        });
+        let meta_path = index_root_under(home.path()).join(&key).join("meta.json");
+        let mtime1 = fs::metadata(&meta_path).unwrap().modified().unwrap();
+
+        // Make the file unreadable while changing its mtime/size so the diff tries to re-read it.
+        #[cfg(windows)]
+        let _guard = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut f = fs::OpenOptions::new().write(true).share_mode(0).open(&target).unwrap();
+            use std::io::Write;
+            let _ = f.write_all(b" extra bytes");
+            f
+        };
+        #[cfg(unix)]
+        let _guard = {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&target).unwrap().permissions();
+            perms.set_mode(0o000);
+            fs::set_permissions(&target, perms).unwrap();
+            target.clone()
+        };
+
+        std::thread::sleep(Duration::from_millis(30));
+        let (r2, d2) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("keptoldtoken")),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let out2 = r2.unwrap();
+        let st2 = status_of(&d2);
+        assert_eq!(out2["count"], Value::Int(1), "previous passage stays searchable");
+        assert!(st2.contains("Kept previous text for 1 unreadable file"), "{st2}");
+        assert!(!st2.contains("Index updated"), "{st2}");
+        let mtime2 = fs::metadata(&meta_path).unwrap().modified().unwrap();
+        assert_eq!(mtime1, mtime2, "unreadable file must not rewrite meta.json");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&_guard).unwrap().permissions();
+            perms.set_mode(0o644);
+            fs::set_permissions(&_guard, perms).unwrap();
+        }
+    });
+}
+
+#[test]
+fn concurrent_dir_lock_protects_manifest_rebuild_and_eviction() {
+    let home = TempDir::new("race-home");
+    let docs = TempDir::new("race-docs");
+    docs.write("seed.txt", "racetoken seed");
+
+    with_temp_home(home.path(), || {
+        // Seed initial index.
+        let (r0, _) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("query", Value::str("racetoken")),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r0.unwrap()["count"], Value::Int(1));
+
+        // 4(a): Two threads add distinct files concurrently; after deleting one,
+        // it must not remain stuck in the index due to a stale manifest write.
+        let fa = docs.write("a.txt", "racetoken alpha");
+        let fb = docs.write("b.txt", "racetoken beta");
+        let folder_str = docs.path().to_string_lossy().to_string();
+        let f1 = folder_str.clone();
+        let f2 = folder_str.clone();
+        let h1 = std::thread::spawn(move || {
+            run(
+                inputs(&[("folder", Value::str(f1)), ("query", Value::str("racetoken"))]),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .0
+            .unwrap()
+        });
+        let h2 = std::thread::spawn(move || {
+            run(
+                inputs(&[("folder", Value::str(f2)), ("query", Value::str("racetoken"))]),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .0
+            .unwrap()
+        });
+        let _ = (h1.join().unwrap(), h2.join().unwrap());
+        let (r_both, _) = run(
+            inputs(&[("folder", Value::str(&folder_str)), ("query", Value::str("racetoken"))]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r_both.unwrap()["count"], Value::Int(3));
+        fs::remove_file(&fa).unwrap();
+        let (r_after_del, _) = run(
+            inputs(&[("folder", Value::str(&folder_str)), ("query", Value::str("alpha"))]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r_after_del.unwrap()["count"], Value::Int(0));
+        let (r_keep, _) = run(
+            inputs(&[("folder", Value::str(&folder_str)), ("query", Value::str("beta"))]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(r_keep.unwrap()["count"], Value::Int(1));
+        assert!(fb.exists());
+    });
+
+    // 4(b): External lock protects an in-progress folder without meta.json from deletion.
+    let home_b = TempDir::new("race-b-home");
+    let docs_b = TempDir::new("race-b-docs");
+    docs_b.write("doc.txt", "buildtoken hello");
+    with_temp_home(home_b.path(), || {
+        let root = index_root_under(home_b.path());
+        let root_key =
+            weave_stdlib::file_scan::path_dedup_key(&weave_stdlib::file_scan::clean_path(docs_b.path()));
+        let key = compute_index_key(&IndexKeyParts {
+            roots: &[root_key],
+            include_raw: "",
+            exclude_raw: "",
+            subfolders: true,
+            respect_gitignore: true,
+            language: StemLanguage::English,
+            max_file_size_bytes: Some(16 * 1024 * 1024),
+        });
+        let idx_dir = root.join(&key);
+        fs::create_dir_all(&idx_dir).unwrap();
+        let sentinel = idx_dir.join("sentinel");
+        fs::write(&sentinel, "in-progress").unwrap();
+        let _lock = try_lock_dir(&root, &key).unwrap().expect("must acquire external lock");
+
+        let (res, _) = run(
+            inputs(&[
+                ("folder", Value::str(docs_b.path().to_string_lossy())),
+                ("query", Value::str("buildtoken")),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(res.is_err(), "must report busy when no committed index exists");
+        assert!(sentinel.exists(), "must never delete a locked folder without meta.json");
+    });
+
+    // 4(c): Eviction skips a sibling index whose external lock is held.
+    let root_c = TempDir::new("evict-lock-root");
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let locked_key = "d".repeat(64);
+    let keep_key = "e".repeat(64);
+    let locked_dir = root_c.path().join(&locked_key);
+    let keep_dir = root_c.path().join(&keep_key);
+    fs::create_dir_all(&locked_dir).unwrap();
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::write(locked_dir.join("blob.bin"), vec![0u8; 4096]).unwrap();
+    fs::write(locked_dir.join("last_used"), now_ms.saturating_sub(300_000).to_string()).unwrap();
+    fs::write(keep_dir.join("blob.bin"), vec![0u8; 4096]).unwrap();
+    fs::write(keep_dir.join("last_used"), now_ms.to_string()).unwrap();
+    let _held = try_lock_dir(root_c.path(), &locked_key).unwrap().expect("must lock old dir");
+    evict_old_indexes(root_c.path(), &keep_dir, 4096);
+    assert!(locked_dir.exists(), "eviction must skip locked index directory");
+}
+
+#[test]
+fn relative_scores_and_both_sources_note_and_formatting() {
+    assert_eq!(format_score(1.0), "1.00");
+    assert_eq!(format_score(0.002512), "0.002512");
+    assert_eq!(format_score(0.62341), "0.6234");
+    assert_eq!(format_score(0.0), "0.00");
+
+    let home = TempDir::new("rel-home");
+    let docs = TempDir::new("rel-docs");
+    docs.write("disk.txt", "reltoken disk");
+    with_temp_home(home.path(), || {
+        let (res, disp) = run(
+            inputs(&[
+                ("folder", Value::str(docs.path().to_string_lossy())),
+                ("documents", Value::list(vec![Value::str("reltoken wire")])),
+                ("query", Value::str("reltoken")),
+            ]),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let out = res.unwrap();
+        let rows = rows_of(&out);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["score"], Value::Float(1.0));
+        let Value::Opaque(o) = &out["results"] else { panic!("expected table") };
+        assert_eq!(o.as_table().unwrap().cell_text(0, 1), "1.00");
+        assert!(
+            status_of(&disp).contains("Folder and documents were ranked separately."),
+            "status: {}",
+            status_of(&disp)
+        );
     });
 }
 
