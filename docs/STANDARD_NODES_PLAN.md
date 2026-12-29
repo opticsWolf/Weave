@@ -1,7 +1,7 @@
 # Standard nodes: clean names, better nodes, sharper linters
 
 **Date:** 2026-12-29
-**Status:** wave 1 starting.
+**Status:** wave 1 running; L1 is merged.
 **Branch:** `standard-nodes`. Nothing here is on `main` until the owner says so.
 **Read with:** [`WEAVE_LINTER_RULEBOOK.md`](WEAVE_LINTER_RULEBOOK.md),
 [`DECLARATIVE_NODES.md`](DECLARATIVE_NODES.md)
@@ -233,6 +233,7 @@ Kinds have no `Node` suffix. A class is what you look for; a group is what you d
 |---|---|---|
 | **N2** | Merge the duplicates; Demo nodes leave Browse Nodes, search still finds them | N1 |
 | **A1** | Math keeps integers exact, up to 64 bits; overflow and division by zero are errors | N1 |
+| **R1** | The nodes WL518 found (about 20) return an error instead of a made-up value | N1 |
 | **C1** | CSV Reader and CSV Writer | N1 |
 | **S1** | Find in Files on ripgrep's libraries | N1 |
 
@@ -242,6 +243,11 @@ simple ones did with their default settings.
 **A1.** Two integers give an integer for add, subtract, multiply, floor divide, modulo,
 minimum, maximum, GCD, LCM, and power with an exponent of zero or more. True divide
 gives a float. An error in any scalar node is an error of the node, not `0.0`.
+
+**R1.** 15 array nodes, both text writers and the WASM Function show "Error: …" and
+return an empty value. So do nodes that call the shared helper in the array crate's
+`math.rs`, which the rule cannot see. They return the error. When no hit is left, WL518
+becomes an error in CI.
 
 **C1.** Reader: finds the encoding (UTF-8, UTF-16, Windows-1252), the separator
 (comma, semicolon, tab, pipe), quoting, header row, decimal comma, dates and column types.
@@ -322,3 +328,9 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | tier 3 | Checks nothing in the built-in node crates, and does not say so | L1 |
 | coordinator | missed problem | – | `PythonArithmeticNode` shows "Error: …" and returns `0.0` | L1 (WL518), A1 |
 | coordinator | missed problem | – | Classes `IO` and `File I/O`, groups `File` and `Files` side by side | L1 (WL151) |
+| L1 | missed problem | WL518 | An error text shown by a shared helper that compute calls | L2 |
+| L1 | false alarm | WL516 | `.lock().unwrap()`: a lock only fails after an earlier panic | L2 |
+| L1 | unclear | WL518 | Shows the raw template, `"Write Error: {}"` | L2 |
+| L1 | unclear | all | One type registered as two kinds is reported under the first kind only | L2 |
+| coordinator | missed problem | tier 3 | `weave-provider` (WASM Function) is not in the CI list | R1 |
+| coordinator | false alarm | WL518 | "Checking error: none so far" (made-up case, no real hit) | L2 |
