@@ -168,6 +168,11 @@ pub(crate) fn thousands(n: usize) -> String {
     out
 }
 
+/// `1 item`, `1,200 items`: a count and its noun, singular for one.
+pub(crate) fn counted(n: usize, noun: &str) -> String {
+    format!("{} {noun}{}", thousands(n), if n == 1 { "" } else { "s" })
+}
+
 fn path_value(p: &PyPath) -> Value {
     Value::str(p.to_string())
 }
@@ -292,7 +297,7 @@ impl Hooks for SaverHooks {
     }
 }
 
-/// `TextFileWriter`: saves on Save Now or, with auto-save on, a
+/// `TextFileWriter`: saves on Save now or, with auto-save on, a
 /// delay after the last change (a cancellable wait: a change while it
 /// waits starts a new run, which waits again). An unchanged save skips
 /// the disk.
@@ -354,7 +359,7 @@ impl Kernel for AdvancedTextSaver {
         let count = text.chars().count();
         *s.state.lock().expect("saver state") = SaverState { last_text: text, last_path: path_str };
         s.just_saved.store(true, Ordering::SeqCst);
-        ctx.display("status", format!("Saved {} chars.", thousands(count)));
+        ctx.display("status", format!("Saved {}.", counted(count, "char")));
         out([("saved_path", path_value(&path))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {

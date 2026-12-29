@@ -126,7 +126,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL159", Severity::Warning, "a checkbox repeats the same words in both label and text"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL161", Severity::Warning, "a status display does not have the label \"Status\""),
-    ("WL162", Severity::Warning, "a control label is in Title Case instead of sentence case"),
+    (
+        "WL162",
+        Severity::Warning,
+        "a control label or checkbox text is in Title Case instead of sentence case",
+    ),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL171", Severity::Warning, "a bundled declaration has no state.signature"),
     ("WL180", Severity::Warning, "an unknown capability"),

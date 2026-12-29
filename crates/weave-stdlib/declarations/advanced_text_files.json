@@ -203,13 +203,13 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,
-    "description": "Save automatically after delay_sec when enabled. Off by default: press Save Now to write.",
+    "description": "Save automatically after delay_sec when enabled. Off by default: press Save now to write.",
     "kind": "bool",
     "label": "",
     "name": "auto_save",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Enable Auto-Save"
+    "text": "Enable auto-save"
    },
    {
     "datatype": "float",
@@ -302,11 +302,11 @@
     "export text"
    ],
    "class": "File",
-   "description": "Writes the text input to a destination path, creating missing folders and overwriting existing files. By default auto_save is off so evaluating alone does not write: press Save Now to write. Turn auto_save on to save after delay_sec when text or path changes.",
+   "description": "Writes the text input to a destination path, creating missing folders and overwriting existing files. By default auto_save is off so evaluating alone does not write: press Save now to write. Turn auto_save on to save after delay_sec when text or path changes.",
    "icon": "file-export",
    "name": "Text File Writer",
    "subclass": "Text",
-   "summary": "Write text to a file on Save Now, or automatically after a delay.",
+   "summary": "Write text to a file on Save now, or automatically after a delay.",
    "supersedes": [],
    "tags": [
     "file",

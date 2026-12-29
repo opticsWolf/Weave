@@ -613,7 +613,7 @@
     "default": 3.0,
     "description": "Maximum absolute Z-score allowed before a value is an outlier.",
     "kind": "float",
-    "label": "Z-Threshold",
+    "label": "Z-threshold",
     "maximum": 100.0,
     "minimum": 0.1,
     "name": "threshold",

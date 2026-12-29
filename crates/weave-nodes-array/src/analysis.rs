@@ -751,9 +751,9 @@ impl<const IQR: bool> OutlierFilter<IQR> {
         let Some(a) = input(inputs, "A")? else { return Ok(None) };
         let axis = filter_axis(&a, get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?)?;
         let (lo, hi) = if IQR {
-            iqr_bounds(&a, axis, get_f64(inputs, "multiplier", "IQR Multiplier", 1.5)?)
+            iqr_bounds(&a, axis, get_f64(inputs, "multiplier", "IQR multiplier", 1.5)?)
         } else {
-            zscore_bounds(&a, axis, get_f64(inputs, "threshold", "Z-Threshold", 3.0)?)
+            zscore_bounds(&a, axis, get_f64(inputs, "threshold", "Z-threshold", 3.0)?)
         };
         let shape = nd::broadcast_shapes(&[&a.shape, &lo.shape])?;
         let ia = nd::broadcast_index(&a.shape, &shape);
@@ -825,7 +825,7 @@ impl NaNHandler {
         } else {
             let mut arr = as_float(&a);
             if strategy == "fixed_scalar" {
-                let fill = get_f64(inputs, "fill_value", "Fill Value", 0.0)?;
+                let fill = get_f64(inputs, "fill_value", "Fill value", 0.0)?;
                 set_where(&mut arr, &mask, |_| fill);
             } else {
                 // `np.where(mask, np.nan, A)`, then its NaN-skipping statistic.
@@ -964,7 +964,7 @@ fn rolling_inputs(inputs: &ValueMap) -> Result<Option<(Nd, usize, usize, String)
     let (a, axis, w) = prepare(
         a,
         get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?,
-        get_i64(inputs, "window", "Window Size", 3)?,
+        get_i64(inputs, "window", "Window size", 3)?,
     )?;
     Ok(Some((a, axis, w, get_str(inputs, "padding", "valid"))))
 }

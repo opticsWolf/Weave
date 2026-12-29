@@ -15,6 +15,7 @@ use crate::{Finding, ends_with, path_text};
 #[derive(Clone, Debug)]
 pub(crate) struct TypeReg {
     pub(crate) name: String,
+    /// The crate, or `crate::Type` for a type that names itself.
     pub(crate) owner: String,
     pub(crate) location: String,
     pub(crate) what: &'static str,
@@ -137,17 +138,37 @@ pub(crate) fn collect_type_regs(
     regs
 }
 
-pub(crate) fn check_duplicate_type_regs(regs: &[TypeReg], plugin: &str) -> Vec<Finding> {
-    let mut seen: HashMap<String, &TypeReg> = HashMap::new();
+/// Which pairs of registrations to compare.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compare {
+    InOneCrate,
+    AcrossCrates,
+}
+
+impl Compare {
+    /// Whether two owners of one name are a collision. In one crate only two
+    /// different types are: a type and the call that registers it belong together.
+    fn collide(self, a: &str, b: &str) -> bool {
+        let split = |owner: &str| owner.split_once("::").map(|(c, t)| (c.to_string(), t.to_string()));
+        let crate_of = |owner: &str| owner.split("::").next().unwrap_or(owner).to_string();
+        match self {
+            Self::InOneCrate => matches!((split(a), split(b)), (Some((_, x)), Some((_, y))) if x != y),
+            Self::AcrossCrates => crate_of(a) != crate_of(b),
+        }
+    }
+}
+
+pub(crate) fn check_duplicate_type_regs(regs: &[TypeReg], compare: Compare, plugin: &str) -> Vec<Finding> {
+    let mut seen: HashMap<String, Vec<&TypeReg>> = HashMap::new();
     let mut out = Vec::new();
     for reg in regs {
         let key = reg.name.trim().to_ascii_lowercase();
         if key.is_empty() {
             continue;
         }
-        if let Some(first) = seen.get(&key) {
-            if first.owner != reg.owner {
-                out.push(Finding {
+        let earlier = seen.entry(key).or_default();
+        if let Some(first) = earlier.iter().find(|e| compare.collide(&e.owner, &reg.owner)) {
+            out.push(Finding {
                     rule: "WL559".into(),
                     severity: "warning".into(),
                     plugin: plugin.into(),
@@ -162,10 +183,8 @@ pub(crate) fn check_duplicate_type_regs(regs: &[TypeReg], plugin: &str) -> Vec<F
                             .into(),
                     ),
                 });
-            }
-        } else {
-            seen.insert(key, reg);
         }
+        earlier.push(reg);
     }
     out
 }

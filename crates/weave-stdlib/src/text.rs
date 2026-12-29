@@ -423,7 +423,7 @@ impl Kernel for JoinText {
             return Err(err(format!("Inputs must be between 0 and {JOIN_MAX_INPUTS}, got {count}.")));
         }
         let sep = text_or(inputs, "separator", "Separator", "")?.unwrap_or("");
-        let skip_empty = bool_setting(inputs, "skip_empty", "Skip Empty", false)?;
+        let skip_empty = bool_setting(inputs, "skip_empty", "Skip empty", false)?;
 
         let mut parts: Vec<String> = Vec::new();
         let mut total_bytes: usize = 0;
@@ -600,13 +600,13 @@ impl Kernel for SplitText {
         let mode = choice_setting(inputs, "mode", "Mode", "separator")?;
         let sep = text_or(inputs, "separator", "Separator", ",")?.unwrap_or("");
         let max_splits_i =
-            py::int_for("Max Splits", &get_or(inputs, "max_splits", Value::Int(0))).map_err(err)?;
+            py::int_for("Max splits", &get_or(inputs, "max_splits", Value::Int(0))).map_err(err)?;
         if max_splits_i < 0 {
-            return Err(err(format!("Max Splits must be 0 or greater, got {max_splits_i}.")));
+            return Err(err(format!("Max splits must be 0 or greater, got {max_splits_i}.")));
         }
         let max_splits = max_splits_i as usize;
-        let trim = bool_setting(inputs, "trim", "Trim Parts", false)?;
-        let drop_empty = bool_setting(inputs, "drop_empty", "Drop Empty", false)?;
+        let trim = bool_setting(inputs, "trim", "Trim parts", false)?;
+        let drop_empty = bool_setting(inputs, "drop_empty", "Drop empty", false)?;
 
         let raw_parts: Vec<&str> = match mode {
             "separator" => {
@@ -735,12 +735,12 @@ fn parse_replace_template<'a>(tpl: &'a str, re: &Regex) -> Result<Vec<ReplacePar
         if next == b'{' {
             let start = i + 2;
             let Some(rel_end) = tpl[start..].find('}') else {
-                return Err(err("Unclosed '${' in Replace With. Use '$$' for a literal '$'."));
+                return Err(err("Unclosed '${' in Replace with. Use '$$' for a literal '$'."));
             };
             let end = start + rel_end;
             let name = &tpl[start..end];
             if name.is_empty() {
-                return Err(err("Empty capture group reference '${}' in Replace With."));
+                return Err(err("Empty capture group reference '${}' in Replace with."));
             }
             if name.bytes().all(|b| b.is_ascii_digit()) {
                 let idx = name.parse::<usize>().map_err(|_| {
@@ -860,13 +860,13 @@ impl Kernel for ReplaceText {
         if find.is_empty() {
             return Err(err("Find cannot be empty."));
         }
-        let Some(replace_with) = text_or(inputs, "replace_with", "Replace With", "")? else {
-            ctx.display("status", "Waiting for Replace With");
+        let Some(replace_with) = text_or(inputs, "replace_with", "Replace with", "")? else {
+            ctx.display("status", "Waiting for Replace with");
             return out([("text", Value::None), ("count", Value::None)]);
         };
-        let use_regex = bool_setting(inputs, "use_regex", "Use Regex", false)?;
-        let match_case = bool_setting(inputs, "match_case", "Match Case", true)?;
-        let replace_all = bool_setting(inputs, "replace_all", "Replace All", true)?;
+        let use_regex = bool_setting(inputs, "use_regex", "Use regex", false)?;
+        let match_case = bool_setting(inputs, "match_case", "Match case", true)?;
+        let replace_all = bool_setting(inputs, "replace_all", "Replace all", true)?;
 
         let mut count: i64 = 0;
         let result = if use_regex {
@@ -952,12 +952,12 @@ impl Kernel for RegexMatch {
             ctx.display("status", "Waiting for Pattern");
             return out([("found", Value::None), ("matches", Value::None), ("groups", Value::None)]);
         }
-        let match_case = bool_setting(inputs, "match_case", "Match Case", true)?;
-        let multi_line = bool_setting(inputs, "multi_line", "Multi-Line", false)?;
-        let dot_newline = bool_setting(inputs, "dot_matches_newline", "Dot Matches Line Breaks", false)?;
-        let limit_i = py::int_for("Match Limit", &get_or(inputs, "limit", Value::Int(1000))).map_err(err)?;
+        let match_case = bool_setting(inputs, "match_case", "Match case", true)?;
+        let multi_line = bool_setting(inputs, "multi_line", "Multi-line", false)?;
+        let dot_newline = bool_setting(inputs, "dot_matches_newline", "Dot matches line breaks", false)?;
+        let limit_i = py::int_for("Match limit", &get_or(inputs, "limit", Value::Int(1000))).map_err(err)?;
         if limit_i < 1 {
-            return Err(err(format!("Match Limit must be at least 1, got {limit_i}.")));
+            return Err(err(format!("Match limit must be at least 1, got {limit_i}.")));
         }
         let limit = limit_i as usize;
 
@@ -1671,7 +1671,7 @@ impl Kernel for TrimText {
         let side = choice_setting(inputs, "side", "Side", "both")?;
         let trim_what = choice_setting(inputs, "trim_what", "Trim", "whitespace")?;
         let chars_str = text_or(inputs, "chars", "Characters", "")?.unwrap_or("");
-        let collapse = bool_setting(inputs, "collapse_whitespace", "Collapse Inner Blank Space", false)?;
+        let collapse = bool_setting(inputs, "collapse_whitespace", "Collapse inner blank space", false)?;
 
         let trimmed: &str = match trim_what {
             "whitespace" => match side {
@@ -1835,12 +1835,12 @@ impl Kernel for NumberToText {
         if !(-1..=100).contains(&decimals) {
             return Err(err(format!("Decimals must be between -1 and 100, got {decimals}.")));
         }
-        let thousands_choice = choice_setting(inputs, "thousands_sep", "Thousands Separator", "none")?;
-        let decimal_choice = choice_setting(inputs, "decimal_sep", "Decimal Sign", "dot")?;
+        let thousands_choice = choice_setting(inputs, "thousands_sep", "Thousands separator", "none")?;
+        let decimal_choice = choice_setting(inputs, "decimal_sep", "Decimal sign", "dot")?;
         let min_width =
-            py::int_for("Minimum Width", &get_or(inputs, "min_width", Value::Int(0))).map_err(err)?;
+            py::int_for("Minimum width", &get_or(inputs, "min_width", Value::Int(0))).map_err(err)?;
         if !(0..=1_000).contains(&min_width) {
-            return Err(err(format!("Minimum Width must be between 0 and 1000, got {min_width}.")));
+            return Err(err(format!("Minimum width must be between 0 and 1000, got {min_width}.")));
         }
 
         let thousands_sep = match thousands_choice {
@@ -1851,7 +1851,7 @@ impl Kernel for NumberToText {
             "apostrophe" => Some('\''),
             other => {
                 return Err(err(format!(
-                    "Unknown Thousands Separator {}. Choose none, comma, dot, space, or apostrophe.",
+                    "Unknown Thousands separator {}. Choose none, comma, dot, space, or apostrophe.",
                     py::short_repr(other)
                 )));
             }
@@ -1861,13 +1861,13 @@ impl Kernel for NumberToText {
             "comma" => ',',
             other => {
                 return Err(err(format!(
-                    "Unknown Decimal Sign {}. Choose dot or comma.",
+                    "Unknown Decimal sign {}. Choose dot or comma.",
                     py::short_repr(other)
                 )));
             }
         };
         if thousands_sep == Some(decimal_sep) {
-            return Err(err(format!("Thousands Separator and Decimal Sign cannot both be '{decimal_sep}'.")));
+            return Err(err(format!("Thousands separator and Decimal sign cannot both be '{decimal_sep}'.")));
         }
 
         let min_w = min_width as usize;
@@ -2147,7 +2147,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
                         && ip.bytes().all(|b| b.is_ascii_digit())
                     {
                         return Err(ParseNumberError::Ambiguous(format!(
-                            "{} is ambiguous because '{sep}' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
+                            "{} is ambiguous because '{sep}' could be a decimal sign or a thousands separator. Set Decimal sign to Dot (.) or Comma (,).",
                             py::short_repr(s)
                         )));
                     }
@@ -2160,7 +2160,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         }
         other => {
             return Err(ParseNumberError::Invalid(format!(
-                "Unknown Decimal Sign {}. Choose auto, dot, or comma.",
+                "Unknown Decimal sign {}. Choose auto, dot, or comma.",
                 py::short_repr(other)
             )));
         }
@@ -2252,11 +2252,11 @@ impl Kernel for TextToNumber {
             ctx.display("status", "Waiting for Text");
             return out([("number", Value::None)]);
         };
-        let decimal_mode = choice_setting(inputs, "decimal_sep", "Decimal Sign", "auto")?;
-        let on_error = choice_setting(inputs, "on_error", "If Not a Number", "error")?;
+        let decimal_mode = choice_setting(inputs, "decimal_sep", "Decimal sign", "auto")?;
+        let on_error = choice_setting(inputs, "on_error", "If not a number", "error")?;
         if !matches!(on_error, "error" | "none") {
             return Err(err(format!(
-                "Unknown If Not a Number mode {}. Choose error or none.",
+                "Unknown If not a number mode {}. Choose error or none.",
                 py::short_repr(on_error)
             )));
         }

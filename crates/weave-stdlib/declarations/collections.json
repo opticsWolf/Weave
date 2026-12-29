@@ -1953,7 +1953,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "Optional destination JSON file path. Only written when Save Now is pressed.",
+    "description": "Optional destination JSON file path. Only written when Save now is pressed.",
     "filters": [
      "*.json"
     ],
@@ -2104,11 +2104,11 @@
     "stringify"
    ],
    "class": "Dictionary",
-   "description": "Formats values as strict JSON text (arrays as nested lists, tables as lists of row objects). NaN, infinity, bytes, complex numbers, and unsupported values return an error naming the exact location. Writes to File only when Save Now is pressed, using a temporary file beside the target moved into place.",
+   "description": "Formats values as strict JSON text (arrays as nested lists, tables as lists of row objects). NaN, infinity, bytes, complex numbers, and unsupported values return an error naming the exact location. Writes to File only when Save now is pressed, using a temporary file beside the target moved into place.",
    "icon": "file-export",
    "name": "Write JSON",
    "subclass": "JSON",
-   "summary": "Format data as JSON text and save to a file on Save Now.",
+   "summary": "Format data as JSON text and save to a file on Save now.",
    "supersedes": [],
    "tags": [
     "json",
@@ -2133,7 +2133,7 @@
      "type": "any"
     },
     {
-     "description": "Optional destination path; written only when Save Now is pressed.",
+     "description": "Optional destination path; written only when Save now is pressed.",
      "fallback": "control:filepath",
      "name": "filepath",
      "required": false,
@@ -2148,7 +2148,7 @@
      "type": "string"
     },
     {
-     "description": "Path written when Save Now was pressed; otherwise empty.",
+     "description": "Path written when Save now was pressed; otherwise empty.",
      "name": "saved_path",
      "streams": false,
      "type": "filepath"

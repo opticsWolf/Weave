@@ -686,11 +686,28 @@ impl<'a> SourceScan<'a> {
     }
 }
 
+/// Findings and node count of one crate before allow comments are applied,
+/// so a comment also covers what is only found by comparing crates.
+struct RawReport {
+    nodes: usize,
+    findings: Vec<Finding>,
+    sources: Vec<(String, String)>,
+    regs: Vec<type_check::TypeReg>,
+}
+
+impl RawReport {
+    fn finish(self, plugin: &str) -> CrateReport {
+        let (findings, allowed) = allow::apply_allows(&self.sources, self.findings, plugin);
+        CrateReport { nodes: self.nodes, allowed, findings }
+    }
+}
+
 fn scan_parsed_files(
     files: &[(String, Vec<String>, syn::File)],
-    file_sources: &[(String, String)],
+    crate_label: &str,
+    dir: Option<&Path>,
     opts: &Options,
-) -> CrateReport {
+) -> RawReport {
     let plugin = opts.plugin.as_str();
     let index = FnIndex::build(files);
     // Collect kinds across the whole crate so cross-module registrations
@@ -842,16 +859,17 @@ fn scan_parsed_files(
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
         style::check_dead_code_attrs(file, path, plugin, &mut out);
     }
-    let regs = type_check::collect_type_regs(if plugin.is_empty() { "crate" } else { plugin }, files);
+    let regs = type_check::collect_type_regs(crate_label, files);
     let mut out = dedup_shared_findings(out);
-    out.extend(type_check::check_duplicate_type_regs(&regs, plugin));
+    out.extend(type_check::check_duplicate_type_regs(&regs, type_check::Compare::InOneCrate, plugin));
+    type_check::check_second_table_type(crate_label, files, plugin, &mut out);
+    style::check_control_label_mismatches(dir, files, plugin, &mut out);
     let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
         registered.len() + unregistered_nodes.len()
     } else {
         unregistered_hooks.len()
     };
-    let (findings, allowed) = allow::apply_allows(file_sources, out, plugin);
-    CrateReport { nodes, allowed, findings }
+    RawReport { nodes, findings: out, sources: Vec::new(), regs }
 }
 
 fn dedup_shared_findings(findings: Vec<Finding>) -> Vec<Finding> {
@@ -915,9 +933,8 @@ pub fn lint_source_report_with(source: &str, path: &str, opts: &Options) -> Crat
     };
     let files = vec![(path.to_string(), Vec::new(), file)];
     let file_sources = vec![(path.to_string(), source.to_string())];
-    let mut report = scan_parsed_files(&files, &file_sources, opts);
-    style::check_control_label_mismatches(None, &files, &opts.plugin, &mut report.findings);
-    report
+    let raw = scan_parsed_files(&files, "crate", None, opts);
+    RawReport { sources: file_sources, ..raw }.finish(&opts.plugin)
 }
 
 /// Tier-3 findings and node count for the Rust *source* of one file.
@@ -970,14 +987,10 @@ pub fn sources(dir: &Path) -> Vec<PathBuf> {
 /// the node count, allowed count, and findings (including `WL509` when no node was found).
 pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
     let label = type_check::crate_label(dir);
-    lint_crate_report_inner(dir, &label, opts).0
+    lint_crate_raw(dir, &label, opts).finish(&opts.plugin)
 }
 
-fn lint_crate_report_inner(
-    dir: &Path,
-    crate_label: &str,
-    opts: &Options,
-) -> (CrateReport, Vec<type_check::TypeReg>) {
+fn lint_crate_raw(dir: &Path, crate_label: &str, opts: &Options) -> RawReport {
     let plugin = opts.plugin.as_str();
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let mut parsed: Vec<(String, Vec<String>, syn::File)> = Vec::new();
@@ -1005,10 +1018,8 @@ fn lint_crate_report_inner(
             }
         }
     }
-    let regs = type_check::collect_type_regs(crate_label, &parsed);
-    let mut report = scan_parsed_files(&parsed, &file_sources, opts);
-    type_check::check_second_table_type(crate_label, &parsed, plugin, &mut report.findings);
-    style::check_control_label_mismatches(Some(dir), &parsed, plugin, &mut report.findings);
+    let mut report = scan_parsed_files(&parsed, crate_label, Some(dir), opts);
+    report.sources = file_sources;
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
         let loc = dir.display().to_string();
@@ -1029,26 +1040,23 @@ fn lint_crate_report_inner(
             ),
         });
     }
-    (report, regs)
+    report
 }
 
 /// Weave's rules over every file of every crate directory in *dirs*, combining
 /// their node counts, allowed counts, and findings into one report.
 pub fn lint_crates_report_with(dirs: &[PathBuf], opts: &Options) -> CrateReport {
-    let mut total = CrateReport { nodes: 0, allowed: 0, findings: Vec::new() };
-    let mut all_regs = Vec::new();
+    let mut total = RawReport { nodes: 0, findings: Vec::new(), sources: Vec::new(), regs: Vec::new() };
     for dir in dirs {
-        let label = type_check::crate_label(dir);
-        let (report, regs) = lint_crate_report_inner(dir, &label, opts);
-        total.nodes += report.nodes;
-        total.allowed += report.allowed;
-        total.findings.extend(report.findings);
-        all_regs.extend(regs);
+        let raw = lint_crate_raw(dir, &type_check::crate_label(dir), opts);
+        total.nodes += raw.nodes;
+        total.findings.extend(raw.findings);
+        total.sources.extend(raw.sources);
+        total.regs.extend(raw.regs);
     }
-    if dirs.len() > 1 {
-        total.findings.extend(type_check::check_duplicate_type_regs(&all_regs, &opts.plugin));
-    }
-    total
+    let across = type_check::Compare::AcrossCrates;
+    total.findings.extend(type_check::check_duplicate_type_regs(&total.regs, across, &opts.plugin));
+    total.finish(&opts.plugin)
 }
 
 /// Weave's rules over every file of the crate at *dir*, returning both the
@@ -2449,11 +2457,43 @@ impl Kernel for TableB {
 "#,
         )
         .unwrap();
-        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
-        let _ = std::fs::remove_dir_all(&base);
+        let report = lint_crates_report_with(&[dir_a.clone(), dir_b.clone()], &Options::default());
         let hits: Vec<_> = report.findings.iter().filter(|f| f.rule == "WL559").collect();
         assert_eq!(hits.len(), 1, "{report:#?}");
         assert!(hits[0].message.contains("crate_a::TableA"), "{hits:?}");
+
+        // An allow comment covers it, although one crate alone has no duplicate.
+        let file = dir_b.join("src/lib.rs");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let fn_line = "    fn type_name";
+        let allowed = text.replace(
+            fn_line,
+            &format!(
+                "    // weave-lint: allow(WL558) test{nl}    // weave-lint: allow(WL559) test{nl}{fn_line}",
+                nl = '\n'
+            ),
+        );
+        std::fs::write(&file, allowed).unwrap();
+        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(report.findings.iter().all(|f| f.rule != "WL559"), "{report:#?}");
+        assert!(!report.findings.iter().any(|f| f.message.contains("unused allow(WL559)")), "{report:#?}");
+    }
+
+    #[test]
+    fn wl559_lets_a_crate_register_its_own_type() {
+        let src = r#"
+pub struct Graph;
+impl Opaque for Graph {
+    fn type_name(&self) -> String { "okf_graph".into() }
+}
+pub fn setup(r: &mut TypeRegistry) {
+    r.register_declared("okf_graph", None, TypeMeta::default());
+}
+"#;
+        assert!(lint_source(src, "own.rs", "").iter().all(|f| f.rule != "WL559"));
+        let twice = src.replace("pub fn setup", "pub struct Other;\nimpl Opaque for Other {\n    fn type_name(&self) -> String { \"okf_graph\".into() }\n}\npub fn setup");
+        assert_eq!(lint_source(&twice, "own.rs", "").iter().filter(|f| f.rule == "WL559").count(), 1);
     }
 
     #[test]

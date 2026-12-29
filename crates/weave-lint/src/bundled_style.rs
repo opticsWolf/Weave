@@ -389,79 +389,58 @@ pub(crate) fn check_status_label(decl: &Declaration, opts: &Options, out: &mut V
     }
 }
 
-const TITLE_STOPWORDS: &[&str] = &[
-    "a", "an", "the", "of", "to", "in", "on", "at", "for", "by", "and", "or", "as", "vs", "vs.", "with",
-    "from", "per", "is",
+/// Words that keep their capitals inside a sentence.
+const PROPER_WORDS: &[&str] = &[
+    "NaN", "NaNs", "Inf", "Hz", "kHz", "MHz", "GHz", "dB", "Pa", "English", "Excel", "Unicode", "Markdown",
+    "Windows",
 ];
 
-fn is_acronym_or_special(word: &str) -> bool {
-    let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-    if trimmed.len() <= 1 {
-        return true;
-    }
-    if trimmed.chars().all(|c| !c.is_ascii_lowercase()) {
-        return true;
-    }
-    matches!(trimmed, "NaN" | "Inf" | "p-Value")
+/// Whether *word* is written with a capital first letter only for style
+/// (`Size` in "Window Size"), not as an acronym, a unit or a proper name.
+fn is_title_word(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let mut chars = word.chars();
+    chars.next().is_some_and(char::is_uppercase)
+        && chars.next().is_some_and(char::is_lowercase)
+        && !PROPER_WORDS.contains(&word)
 }
 
-fn is_title_case_label(label: &str) -> bool {
-    let words: Vec<&str> = label.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
-    if words.len() < 2 {
-        return false;
-    }
-    let rest: Vec<&str> = words[1..]
-        .iter()
-        .copied()
-        .filter(|w| {
-            let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '.');
-            !clean.is_empty()
-                && !TITLE_STOPWORDS.contains(&clean.to_ascii_lowercase().as_str())
-                && clean.chars().next().is_some_and(char::is_alphabetic)
-                && !is_acronym_or_special(clean)
-        })
-        .collect();
-    !rest.is_empty()
-        && rest.iter().all(|w| {
-            w.trim_matches(|c: char| !c.is_alphanumeric())
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_uppercase())
-        })
-}
-
-fn to_sentence_case_hint(label: &str) -> String {
-    let parts: Vec<&str> = label.split_whitespace().collect();
-    let mut out = Vec::with_capacity(parts.len());
-    for (idx, part) in parts.iter().enumerate() {
-        if idx == 0 || is_acronym_or_special(part) {
-            out.push((*part).to_string());
+/// *label* in sentence case: the first word stays, later title words lose
+/// their capital. Equal to *label* when there is nothing to change.
+fn sentence_case(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut first = true;
+    for part in label.split_inclusive([' ', '-', '/']) {
+        if !first && is_title_word(part) {
+            out.push_str(&part.to_lowercase());
         } else {
-            out.push(part.to_lowercase());
+            out.push_str(part);
         }
+        first &= !part.chars().any(char::is_alphabetic);
     }
-    out.join(" ")
+    out
 }
 
-/// WL162: control labels should use sentence case (the majority across bundled
-/// nodes: 68 sentence case vs 55 Title Case).
+/// WL162: control labels and checkbox texts use sentence case.
 pub(crate) fn check_label_casing(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     for (i, c) in decl.controls.iter().enumerate() {
-        let Some(label) = c.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        if is_title_case_label(label) {
-            let name = c.name.as_deref().unwrap_or(c.kind.as_str());
-            let suggestion = to_sentence_case_hint(label);
-            push(
-                out,
-                decl,
-                opts,
-                "WL162",
-                format!("controls[{i}] ({name}).label"),
-                format!("control label {label:?} is in Title Case instead of sentence case"),
-                format!("use sentence case, such as {suggestion:?}"),
-            );
+        for (field, text) in [("label", c.label.as_deref()), ("text", c.text.as_deref())] {
+            let Some(text) = text.map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let suggestion = sentence_case(text);
+            if suggestion != text {
+                let name = c.name.as_deref().unwrap_or(c.kind.as_str());
+                push(
+                    out,
+                    decl,
+                    opts,
+                    "WL162",
+                    format!("controls[{i}] ({name}).{field}"),
+                    format!("control {field} {text:?} is in Title Case instead of sentence case"),
+                    format!("use sentence case, such as {suggestion:?}"),
+                );
+            }
         }
     }
 }
@@ -510,6 +489,31 @@ mod tests {
         };
         d.state.signature = d.signature();
         d
+    }
+
+    #[test]
+    fn sentence_case_keeps_acronyms_units_and_the_first_word() {
+        for (text, want) in [
+            ("Window Size", "Window size"),
+            ("Replace With", "Replace with"),
+            ("Base Phase (rad)", "Base phase (rad)"),
+            ("N Samples (Cols)", "N samples (cols)"),
+            ("Phase Shift/Row (rad)", "Phase shift/row (rad)"),
+            ("Enable Auto-Save", "Enable auto-save"),
+        ] {
+            assert_eq!(sentence_case(text), want);
+        }
+        for text in [
+            "Freq (Hz)",
+            "Ignore NaNs",
+            "IQR multiplier",
+            "Use CSV",
+            "Escape non-English characters",
+            "Dim 1 (X)",
+            "Status",
+        ] {
+            assert_eq!(sentence_case(text), text);
+        }
     }
 
     #[test]

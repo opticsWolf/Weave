@@ -155,7 +155,7 @@ fn text_files_save_and_load_as_v6() {
     assert_eq!(o["saved_path"], Value::str(&file_s));
     assert_eq!(ctx.displays().last().unwrap().1, Value::str("Saved 3 chars."));
 
-    // Pressing Save Now again overwrites even when text and path did not change.
+    // Pressing Save now again overwrites even when text and path did not change.
     std::fs::write(&file, "modified externally").unwrap();
     hooks.on_action("btn_save", &mut ui).unwrap();
     let mut ctx2 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);

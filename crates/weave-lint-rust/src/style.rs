@@ -653,12 +653,148 @@ impl<'ast> Visit<'ast> for LabelMismatchVisitor<'_> {
     }
 }
 
+/// The names a user sees in a crate's declarations.
+#[derive(Default)]
+struct ShownNames {
+    /// Labels and checkbox texts of two or more words.
+    labels: Vec<String>,
+    /// Every shown name, so another control's or node's name is never a slip.
+    all: HashSet<String>,
+}
+
+fn collect_shown_names(dir: &std::path::Path) -> ShownNames {
+    fn walk(v: &serde_json::Value, key: &str, names: &mut ShownNames) {
+        match v {
+            serde_json::Value::Object(map) => map.iter().for_each(|(k, v)| walk(v, k, names)),
+            serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, key, names)),
+            serde_json::Value::String(s) if matches!(key, "label" | "text" | "name") => {
+                let s = s.trim();
+                names.all.insert(s.to_string());
+                if key != "name" && s.contains(' ') {
+                    names.labels.push(s.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut names = ShownNames::default();
+    let Ok(entries) = std::fs::read_dir(dir.join("declarations")) else { return names };
+    for path in entries.flatten().map(|e| e.path()) {
+        // Only declarations: test samples hold many other texts.
+        if path.extension().is_none_or(|e| e != "json") || path.file_stem().is_some_and(|s| s == "samples") {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            let decls = value.as_array().cloned().unwrap_or_else(|| vec![value]);
+            for d in &decls {
+                if let Some(name) = d.pointer("/meta/name") {
+                    walk(name, "name", &mut names);
+                }
+                if let Some(controls) = d.get("controls") {
+                    walk(controls, "", &mut names);
+                }
+            }
+        }
+    }
+    names.labels.sort();
+    names.labels.dedup();
+    names
+}
+
+/// A label of *names* that *text* writes with other capitals ("Sample Rate"
+/// for "Sample rate"), as `(written, label)`. All small letters are prose.
+fn miscased_label(text: &str, names: &ShownNames) -> Option<(String, String)> {
+    let lower = text.to_ascii_lowercase();
+    for label in &names.labels {
+        let needle = label.to_ascii_lowercase();
+        for (at, _) in lower.match_indices(&needle) {
+            let end = at + needle.len();
+            let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+            let written = &text[at..end];
+            if !edge(lower[..at].chars().next_back()) || !edge(lower[end..].chars().next()) {
+                continue;
+            }
+            let rest = |s: &str| s.split_once(' ').map(|(_, r)| r.to_string()).unwrap_or_default();
+            let (ours, theirs) = (rest(written), rest(label));
+            if ours != theirs && ours.contains(char::is_uppercase) && !names.all.contains(written) {
+                return Some((written.to_string(), label.clone()));
+            }
+        }
+    }
+    None
+}
+
+struct CaseVisitor<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    names: &'a ShownNames,
+    out: Vec<Finding>,
+}
+
+impl CaseVisitor<'_> {
+    fn check(&mut self, lit: &syn::LitStr) {
+        if let Some((written, label)) = miscased_label(&lit.value(), self.names) {
+            push_finding(
+                &mut self.out,
+                Site { plugin: self.plugin, file: self.file, kind: None, span: lit.span() },
+                "WL557",
+                format!("text writes the control label {label:?} as {written:?}"),
+                &format!("write {label:?} so the text matches the control label"),
+            );
+        }
+    }
+
+    fn check_tokens(&mut self, tokens: proc_macro2::TokenStream) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Group(g) => self.check_tokens(g.stream()),
+                proc_macro2::TokenTree::Literal(l) => {
+                    if let Ok(lit) = syn::parse_str::<syn::LitStr>(&l.to_string()) {
+                        self.check(&syn::LitStr::new(&lit.value(), l.span()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for CaseVisitor<'_> {
+    fn visit_attribute(&mut self, _: &'ast syn::Attribute) {}
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if !is_cfg_test(&m.attrs) {
+            syn::visit::visit_item_mod(self, m);
+        }
+    }
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        if !is_cfg_test(&f.attrs) {
+            syn::visit::visit_item_fn(self, f);
+        }
+    }
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        self.check_tokens(m.tokens.clone());
+    }
+    fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
+        self.check(lit);
+    }
+}
+
 pub(crate) fn check_control_label_mismatches(
     dir: Option<&std::path::Path>,
     files: &[(String, Vec<String>, syn::File)],
     plugin: &str,
     out: &mut Vec<Finding>,
 ) {
+    let names = dir.map(collect_shown_names).unwrap_or_default();
+    if !names.labels.is_empty() {
+        for (path, _, file) in files {
+            let mut v = CaseVisitor { plugin, file: path, names: &names, out: Vec::new() };
+            v.visit_file(file);
+            out.extend(v.out);
+        }
+    }
     let (mut exact, mut indexed) = match dir {
         Some(d) => collect_decl_labels(d),
         None => (HashSet::new(), Vec::new()),
@@ -683,5 +819,30 @@ pub(crate) fn check_control_label_mismatches(
         };
         v.visit_file(file);
         out.extend(v.out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wl557_sees_a_label_written_with_other_capitals() {
+        let names = ShownNames {
+            labels: vec!["Sample rate".into(), "Freq (Hz)".into(), "Sort list".into()],
+            all: ["Sample rate", "Freq (Hz)", "Sort list", "Sort List"].map(String::from).into(),
+        };
+        let slip = miscased_label("Sample Rate must be positive.", &names);
+        assert_eq!(slip, Some(("Sample Rate".into(), "Sample rate".into())));
+        for fine in [
+            "Sample rate must be positive.",
+            "the sample rate is unknown",
+            "Freq (Hz) must be positive.",
+            // The name of a node, not the label.
+            "Sort List needs a list.",
+            "Resample Rates",
+        ] {
+            assert_eq!(miscased_label(fine, &names), None, "{fine}");
+        }
     }
 }

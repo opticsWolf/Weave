@@ -243,7 +243,9 @@ fn fields_from_schema(schema: &Schema) -> Option<Fields> {
 
 /// Exclusive OS advisory lock on `<root>/<key>.lock` (outside `<root>/<key>/`).
 /// Released automatically when dropped or if the holding process exits.
-pub struct DirLock(#[allow(dead_code)] fs::File);
+pub struct DirLock {
+    _file: fs::File,
+}
 
 fn lock_file_path(root: &Path, key: &str) -> PathBuf {
     root.join(format!("{key}.lock"))
@@ -263,7 +265,7 @@ pub fn try_lock_dir(root: &Path, key: &str) -> Result<Option<DirLock>, KernelErr
         .open(&path)
         .map_err(|e| KernelError::new(format!("Could not open search index lock: {e}")))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(DirLock(file))),
+        Ok(()) => Ok(Some(DirLock { _file: file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(KernelError::new(format!("Could not lock search index: {e}"))),
     }

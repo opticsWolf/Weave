@@ -46,7 +46,7 @@ pub fn clamp_dims(v: &Value) -> usize {
 
 /// Extra series count for `LineChart`, held to `0..=7`.
 pub fn clamp_extra_series(v: &Value) -> usize {
-    weave_stdlib::py::int_for("Extra Series", v).map(|n| n.clamp(0, MAX_EXTRA_SERIES)).unwrap_or(0) as usize
+    weave_stdlib::py::int_for("Extra series", v).map(|n| n.clamp(0, MAX_EXTRA_SERIES)).unwrap_or(0) as usize
 }
 
 /// `np.ndim(A)` held to at least 1, 1 when it cannot be read.

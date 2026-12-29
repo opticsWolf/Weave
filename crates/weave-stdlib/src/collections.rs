@@ -34,7 +34,7 @@
 //!   and reports duplicate keys in the status.
 //! - [`WriteJson`] formats any JSON-compatible value (including arrays as
 //!   nested lists and tables via `Opaque::as_table` as lists of row objects)
-//!   and writes to a file only on **Save Now** via [`write_atomic`].
+//!   and writes to a file only on **Save now** via [`write_atomic`].
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -56,7 +56,7 @@ use crate::compare::{
     Num, TWO_POW_63, cmp_num, is_empty_value, is_missing, unwrap_native,
     value_type_phrase as type_with_article_for_error, values_equal, values_order,
 };
-use crate::text_files::{os_error, thousands, write_atomic};
+use crate::text_files::{counted, os_error, thousands, write_atomic};
 use crate::{declaration, dynamic_entry, entry, get, get_or, out, py, shape};
 
 /// Maximum nesting depth allowed when parsing or writing JSON.
@@ -923,9 +923,9 @@ impl Kernel for SortList {
             notes.push(format!("{} missing '{sort_by_label}' last", thousands(missing_keys.len())));
         }
         let status = if notes.is_empty() {
-            format!("Sorted {} items", thousands(sorted.len()))
+            format!("Sorted {}", counted(sorted.len(), "item"))
         } else {
-            format!("Sorted {} items ({})", thousands(sorted.len()), notes.join(", "))
+            format!("Sorted {} ({})", counted(sorted.len(), "item"), notes.join(", "))
         };
         ctx.display("status", status);
         out([("list", Value::list(sorted))])
@@ -1152,7 +1152,7 @@ impl Kernel for ReverseList {
             }
             rev.push(item.clone());
         }
-        ctx.display("status", format!("Reversed {} items", thousands(rev.len())));
+        ctx.display("status", format!("Reversed {}", counted(rev.len(), "item")));
         out([("list", Value::list(rev))])
     }
 }
@@ -1246,7 +1246,10 @@ impl Kernel for JoinLists {
             return out([("list", Value::None)]);
         }
 
-        ctx.display("status", format!("Joined {} lists ({} items)", used, thousands(combined.len())));
+        ctx.display(
+            "status",
+            format!("Joined {} ({})", counted(used, "list"), counted(combined.len(), "item")),
+        );
         out([("list", Value::list(combined))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -1403,7 +1406,7 @@ impl Kernel for UniqueItems {
         let count_values: Vec<Value> = counts.into_iter().map(Value::Int).collect();
         ctx.display(
             "status",
-            format!("{} unique from {} items", thousands(kept.len()), thousands(items.len())),
+            format!("{} unique from {}", thousands(kept.len()), counted(items.len(), "item")),
         );
         out([("list", Value::list(kept)), ("counts", Value::list(count_values))])
     }
@@ -1493,8 +1496,8 @@ impl Kernel for MakeDictionary {
             };
             if ks.len() != vs.len() {
                 return Err(err(format!(
-                    "Keys has {} items, but Values has {}. They must have the same length.",
-                    thousands(ks.len()),
+                    "Keys has {}, but Values has {}. They must have the same length.",
+                    counted(ks.len(), "item"),
                     thousands(vs.len())
                 )));
             }
@@ -2554,7 +2557,7 @@ impl Hooks for WriteJsonHooks {
     }
 }
 
-/// `WriteJson` ("Write JSON"): serialize data to JSON text and write to file only on Save Now.
+/// `WriteJson` ("Write JSON"): serialize data to JSON text and write to file only on Save now.
 #[derive(Default)]
 pub struct WriteJson(Arc<WriteJsonState>);
 impl Kernel for WriteJson {
@@ -2590,9 +2593,9 @@ impl Kernel for WriteJson {
         let prev = self.0.last_saved_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if !intent {
             let status = if path_str.is_empty() {
-                format!("Formatted {} chars", thousands(text.chars().count()))
+                format!("Formatted {}", counted(text.chars().count(), "char"))
             } else {
-                format!("Formatted {} chars (press Save Now to write file)", thousands(text.chars().count()))
+                format!("Formatted {} (press Save now to write file)", counted(text.chars().count(), "char"))
             };
             let saved = if prev.is_empty() { Value::None } else { Value::str(prev) };
             ctx.display("status", status);
@@ -2612,7 +2615,7 @@ impl Kernel for WriteJson {
         .map_err(err)?;
 
         *self.0.last_saved_path.lock().unwrap_or_else(|e| e.into_inner()) = path_str.clone();
-        ctx.display("status", format!("Saved {} chars to file", thousands(text.chars().count())));
+        ctx.display("status", format!("Saved {} to file", counted(text.chars().count(), "char")));
         out([("text", Value::str(text)), ("saved_path", Value::str(path_str))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {

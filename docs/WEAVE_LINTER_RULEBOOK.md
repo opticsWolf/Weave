@@ -908,10 +908,10 @@ skipping `#[cfg(test)]`).
   - Bad: `{"kind": "display", "name": "status", "label": "Info"}`
   - Good: `{"kind": "display", "name": "status", "label": "Status"}`
 
-#### WL162 — Control label in Title Case instead of sentence case
+#### WL162 — Control label or checkbox text in Title Case instead of sentence case
 - **Severity:** Warning
-- **Trigger:** A multi-word control label capitalizes every non-stopword, non-acronym word after the first
-- **Fix:** Use sentence case (the majority across bundled nodes: 68 sentence case vs 55 Title Case)
+- **Trigger:** A control's `label` or `text` capitalizes a word after the first that is not an acronym, a unit (`Hz`) or `NaN`
+- **Fix:** Use sentence case, and write error texts and descriptions the same way (`WL557`)
 - **Why:** Keeps control labels visually consistent across nodes
 - **Requires:** `--classes <file>`. Off for plugins
 - **Example:**
@@ -1070,7 +1070,7 @@ skipping `#[cfg(test)]`).
 
 #### WL557 — Error text names a control differently from its label
 - **Severity:** Warning
-- **Trigger:** An error string uses a flipped/shortened form (such as `"Stop 0"` or `"Stop {d}"`) of a 3-word indexed control label (`"Dim 0 Stop"` or `"Dim {d} Stop"`) found in the crate's declarations or `format!` labels
+- **Trigger:** An error string uses a flipped/shortened form (such as `"Stop 0"` or `"Stop {d}"`) of a 3-word indexed control label (`"Dim 0 Stop"` or `"Dim {d} Stop"`) found in the crate's declarations or `format!` labels, or any text in the source writes a declared label with other capitals (`"Sample Rate"` for `"Sample rate"`)
 - **Fix:** Use the exact control label text in the error message
 - **Why:** Users look for the control name reported by the error
 - **Example:**
@@ -1088,7 +1088,7 @@ skipping `#[cfg(test)]`).
 
 #### WL559 — Duplicate type registration across types or crates
 - **Severity:** Warning
-- **Trigger:** Two different types or crates checked by `weave-lint-rust` register the same case-insensitive name via `Opaque::type_name`, `TypeRegistry::register`, or `TypeRegistry::register_declared`
+- **Trigger:** Two different types, or two crates checked in one run of `weave-lint-rust`, register the same case-insensitive name via `Opaque::type_name`, `TypeRegistry::register`, or `TypeRegistry::register_declared`
 - **Fix:** Use a distinct type name or reuse the existing shared type
 - **Why:** Two types sharing one name connect on the canvas and then refuse each other's values at runtime
 - **Example:**
