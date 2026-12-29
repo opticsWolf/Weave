@@ -420,8 +420,8 @@ enum PortWire {
 
 /// A port's label beside its node: `name (type)`, as the canvas measures the
 /// room it keeps for one (`weave_view::geometry::labels_least_width`).
-fn port_label(name: &str, datatype: &str) -> String {
-    weave_view::geometry::port_label(name, datatype)
+fn port_label(name: &str, type_label: &str) -> String {
+    weave_view::geometry::port_label(name, type_label)
 }
 
 /// A port's disc, *d* px across, brighter while the pointer is on the port
@@ -450,7 +450,7 @@ pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> Strin
     let head = if output { "Outputs" } else { "Inputs" };
     let lines: Vec<String> = ports
         .iter()
-        .map(|p| format!("{} {}", if p.connected { "●" } else { "○" }, port_label(&p.name, &p.datatype)))
+        .map(|p| format!("{} {}", if p.connected { "●" } else { "○" }, port_label(&p.name, &p.type_label)))
         .collect();
     format!("{head}\n{}", lines.join("\n"))
 }
@@ -528,7 +528,7 @@ impl CanvasRenderer<'_> {
             ports
                 .iter()
                 .map(|p| {
-                    text_width(self.style, &port_label(&p.name, &p.datatype), size, p.connected, window)
+                    text_width(self.style, &port_label(&p.name, &p.type_label), size, p.connected, window)
                         + inset
                 })
                 .fold(0.0f32, f32::max)
@@ -1151,7 +1151,7 @@ impl CanvasRenderer<'_> {
             .text_ellipsis()
             .when(room.is_some(), |d| d.w_full())
             .when(spot.output, |d| d.text_right())
-            .child(SharedString::from(port_label(&p.name, &p.datatype)));
+            .child(SharedString::from(port_label(&p.name, &p.type_label)));
         let side = if spot.output { "out" } else { "in" };
         let label = div()
             .id(SharedString::from(format!("label:{}:{side}:{}", spot.node, spot.name)))
@@ -1198,7 +1198,7 @@ impl CanvasRenderer<'_> {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().find(|p| p.name == spot.name)
         });
-        let head = port.map_or_else(|| spot.name.clone(), |p| port_label(&p.name, &p.datatype));
+        let head = port.map_or_else(|| spot.name.clone(), |p| port_label(&p.name, &p.type_label));
         match self.canvas.port_description(&spot.node, &spot.name, spot.output) {
             Some(said) => format!("{head}\n{said}"),
             None => head,

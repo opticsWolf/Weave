@@ -177,7 +177,12 @@ mod tests {
     use crate::graph::{GraphModel, NodeView, PortView, WireView};
 
     fn node(uid: &str, x: f64, y: f64) -> NodeView {
-        let port = |n: &str| PortView { name: n.into(), datatype: "any".into(), connected: false };
+        let port = |n: &str| PortView {
+            name: n.into(),
+            datatype: "any".into(),
+            type_label: "Any".into(),
+            connected: false,
+        };
         let mut n =
             NodeView::from_json(&serde_json::json!({"uid": uid, "kind": "K", "title": uid, "pos": [x, y]}));
         n.inputs = vec![port("in")];

@@ -573,13 +573,9 @@ pub const HEADER_ACTIONS_ROOM: f64 = 96.0;
 pub const PORT_LABEL_MAX_WIDTH: f64 = 360.0;
 
 /// A port's label as a shell draws it beside its node: `name (type)`, or just
-/// `name` for a generic port.
-pub fn port_label(name: &str, datatype: &str) -> String {
-    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
-        name.to_string()
-    } else {
-        format!("{name} ({datatype})")
-    }
+/// `name` when *type_label* is empty.
+pub fn port_label(name: &str, type_label: &str) -> String {
+    if type_label.is_empty() { name.to_string() } else { format!("{name} ({type_label})") }
 }
 
 /// The least width a node needs to show its own labels when a caption
@@ -593,7 +589,7 @@ pub fn labels_least_width(node: &NodeView, ch: f64) -> f64 {
         return 0.0;
     }
     let chars = |ports: &[crate::graph::PortView]| {
-        ports.iter().map(|p| port_label(&p.name, &p.datatype).chars().count() as f64).fold(0.0, f64::max)
+        ports.iter().map(|p| port_label(&p.name, &p.type_label).chars().count() as f64).fold(0.0, f64::max)
     };
     let title = node.title.chars().count() as f64 * ch + HEADER_ACTIONS_ROOM;
     let ports = if node.ports_collapsed || node.inputs.is_empty() || node.outputs.is_empty() {

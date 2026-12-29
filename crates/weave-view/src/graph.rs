@@ -21,6 +21,9 @@ use crate::client::{Client, ViewError};
 pub struct PortView {
     pub name: String,
     pub datatype: String,
+    /// Display name for the port type, sent by the host from its type registry.
+    /// Falls back to `datatype` when absent (for older servers).
+    pub type_label: String,
     pub connected: bool,
 }
 
@@ -177,10 +180,15 @@ fn ports(j: &J) -> Vec<PortView> {
     j.as_array()
         .map(|a| {
             a.iter()
-                .map(|p| PortView {
-                    name: s(&p["name"]),
-                    datatype: p["datatype"].as_str().unwrap_or("any").to_string(),
-                    connected: p["connected"].as_bool().unwrap_or(false),
+                .map(|p| {
+                    let datatype = p["datatype"].as_str().unwrap_or("any").to_string();
+                    let type_label = p["type_label"].as_str().unwrap_or(&datatype).to_string();
+                    PortView {
+                        name: s(&p["name"]),
+                        datatype,
+                        type_label,
+                        connected: p["connected"].as_bool().unwrap_or(false),
+                    }
                 })
                 .collect()
         })

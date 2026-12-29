@@ -4929,8 +4929,8 @@ fn descriptions_show_on_hover(cx: &mut TestAppContext) {
     let long = "A long description that has to wrap. ".repeat(8);
 
     hint_over(&mut s, format!("title:{n}"), "What the node does");
-    hint_over(&mut s, format!("port:{n}:in:x"), "x (float)\nWhat goes in");
-    hint_over(&mut s, format!("label:{n}:out:y"), "y (float)\nWhat comes out");
+    hint_over(&mut s, format!("port:{n}:in:x"), "x (Float)\nWhat goes in");
+    hint_over(&mut s, format!("label:{n}:out:y"), "y (Float)\nWhat comes out");
 
     let short = hint_over(&mut s, format!("node-field:{n}:on:toggle"), "Turns it on");
     let wide = hint_over(&mut s, format!("caption:node-field:{n}:gain"), &long);
@@ -4954,14 +4954,14 @@ fn a_hovered_port_still_drags_a_wire_and_shows_no_hint_while_wiring(cx: &mut Tes
     let b = add(&mut s, "acme.described", [400.0, 40.0], json!({}));
     let from = center(&mut s, format!("port:{a}:out:y"));
     let to = center(&mut s, format!("port:{b}:in:x"));
-    hint_over(&mut s, format!("port:{a}:out:y"), "y (float)\nWhat comes out");
+    hint_over(&mut s, format!("port:{a}:out:y"), "y (Float)\nWhat comes out");
     s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     s.vcx.executor().advance_clock(std::time::Duration::from_millis(700));
     s.vcx.run_until_parked();
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
-    assert!(s.vcx.debug_bounds(leak("hint:x (float)\nWhat goes in".to_string())).is_none());
+    assert!(s.vcx.debug_bounds(leak("hint:x (Float)\nWhat goes in".to_string())).is_none());
     s.vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     s.vcx.run_until_parked();
     assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "y", b, "x"]]));
@@ -5277,11 +5277,34 @@ fn ports_without_a_description_and_the_minimap_say_what_they_are(cx: &mut TestAp
             }
         }
     });
-    let datatype = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].inputs[0].datatype.clone());
-    let says = weave_view::geometry::port_label("A", &datatype);
+    let type_label = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].inputs[0].type_label.clone());
+    let says = weave_view::geometry::port_label("A", &type_label);
     hint_over(&mut s, format!("port:{a}:in:A"), &says);
     hint_over(&mut s, "minimap:fit".into(), "Fit View");
     hint_over(&mut s, "minimap:snap".into(), "Disable Grid Snapping");
+}
+
+#[gpui_kit::test]
+fn a_generic_port_reads_any_on_the_canvas(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let n = add(&mut s, "GenericDisplay", [40.0, 40.0], json!({}));
+    let (datatype, type_label) = s.view.read_with(&s.vcx, |w, _| {
+        let p = &w.canvas.graph.nodes[&n].inputs[0];
+        (p.datatype.clone(), p.type_label.clone())
+    });
+    assert_eq!(datatype, "Generic", "wire identifier stays Generic");
+    assert_eq!(type_label, "Any", "shown name is Any");
+    let shown = weave_view::geometry::port_label("data", &type_label);
+    assert_eq!(shown, "data (Any)");
+    s.view.update(&mut s.vcx, |w, _| {
+        let kind = w.canvas.graph.nodes[&n].kind.clone();
+        let decl = w.canvas.kinds.get_mut(&kind).expect("listed");
+        for port in decl["ports"]["inputs"].as_array_mut().into_iter().flatten() {
+            port.as_object_mut().unwrap().remove("description");
+        }
+    });
+    hint_over(&mut s, format!("port:{n}:in:data"), "data (Any)");
+    hint_over(&mut s, format!("label:{n}:in:data"), "data (Any)");
 }
 
 /// The Edit submenu: what needs a selection is greyed out without one.
@@ -5568,7 +5591,7 @@ fn followup_failure_is_quiet_omits_waiting_note_and_links_to_first_real_cause(cx
     assert_eq!(div_node.error.as_deref(), Some("Cannot divide by zero"));
     assert!(add_node.error_upstream);
     assert!(sqrt_node.error_upstream);
-    assert_eq!(sqrt_node.error.as_deref(), Some("No value for val (number): \"Add\" failed"));
+    assert_eq!(sqrt_node.error.as_deref(), Some("No value for val (Number): \"Add\" failed"));
 
     // Mark all three waiting: only the real failure shows the waiting note.
     s.view.update(&mut s.vcx, |w, cx| {

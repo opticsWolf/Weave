@@ -314,8 +314,8 @@ pub(crate) fn wire_connect(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>)
             let (a, b) = (eng.types.resolve(&out_ty), eng.types.resolve(&in_ty));
             if !eng.types.can_connect(a, b) {
                 return Err(RpcError::engine(EngineError::TypeMismatch {
-                    source_type: out_ty,
-                    target_type: in_ty,
+                    source_type: eng.types.display_name(a).into(),
+                    target_type: eng.types.display_name(b).into(),
                 }));
             }
         }
