@@ -152,12 +152,55 @@ fn text_files_save_and_load_as_v6() {
     let (o, d) = run("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
     assert_eq!(o["text"], Value::str("a\nb"));
     assert_eq!(d["status"], Value::str("Loaded 3 chars."));
-    let (_, d) = run("TextFileReader", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
-    assert_eq!(d["status"], Value::str("File not found."));
+    let err = run_err("TextFileReader", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
+    assert!(err.contains("File not found"), "{err}");
     std::fs::write(&file, b"caf\xe9").unwrap();
-    let (_, d) = run("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
-    assert_eq!(d["status"], Value::str("Decode Error (utf-8). Try another."));
+    let err = run_err("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
+    assert!(err.contains("Could not decode") && err.contains("utf-8"), "{err}");
+
+    // Writers fail with a real error when the destination is an existing directory.
+    let dir_s = dir.to_string_lossy().into_owned();
+    let mut saver = (entry.make)();
+    let hooks = saver.hooks().unwrap();
+    let mut ui = Ui::new(ValueMap::new(), ValueMap::new());
+    hooks.on_action("btn_save", &mut ui).unwrap();
+    let bad_inputs: ValueMap =
+        [("text".to_string(), Value::str("hi")), ("filepath".to_string(), Value::str(&dir_s))]
+            .into_iter()
+            .collect();
+    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    let err = saver.compute(&bad_inputs, &mut ctx).unwrap_err();
+    assert!(!err.message.is_empty());
+    assert!(ctx.displays().iter().all(|(k, _)| k != "status"), "{:?}", ctx.displays());
+
+    let adv_entry = weave_stdlib::catalog().get("TextFileWriter").unwrap().clone();
+    let mut adv_saver = (adv_entry.make)();
+    let adv_hooks = adv_saver.hooks().unwrap();
+    let mut ui = Ui::new(ValueMap::new(), ValueMap::new());
+    adv_hooks.on_action("btn_save", &mut ui).unwrap();
+    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    let err = adv_saver.compute(&bad_inputs, &mut ctx).unwrap_err();
+    assert!(!err.message.is_empty());
+    assert!(ctx.displays().iter().all(|(k, _)| k != "status"), "{:?}", ctx.displays());
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn run_err(kind: &str, inputs: &[(&str, Value)]) -> String {
+    let entry = weave_stdlib::catalog().get(kind).unwrap().clone();
+    let mut kernel = (entry.make)();
+    let mut ctx = Context::new(
+        Arc::new(AtomicBool::new(false)),
+        entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
+    );
+    let inputs: ValueMap = inputs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    let err = kernel.compute(&inputs, &mut ctx).unwrap_err();
+    assert!(
+        ctx.displays().iter().all(|(k, _)| k != "status"),
+        "{kind} should not display an error status: {:?}",
+        ctx.displays()
+    );
+    err.message
 }
 
 /// A sample value from `display_samples.json` (NaN and infinities spelled

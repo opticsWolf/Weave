@@ -247,7 +247,7 @@ pub fn frame_of(range: &Range<Data>, has_header: bool) -> Result<Frame, String> 
     }
     let frame = Frame::new(kept_names, columns)?;
     if frame.height() == 0 && frame.width() == 0 {
-        return Err("empty Excel sheet\n\nIf you want to read this as an empty DataFrame, set `raise_if_empty=False`.".into());
+        return Err("This Excel sheet is empty.".into());
     }
     let frame = frame.without_empty_rows();
     let (names, columns) = (frame.names().to_vec(), frame.columns().iter().map(refined).collect());

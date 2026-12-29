@@ -1910,6 +1910,36 @@ mod tests {
     }
 
     #[test]
+    fn tier2_checks_expected_error_examples() {
+        use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+        use weave_core::value::ValueMap;
+        struct Fail;
+        impl Kernel for Fail {
+            fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+                Err(KernelError::new("bad input"))
+            }
+        }
+        let mut catalog = Catalog::builtin();
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": FORMAT,
+            "kind": "Fail",
+            "language": "rust",
+            "provider": "native",
+            "examples": [{"title": "fails", "facts": {}, "inputs": {}, "outputs": {}, "error": "bad input"}]
+        }))
+        .unwrap();
+        catalog.add(weave_core::kernels::Entry::new("Fail", decl.clone(), || Box::new(Fail)));
+        let got = run_examples_with(std::slice::from_ref(&decl), &catalog, &Options::default());
+        assert!(got.is_empty(), "{got:#?}");
+
+        let mut wrong = decl;
+        wrong.examples[0]["error"] = json!("other error");
+        let got = run_examples_with(&[wrong], &catalog, &Options::default());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].rule, "WL202");
+    }
+
+    #[test]
     fn tier2_runs_native_examples_and_reports_a_mismatch() {
         let decl: Declaration = serde_json::from_value(json!({
             "format": FORMAT,

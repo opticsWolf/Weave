@@ -595,9 +595,8 @@ impl Kernel for MarkdownDisplay {
             ctx.display("rendered_html", MD_WAITING);
             return out([("html", Value::str("<p style='color:#888;'>Waiting for Markdown data...</p>"))]);
         }
+        let html = markdown_to_html(&md).map_err(KernelError::new)?;
         ctx.display("rendered_html", Value::str(&md));
-        let html =
-            markdown_to_html(&md).unwrap_or_else(|_| "<p style='color:#d32f2f;'>Conversion Error</p>".into());
         out([("html", Value::str(html))])
     }
 }

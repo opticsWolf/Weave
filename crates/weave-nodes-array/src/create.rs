@@ -31,7 +31,7 @@ use crate::views::clamp_dims;
 use crate::{DynamicHooks, entry, get, get_f64, get_i64, get_str, out};
 
 fn dtype_of(name: &str) -> Result<DType, String> {
-    DType::from_name(name).ok_or_else(|| format!("data type '{name}' not understood"))
+    DType::from_name(name).ok_or_else(|| format!("Unknown data type '{name}'."))
 }
 
 /// An array of *dtype* from float elements (`astype`, NumPy's casts).
@@ -94,17 +94,14 @@ impl ArrayNode {
 impl Kernel for ArrayNode {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
                 ctx.display("status", shape_status(&a, false));
                 out([("array", a.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("array", empty(DType::F64))])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -166,7 +163,7 @@ pub struct Constant<const SCI: bool>;
 impl<const SCI: bool> Kernel for Constant<SCI> {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("value", Value::Float(0.0))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let table = if SCI { SCIENCE } else { MATH };
         let key = get_str(inputs, "constant", table[0].0);
@@ -175,12 +172,7 @@ impl<const SCI: bool> Kernel for Constant<SCI> {
                 ctx.display("status", format!("{}\n{desc}", weave_array::text::g(*value, 15)));
                 out([("value", Value::Float(*value))])
             }
-            None => {
-                // `str(KeyError(msg))` is the message's repr.
-                let msg = format!("Unknown constant key: '{key}'");
-                ctx.display("status", format!("Error: {}", weave_stdlib::py::str_repr(&msg)));
-                out([("value", Value::Float(0.0))])
-            }
+            None => Err(KernelError::new(format!("Unknown constant '{key}'."))),
         }
     }
 }
@@ -190,11 +182,11 @@ impl<const SCI: bool> Kernel for Constant<SCI> {
 /// `np.arange(start, stop, step, dtype=dtype)`.
 pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, String> {
     if step == 0.0 {
-        return Err("Maximum allowed size exceeded".into());
+        return Err("Step cannot be zero.".into());
     }
     let len = ((stop - start) / step).ceil();
     if len.is_nan() {
-        return Err("arange: cannot compute length".into());
+        return Err("Cannot compute range length from start, stop and step.".into());
     }
     let n = if len <= 0.0 { 0 } else { len as usize };
     let first = Nd::new(dtype, vec![2], Data::Float(vec![start, start + step]));
@@ -230,7 +222,7 @@ pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, Stri
 /// `np.linspace(start, stop, num)` in `float64`.
 pub fn linspace_f64(start: f64, stop: f64, num: i64) -> Result<Vec<f64>, String> {
     if num < 0 {
-        return Err(format!("Number of samples, {num}, must be non-negative."));
+        return Err(format!("Number of samples must be zero or greater (got {num})."));
     }
     let num = num as usize;
     let div = num.saturating_sub(1) as f64;
@@ -336,7 +328,7 @@ pub struct Range1D;
 impl Kernel for Range1D {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let (start, stop, step, num) = range_inputs(inputs, "").map_err(KernelError::new)?;
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64")).map_err(KernelError::new)?;
@@ -375,7 +367,7 @@ impl Range2D {
 impl Kernel for Range2D {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let a = Self::build(inputs).map_err(KernelError::new)?;
         ctx.display("status", range_status(&a));
@@ -449,17 +441,14 @@ impl RangeND {
 impl Kernel for RangeND {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
                 ctx.display("status", range_status(&a));
                 out([("array", a.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("array", empty(DType::F64))])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -519,9 +508,11 @@ fn trim(node: &Value, shape: &[usize], depth: usize) -> Value {
     }
 }
 
-/// `ListNormalizer.convert`: the array, or `None` when it cannot convert.
+/// `ListNormalizer.convert`: the array, or `None` when the list is empty.
 fn convert(raw: &Value, over: &str) -> Result<Option<Nd>, String> {
-    let Value::List(items) = raw else { return Ok(None) };
+    let Value::List(items) = raw else {
+        return Err(format!("Expected a list or array, got {}.", nd::value_type_name(raw)));
+    };
     if items.is_empty() {
         return Ok(None);
     }
@@ -539,50 +530,43 @@ fn convert(raw: &Value, over: &str) -> Result<Option<Nd>, String> {
         .map(|(d, _)| *d)
         .unwrap_or("float64");
     let dtype = dtype_of(if over.is_empty() || over == "auto" { detected } else { over })?;
-    Ok(Nd::from_value(&trim(raw, &shape, 0)).ok().map(|a| a.astype(dtype)))
+    Nd::from_value(&trim(raw, &shape, 0)).map(|a| Some(a.astype(dtype)))
 }
 
 /// `ListToArray`.
 #[derive(Default)]
 pub struct ListToArray;
 impl ListToArray {
-    fn build(inputs: &ValueMap) -> Result<Option<(Nd, String)>, String> {
+    fn build(inputs: &ValueMap) -> Result<(Value, String), String> {
         let over = get_str(inputs, "dtype", "auto");
         let raw = get(inputs, "list");
         if matches!(raw, Value::None) {
-            return Ok(Some((Nd::empty(DType::F64), "Waiting for input".into())));
+            return Ok((Value::None, "Waiting for input".into()));
         }
         if !matches!(raw, Value::List(_)) && raw.as_array().is_some() {
             let a = Nd::from_value(raw)?;
             let a = if over == "auto" { a } else { a.astype(dtype_of(&over)?) };
             let status = format!("Cast: {}\n{}", a.shape_repr(), a.dtype.name());
-            return Ok(Some((a, status)));
+            return Ok((a.to_value(), status));
         }
-        Ok(convert(raw, &over)?.map(|a| {
-            let status = format!("Shape: {}\nDtype: {}", a.shape_repr(), a.dtype.name());
-            (a, status)
-        }))
+        match convert(raw, &over)? {
+            Some(a) => {
+                let status = format!("Shape: {}\nDtype: {}", a.shape_repr(), a.dtype.name());
+                Ok((a.to_value(), status))
+            }
+            // A connected empty list `[]` is a real value, not a missing input.
+            None => Ok((empty(DType::F64), "Empty list".into())),
+        }
     }
 }
 impl Kernel for ListToArray {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        match Self::build(inputs) {
-            Ok(Some((a, status))) => {
-                ctx.display("status", status);
-                out([("array", a.to_value())])
-            }
-            Ok(None) => {
-                ctx.display("status", "Conversion failed");
-                out([("array", empty(DType::F64))])
-            }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("array", empty(DType::F64))])
-            }
-        }
+        let (a, status) = Self::build(inputs).map_err(KernelError::new)?;
+        ctx.display("status", status);
+        out([("array", a)])
     }
 }
 
@@ -679,7 +663,7 @@ impl ComplexCombiner {
             im = reduce_dims(im, t);
         }
         if re.ndim() == 0 || im.ndim() == 0 {
-            return Err("tuple index out of range".into());
+            return Err("Cannot combine 0-D (scalar) inputs as complex arrays.".into());
         }
         if re.shape[0] != im.shape[0] {
             (re, im) = align_length(re, im, &mode);
@@ -700,17 +684,14 @@ impl ComplexCombiner {
 impl Kernel for ComplexCombiner {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("array", empty(DType::C128))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok(a) => {
                 ctx.display("status", format!("Shape: ({})\nDtype: complex128", a.shape_str()));
                 out([("array", a.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("array", empty(DType::C128))])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
@@ -791,7 +772,7 @@ impl Wave {
                 };
                 (two_pi * cycles + ph).sin()
             }
-            other => return Err(format!("unknown signal {}", weave_stdlib::py::str_repr(other))),
+            other => return Err(format!("Unknown signal type '{other}'.")),
         })
     }
 
@@ -872,7 +853,7 @@ impl<const TWO_D: bool> SignalGenerator<TWO_D> {
             vec![phase]
         };
         if rows < 0 {
-            return Err("negative dimensions are not allowed".into());
+            return Err(format!("Number of signals must be zero or greater (got {rows})."));
         }
         let sig = wave.signal(&t, &phases)?;
         let shape = if TWO_D { vec![rows as usize, t.len()] } else { vec![t.len()] };
@@ -888,19 +869,15 @@ impl<const TWO_D: bool> SignalGenerator<TWO_D> {
 }
 impl<const TWO_D: bool> Kernel for SignalGenerator<TWO_D> {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let empty_signal = || if TWO_D { Nd::floats(vec![0, 0], Vec::new()) } else { Nd::empty(DType::F64) };
         if ctx.is_cancelled() {
-            return out([("signal", empty_signal().to_value()), ("time", empty(DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         match Self::build(inputs) {
             Ok((t, sig, status)) => {
                 ctx.display("status", status);
                 out([("signal", sig.to_value()), ("time", t.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("signal", empty_signal().to_value()), ("time", empty(DType::F64))])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }

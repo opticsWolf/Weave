@@ -49,6 +49,29 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   exact for round trips, and documents that leading `=`, `+`, `-`, or `@`
   characters are written verbatim.
 
+### Real node errors
+
+- Built-in array, statistics, signal, text file and Markdown Display nodes now
+  fail with a real error instead of showing `Error: ...` in their status text
+  and passing empty or fallback values downstream. Error messages are written
+  in plain English without NumPy or Python wording and use everyday type names
+  (`text`, `number`, `true/false value`, `dictionary`, `list`).
+- Array, statistics and signal nodes now return no value while waiting for an
+  unconnected input (or on a cancelled run) instead of emitting empty arrays
+  that turned downstream nodes red; a connected empty list `[]` still produces
+  an empty array.
+- `ArrayReduce` now computes **Trace** over the first two axes (keeping both
+  axes as size `1`, matching the node's other reductions) and reports a clear
+  error for 0-D and 1-D input.
+- `BasicStatistics` and `AxisStatistics` now compute **Variance** and
+  **Product** when **Ignore NaN** is turned off instead of failing with a
+  missing-attribute error.
+- `weave-lint-rust` (WL518) now recognizes error displays inside `map_err`,
+  flags error-displaying helper functions returning normal outputs, and flags
+  error-text fallbacks in `unwrap_or` / `unwrap_or_else`; CI enforces WL518 as
+  an error on all built-in node crates except `weave-core` (pending task A1)
+  and now checks `weave-provider`.
+
 ### Markdown
 
 - Markdown fields and displays in the window (on nodes, in the inspector, in
