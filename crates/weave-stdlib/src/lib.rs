@@ -27,6 +27,7 @@ use weave_core::value::{Value, ValueMap};
 
 pub mod basic;
 pub mod code;
+pub mod collections;
 pub mod demo;
 pub mod difflib;
 pub mod display;
@@ -49,6 +50,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/type_adapter.json"),
     include_str!("../declarations/markdown.json"),
     include_str!("../declarations/code.json"),
+    include_str!("../declarations/collections.json"),
     include_str!("../declarations/file_keyword_search.json"),
     include_str!("../declarations/file_tree.json"),
     include_str!("../declarations/folder_list.json"),
@@ -193,6 +195,8 @@ fn facts_structure(kind: &str, facts: &Json) -> Json {
         k if basic::is_multi(k) => basic::multi_structure(k, facts),
         "PathOperations" => paths::advanced_structure(facts),
         "DetectType" => display::adapter_structure(facts),
+        "JoinLists" => collections::join_lists_structure(facts),
+        "MakeDictionary" => collections::make_dict_structure(facts),
         k if code::CODE_KINDS.contains(&k) => code::code_structure(k, facts),
         other => panic!("{other} is not a dynamic weave-stdlib class"),
     }
@@ -211,6 +215,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(text_files::entries());
     out.extend(display::entries());
     out.extend(code::entries());
+    out.extend(collections::entries());
     out.extend(files::entries());
     out.extend(demo::entries());
     out

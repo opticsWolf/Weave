@@ -1,0 +1,2135 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Dot-separated path into nested data, such as users[0].name or matrix[1][2]. For a key containing a dot or brackets, escape with a backslash (a\\.b) or wrap in quotes inside brackets ([\"a.b\"] or ['a.b']). Leave empty to use the key port.",
+    "kind": "text",
+    "label": "Path",
+    "name": "path",
+    "persisted": true,
+    "placeholder": "users[0].name",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Lookup status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "data": [
+      "a",
+      "b",
+      "c"
+     ],
+     "key": -1
+    },
+    "outputs": {
+     "value": "c"
+    },
+    "params": {},
+    "title": "Negative position picks from the end",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "users": [
+       {
+        "name": "Ada"
+       }
+      ]
+     }
+    },
+    "outputs": {
+     "value": "Ada"
+    },
+    "params": {
+     "path": "users[0].name"
+    },
+    "title": "Nested path lookup",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "a": 1
+     },
+     "default": 99,
+     "key": "b"
+    },
+    "outputs": {
+     "value": 99
+    },
+    "params": {},
+    "title": "Missing key falls back to default",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Key 'c' not found. Available keys: a, b.",
+    "facts": {},
+    "inputs": {
+     "data": {
+      "a": 1,
+      "b": 2
+     },
+     "key": "c"
+    },
+    "params": {},
+    "title": "Missing key without default errors",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "GetItem",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "index",
+    "pick",
+    "element",
+    "lookup",
+    "select item",
+    "get key",
+    "at",
+    "path"
+   ],
+   "class": "List",
+   "description": "Reads one entry from a list or dictionary. A whole number selects from a list starting at 0 (-1 is the last); text selects from a dictionary. Numeric text is never converted into a list position. Set Path (for example users[0].name) to read nested data; escape dots with a backslash (a\\.b) or quote the key in brackets ([\"a.b\"]). If missing, returns default when connected, or an error naming the key and what exists.",
+   "icon": "list-search",
+   "name": "Get Item",
+   "subclass": "Access",
+   "summary": "Pick an item from a list, dictionary, or nested path.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "dictionary",
+    "index",
+    "key",
+    "lookup",
+    "path",
+    "access"
+   ],
+   "title": "Get Item",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "GetItem",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List or dictionary to read from.",
+     "name": "data",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Whole-number position for a list (starting at 0; -1 is the last) or text key for a dictionary. Leave unconnected when using Path.",
+     "name": "key",
+     "required": false,
+     "type": "any"
+    },
+    {
+     "description": "Value returned when the requested position or key is missing.",
+     "name": "default",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "The selected entry, or default if missing and connected.",
+     "name": "value",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:0535a714c8ecb3aea5919783fe1c0b359f6e1bf365f209396bdcd6d7f97a4430"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Update status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "data": [
+      10,
+      20
+     ],
+     "key": 2,
+     "value": 30
+    },
+    "outputs": {
+     "data": [
+      10,
+      20,
+      30
+     ]
+    },
+    "params": {},
+    "title": "Position equal to length appends at the end",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "a": 1,
+      "b": 2
+     },
+     "key": "a",
+     "value": 9
+    },
+    "outputs": {
+     "data": {
+      "a": 9,
+      "b": 2
+     }
+    },
+    "params": {},
+    "title": "Replace a dictionary entry keeping order",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Position 3 is out of range. Allowed range: 0 to 2 (or -2 to -1).",
+    "facts": {},
+    "inputs": {
+     "data": [
+      10,
+      20
+     ],
+     "key": 3,
+     "value": 40
+    },
+    "params": {},
+    "title": "Position beyond length errors",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SetItem",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "assign",
+    "put",
+    "replace item",
+    "update",
+    "append",
+    "set key",
+    "index"
+   ],
+   "class": "List",
+   "description": "Returns a changed copy of a list or dictionary while leaving the input untouched for other nodes. For a list, a position equal to the length appends at the end; a position beyond the length is an error. For a dictionary, replaces an existing key in place or appends a new key at the end.",
+   "icon": "list-check",
+   "name": "Set Item",
+   "subclass": "Access",
+   "summary": "Return a copy of a list or dictionary with one entry changed.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "dictionary",
+    "set",
+    "update",
+    "append",
+    "copy",
+    "access"
+   ],
+   "title": "Set Item",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "SetItem",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List or dictionary to copy and update.",
+     "name": "data",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Whole-number position for a list (up to length to append; negative from the end) or text key for a dictionary.",
+     "name": "key",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "New value to store at that position or key.",
+     "name": "value",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Changed copy of the list or dictionary.",
+     "name": "data",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:8498fe28bcf5c9d36c897a84280910f3ee85bc96643d1880a6f7ebfb29938f9b"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Measured length.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "data": [
+      1,
+      2,
+      3
+     ]
+    },
+    "outputs": {
+     "length": 3
+    },
+    "params": {},
+    "title": "Length of a list",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "a": 1,
+      "b": 2
+     }
+    },
+    "outputs": {
+     "length": 2
+    },
+    "params": {},
+    "title": "Number of entries in a dictionary",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": "café"
+    },
+    "outputs": {
+     "length": 4
+    },
+    "params": {},
+    "title": "Character count of non-ASCII text",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Data must be a list, dictionary, or text, got a number.",
+    "facts": {},
+    "inputs": {
+     "data": 42
+    },
+    "params": {},
+    "title": "Number input errors",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ItemCount",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "count",
+    "size",
+    "len",
+    "item count",
+    "length",
+    "number of items"
+   ],
+   "class": "List",
+   "description": "Returns the number of elements in a list, entries in a dictionary, or Unicode characters in text. Empty containers return 0.",
+   "icon": "ruler-measure-2",
+   "name": "Length",
+   "subclass": "Measure",
+   "summary": "Count items in a list, entries in a dictionary, or characters in text.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "dictionary",
+    "text",
+    "length",
+    "count",
+    "size"
+   ],
+   "title": "Length",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "ItemCount",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List, dictionary, or text to measure.",
+     "name": "data",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Number of items, entries, or Unicode characters.",
+     "name": "length",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:9caabf186789e28be3b41f2e83f31f99108f294523758d219d8c469887980e53"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "ascending",
+    "description": "Sort direction.",
+    "kind": "choice",
+    "label": "Order",
+    "name": "order",
+    "options": [
+     {
+      "doc": "Smallest or earliest first.",
+      "label": "Ascending",
+      "value": "ascending"
+     },
+     {
+      "doc": "Largest or latest first.",
+      "label": "Descending",
+      "value": "descending"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "When on, uppercase and lowercase letters follow Unicode order; when off, letters compare case-insensitively.",
+    "kind": "bool",
+    "label": "",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match case"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "When on, numbers inside text compare by value so file2 comes before file10.",
+    "kind": "bool",
+    "label": "",
+    "name": "natural_numbers",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Numbers inside text by value"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Dictionary key used when sorting a list of dictionaries. Entries without the key go last.",
+    "kind": "text",
+    "label": "Sort by",
+    "name": "sort_by",
+    "persisted": true,
+    "placeholder": "Dictionary key...",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Sort status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      3,
+      1.5,
+      2
+     ]
+    },
+    "outputs": {
+     "list": [
+      1.5,
+      2,
+      3
+     ]
+    },
+    "params": {
+     "order": "ascending"
+    },
+    "title": "Sort mixed integers and floats ascending",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      "file10",
+      "file2",
+      "file1"
+     ]
+    },
+    "outputs": {
+     "list": [
+      "file1",
+      "file2",
+      "file10"
+     ]
+    },
+    "params": {
+     "natural_numbers": true
+    },
+    "title": "Sort text with natural numbers",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      {
+       "name": "b",
+       "score": 1
+      },
+      {
+       "name": "c"
+      },
+      {
+       "name": "a",
+       "score": 3
+      }
+     ]
+    },
+    "outputs": {
+     "list": [
+      {
+       "name": "a",
+       "score": 3
+      },
+      {
+       "name": "b",
+       "score": 1
+      },
+      {
+       "name": "c"
+      }
+     ]
+    },
+    "params": {
+     "order": "descending",
+     "sort_by": "score"
+    },
+    "title": "Sort dictionaries descending with missing key last",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Cannot sort a number and text together.",
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      "two"
+     ]
+    },
+    "params": {},
+    "title": "Mixed numbers and text error",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SortList",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "order",
+    "arrange",
+    "ascending",
+    "descending",
+    "natural sort",
+    "sort by"
+   ],
+   "class": "List",
+   "description": "Stably sorts a list ascending or descending. Numbers compare by exact value (integers and floats together, large integers exact, NaN last in both directions). Text uses Unicode order with optional case folding and natural number ordering (file2 before file10). Set Sort by to sort a list of dictionaries by a key; entries missing the key go last.",
+   "icon": "chart-arrows-vertical",
+   "name": "Sort",
+   "subclass": "Transform",
+   "summary": "Sort numbers, text, or dictionaries in ascending or descending order.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "sort",
+    "order",
+    "ascending",
+    "descending",
+    "transform"
+   ],
+   "title": "Sort",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "SortList",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List of numbers, text, or dictionaries to sort.",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Stably sorted copy of the list.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:a035adff85505a9553b76bf2ea705bbcfcf25273a44814ca8810d2265cf5b049"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "equal",
+    "description": "Condition an entry must satisfy to stay in list.",
+    "kind": "choice",
+    "label": "Comparison",
+    "name": "op",
+    "options": [
+     {
+      "doc": "Keep entries equal to value (1 equals 1.0; true does not equal 1).",
+      "label": "Equal (=)",
+      "value": "equal"
+     },
+     {
+      "doc": "Keep entries not equal to value.",
+      "label": "Not equal (≠)",
+      "value": "not_equal"
+     },
+     {
+      "doc": "Keep entries strictly less than value.",
+      "label": "Less (<)",
+      "value": "less"
+     },
+     {
+      "doc": "Keep entries less than or equal to value.",
+      "label": "Less or equal (≤)",
+      "value": "less_equal"
+     },
+     {
+      "doc": "Keep entries strictly greater than value.",
+      "label": "Greater (>)",
+      "value": "greater"
+     },
+     {
+      "doc": "Keep entries greater than or equal to value.",
+      "label": "Greater or equal (≥)",
+      "value": "greater_equal"
+     },
+     {
+      "doc": "Keep text containing value as a substring, or lists containing an equal element.",
+      "label": "Contains",
+      "value": "contains"
+     },
+     {
+      "doc": "Keep text starting with value.",
+      "label": "Starts with",
+      "value": "starts_with"
+     },
+     {
+      "doc": "Keep text ending with value.",
+      "label": "Ends with",
+      "value": "ends_with"
+     },
+     {
+      "doc": "Keep entries that are not None, empty text, or empty collections (0 and false are kept).",
+      "label": "Not empty",
+      "value": "not_empty"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "When off, text comparisons ignore letter case.",
+    "kind": "bool",
+    "label": "",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match case"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Dictionary key to test when filtering a list of dictionaries. Entries without the key go to rejected.",
+    "kind": "text",
+    "label": "Field",
+    "name": "field",
+    "persisted": true,
+    "placeholder": "Dictionary key...",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Counts of kept, rejected, and incomparable entries.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      5,
+      "x",
+      3
+     ],
+     "value": 2
+    },
+    "outputs": {
+     "list": [
+      5,
+      3
+     ],
+     "rejected": [
+      1,
+      "x"
+     ]
+    },
+    "params": {
+     "op": "greater"
+    },
+    "title": "Keep numbers greater than 2 and reject incomparable items",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      "",
+      0,
+      false,
+      "ok",
+      []
+     ]
+    },
+    "outputs": {
+     "list": [
+      0,
+      false,
+      "ok"
+     ],
+     "rejected": [
+      "",
+      []
+     ]
+    },
+    "params": {
+     "op": "not_empty"
+    },
+    "title": "Keep non-empty items (0 and false stay)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      {
+       "name": "Ada"
+      },
+      {
+       "name": "Bob"
+      },
+      {
+       "name": "Amy"
+      }
+     ],
+     "value": "a"
+    },
+    "outputs": {
+     "list": [
+      {
+       "name": "Ada"
+      },
+      {
+       "name": "Amy"
+      }
+     ],
+     "rejected": [
+      {
+       "name": "Bob"
+      }
+     ]
+    },
+    "params": {
+     "field": "name",
+     "match_case": false,
+     "op": "starts_with"
+    },
+    "title": "Case-insensitive prefix filter on dictionary field",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      1.0,
+      true,
+      2
+     ],
+     "value": 1
+    },
+    "outputs": {
+     "list": [
+      1,
+      1.0
+     ],
+     "rejected": [
+      true,
+      2
+     ]
+    },
+    "params": {
+     "op": "equal"
+    },
+    "title": "1 matches 1.0 while true stays rejected",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FilterList",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "where",
+    "select",
+    "keep",
+    "reject",
+    "filter list",
+    "match"
+   ],
+   "class": "List",
+   "description": "Splits a list into kept entries (list) and rejected entries (rejected). Compares entries against value using equality, ordering, text matching, or non-emptiness. Set Field to test a key inside each dictionary. Entries that cannot be compared go to rejected without raising an error, and the status reports how many.",
+   "icon": "list-search",
+   "name": "Filter",
+   "subclass": "Filter",
+   "summary": "Keep list items matching a condition and output rejected items.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "filter",
+    "compare",
+    "search",
+    "where"
+   ],
+   "title": "Filter",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "FilterList",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List of entries to filter.",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    },
+    {
+     "description": "Reference value to compare each entry against (not needed for Not empty).",
+     "name": "value",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Entries that matched the condition.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "Entries that did not match or could not be compared.",
+     "name": "rejected",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:19c8f96e79b34dd4485d057f3525a3163d345448cbb577b7b97abf6aace87264"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Item count reversed.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      2,
+      3
+     ]
+    },
+    "outputs": {
+     "list": [
+      3,
+      2,
+      1
+     ]
+    },
+    "params": {},
+    "title": "Reverse a list of numbers",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": []
+    },
+    "outputs": {
+     "list": []
+    },
+    "params": {},
+    "title": "Reverse an empty list",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      "a",
+      "café",
+      "z"
+     ]
+    },
+    "outputs": {
+     "list": [
+      "z",
+      "café",
+      "a"
+     ]
+    },
+    "params": {},
+    "title": "Reverse text items",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ReverseList",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "flip",
+    "invert",
+    "backwards",
+    "reverse order"
+   ],
+   "class": "List",
+   "description": "Returns a copy of the input list with its elements in reverse order. The input list is not changed.",
+   "icon": "arrows-split",
+   "name": "Reverse",
+   "subclass": "Transform",
+   "summary": "Reverse the order of items in a list.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "reverse",
+    "flip",
+    "order",
+    "transform"
+   ],
+   "title": "Reverse",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "ReverseList",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List to reverse.",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Reversed copy of the list.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:9d61b7fd056383459e28a970bb668294a82092e6b553a110a32a4315e81f8323"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of list input ports (2 to 16).",
+    "kind": "int",
+    "label": "Lists",
+    "maximum": 16,
+    "minimum": 2,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Count of joined lists and items.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "list_0": [
+      1,
+      2
+     ],
+     "list_1": [
+      3,
+      4
+     ]
+    },
+    "outputs": {
+     "list": [
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "params": {
+     "count": 2
+    },
+    "title": "Join two lists",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 3
+    },
+    "inputs": {
+     "list_0": [
+      "a"
+     ],
+     "list_2": [
+      "b",
+      "c"
+     ]
+    },
+    "outputs": {
+     "list": [
+      "a",
+      "b",
+      "c"
+     ]
+    },
+    "params": {
+     "count": 3
+    },
+    "title": "Unconnected middle list is skipped",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "List 1 must be a list, got text.",
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "list_0": [
+      1
+     ],
+     "list_1": "oops"
+    },
+    "params": {
+     "count": 2
+    },
+    "title": "Non-list input errors",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "JoinLists",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "merge",
+    "concat",
+    "concatenate",
+    "append",
+    "combine lists",
+    "extend"
+   ],
+   "class": "List",
+   "description": "Concatenates between 2 and 16 input lists in port order into a single list. Unconnected ports are skipped; if no list is connected, returns no value with a waiting status.",
+   "icon": "arrows-join",
+   "name": "Join Lists",
+   "subclass": "Create",
+   "summary": "Concatenate multiple lists into one list.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "join",
+    "merge",
+    "concat",
+    "append",
+    "create"
+   ],
+   "title": "Join Lists",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "JoinLists",
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "Combined list containing all items from the connected input lists in order.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:f88187ea9ddd53d5251161bb98862ca3315516dff3fd71aae6b30617dc4d6e78"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of list input ports (2 to 16).",
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates input ports list_0 through list_{count - 1}."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Count of unique and total items.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      1.0,
+      true,
+      2,
+      1
+     ]
+    },
+    "outputs": {
+     "counts": [
+      3,
+      1,
+      1
+     ],
+     "list": [
+      1,
+      true,
+      2
+     ]
+    },
+    "params": {},
+    "title": "1 and 1.0 match while true stays distinct",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      "b",
+      "a",
+      "b",
+      "c",
+      "a"
+     ]
+    },
+    "outputs": {
+     "counts": [
+      2,
+      2,
+      1
+     ],
+     "list": [
+      "b",
+      "a",
+      "c"
+     ]
+    },
+    "params": {},
+    "title": "Deduplicate text preserving first occurrence order",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": []
+    },
+    "outputs": {
+     "counts": [],
+     "list": []
+    },
+    "params": {},
+    "title": "Empty list gives empty outputs",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "UniqueItems",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "distinct",
+    "deduplicate",
+    "dedup",
+    "remove duplicates",
+    "unique items",
+    "frequencies"
+   ],
+   "class": "List",
+   "description": "Keeps the first occurrence of each distinct item in original order and outputs how many times each occurred. Numbers 1 and 1.0 are treated as equal (with large integers kept exact); true and 1 are kept separate. NaN values are grouped together. Uses hashing so large lists run in linear time.",
+   "icon": "copy",
+   "name": "Unique",
+   "subclass": "Filter",
+   "summary": "Keep unique list items in order along with occurrence counts.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "unique",
+    "distinct",
+    "deduplicate",
+    "counts",
+    "filter"
+   ],
+   "title": "Unique",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "UniqueItems",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List to deduplicate.",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "First occurrence of each unique item, in original order.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "Number of occurrences of each item in list.",
+     "name": "counts",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:1e0d72951d2e75173cb93480cbf88b685f767152c28c57a8ccf9aeac4fce4ffc"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of key/value entry slots (0 to 16) when keys and values lists are not connected.",
+    "kind": "int",
+    "label": "Entries",
+    "maximum": 16,
+    "minimum": 0,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Entry count.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "value_0": "Ada",
+     "value_1": 36
+    },
+    "outputs": {
+     "dict": {
+      "age": 36,
+      "name": "Ada"
+     }
+    },
+    "params": {
+     "count": 2,
+     "key_0": "name",
+     "key_1": "age"
+    },
+    "title": "Build a dictionary from entry slots",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 0
+    },
+    "inputs": {
+     "keys": [
+      "a",
+      "b"
+     ],
+     "values": [
+      1,
+      2
+     ]
+    },
+    "outputs": {
+     "dict": {
+      "a": 1,
+      "b": 2
+     }
+    },
+    "params": {
+     "count": 0
+    },
+    "title": "Build a dictionary from keys and values lists",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Keys has 2 items, but Values has 1. They must have the same length.",
+    "facts": {
+     "count": 0
+    },
+    "inputs": {
+     "keys": [
+      "a",
+      "b"
+     ],
+     "values": [
+      1
+     ]
+    },
+    "params": {
+     "count": 0
+    },
+    "title": "Mismatched keys and values lengths error",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "MakeDictionary",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "zip",
+    "map",
+    "object",
+    "dict",
+    "create dictionary",
+    "build dict",
+    "record"
+   ],
+   "class": "Dictionary",
+   "description": "Builds a dictionary keeping key order. Configure 0 to 16 named entries, or connect keys and values lists to pair them up (overrides the entry slots). Duplicate keys or mismatched keys/values lengths return an error.",
+   "icon": "braces",
+   "name": "Make Dictionary",
+   "subclass": "Create",
+   "summary": "Create a dictionary from named slots or keys and values lists.",
+   "supersedes": [],
+   "tags": [
+    "dictionary",
+    "dict",
+    "map",
+    "object",
+    "zip",
+    "create"
+   ],
+   "title": "Make Dictionary",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "MakeDictionary",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Optional list of text keys. When connected together with values, overrides the entry slots.",
+     "name": "keys",
+     "required": false,
+     "type": "list"
+    },
+    {
+     "description": "Optional list of values paired with keys by position.",
+     "name": "values",
+     "required": false,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Constructed dictionary in insertion order.",
+     "name": "dict",
+     "streams": false,
+     "type": "dict"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:3636f477e8ce10e8a25b954238060472c0fe1e4b29de6ac86b3e5ca07d5b10fe"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of key/value entry slots (0 to 16).",
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates text controls key_0 through key_{count - 1} and input ports value_0 through value_{count - 1}."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Entry count.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "dict": {
+      "b": 2,
+      "a": 1
+     }
+    },
+    "outputs": {
+     "keys": [
+      "b",
+      "a"
+     ],
+     "values": [
+      2,
+      1
+     ]
+    },
+    "params": {},
+    "title": "Extract keys and values keeping order",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "dict": {}
+    },
+    "outputs": {
+     "keys": [],
+     "values": []
+    },
+    "params": {},
+    "title": "Empty dictionary gives empty lists",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Dictionary must be a dictionary, got a list.",
+    "facts": {},
+    "inputs": {
+     "dict": [
+      1,
+      2
+     ]
+    },
+    "params": {},
+    "title": "Non-dictionary input errors",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "DictionaryKeys",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "keys",
+    "values",
+    "items",
+    "entries",
+    "unpack dict",
+    "dict keys"
+   ],
+   "class": "Dictionary",
+   "description": "Extracts a dictionary's keys and values as two parallel lists in insertion order.",
+   "icon": "list-letters",
+   "name": "Keys",
+   "subclass": "Access",
+   "summary": "Split a dictionary into parallel keys and values lists.",
+   "supersedes": [],
+   "tags": [
+    "dictionary",
+    "dict",
+    "keys",
+    "values",
+    "access"
+   ],
+   "title": "Keys",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "DictionaryKeys",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Dictionary to inspect.",
+     "name": "dict",
+     "required": true,
+     "type": "dict"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "List of keys in insertion order.",
+     "name": "keys",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "List of values in insertion order.",
+     "name": "values",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:2c295d7f31226500b7bece3a580205f6ea71fcc54a4c344c3f2522cf1c274745"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "JSON file path to read (UTF-8, with or without BOM) when text is not connected.",
+    "filters": [
+     "*.json"
+    ],
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "filepath",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "any",
+    "description": "Re-run the node to read the file again.",
+    "effect": "reload",
+    "enabled": true,
+    "kind": "action",
+    "label": "Reload",
+    "name": "btn_reload",
+    "on_click": "reload",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Parse status or duplicate-key warning.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "reads": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "{\"b\": 2, \"a\": [1, true, null]}"
+    },
+    "outputs": {
+     "data": {
+      "b": 2,
+      "a": [
+       1,
+       true,
+       null
+      ]
+     }
+    },
+    "params": {},
+    "title": "Parse JSON text keeping key order",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "{\"a\": 1, \"a\": 2}"
+    },
+    "outputs": {
+     "data": {
+      "a": 2
+     }
+    },
+    "params": {},
+    "title": "Duplicate key keeps last value",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Invalid JSON at line 1, column 7: NaN is not valid JSON.",
+    "facts": {},
+    "inputs": {
+     "text": "{\"x\": NaN}"
+    },
+    "params": {},
+    "title": "Reject NaN with line and column",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ReadJson",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "parse json",
+    "load json",
+    "from json",
+    "json reader",
+    "decode json",
+    "object"
+   ],
+   "class": "Dictionary",
+   "description": "Parses strict RFC 8259 JSON from text or a UTF-8 file (with or without BOM). Providing both is an error. Keeps object key order, rejects NaN, Infinity, comments, trailing commas, and integers outside 64 bits with line and column, enforces a nesting limit (128 levels), and reports duplicate keys in the status while keeping the last value.",
+   "icon": "file-import",
+   "name": "Read JSON",
+   "subclass": "JSON",
+   "summary": "Parse strict JSON from text or a UTF-8 file.",
+   "supersedes": [],
+   "tags": [
+    "json",
+    "dictionary",
+    "parse",
+    "read",
+    "file",
+    "io"
+   ],
+   "title": "Read JSON",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "ReadJson",
+  "ports": {
+   "inputs": [
+    {
+     "description": "JSON text to parse. Leave unconnected when reading from File.",
+     "name": "text",
+     "required": false,
+     "type": "string"
+    },
+    {
+     "description": "Path to a UTF-8 JSON file (with or without BOM). Leave empty when using text.",
+     "fallback": "control:filepath",
+     "name": "filepath",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Parsed value (dictionary, list, text, number, true/false, or empty).",
+     "name": "data",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:b9e440b9345cf925738c955c00a6d018781bbba0e17c403e0ef4d7bd83b116cc"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Optional destination JSON file path. Only written when Save Now is pressed.",
+    "filters": [
+     "*.json"
+    ],
+    "kind": "path",
+    "label": "File",
+    "mode": "save_file",
+    "name": "filepath",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Spaces per indentation level; 0 produces a single compact line.",
+    "kind": "int",
+    "label": "Indentation",
+    "maximum": 8,
+    "minimum": 0,
+    "name": "indent",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Sort object keys alphabetically instead of keeping insertion order.",
+    "kind": "bool",
+    "label": "",
+    "name": "sort_keys",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Sort keys"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Escape non-ASCII characters as \\uXXXX sequences.",
+    "kind": "bool",
+    "label": "",
+    "name": "escape_non_ascii",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Escape non-English characters"
+   },
+   {
+    "datatype": "any",
+    "description": "Write the formatted JSON text to the destination file atomically.",
+    "effect": "save",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save Now",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Formatting or save status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "b": 2,
+      "a": 1
+     }
+    },
+    "outputs": {
+     "saved_path": null,
+     "text": "{\"a\":1,\"b\":2}"
+    },
+    "params": {
+     "indent": 0,
+     "sort_keys": true
+    },
+    "title": "Compact JSON with sorted keys",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "city": "café"
+     }
+    },
+    "outputs": {
+     "saved_path": null,
+     "text": "{\"city\":\"caf\\u00e9\"}"
+    },
+    "params": {
+     "escape_non_ascii": true,
+     "indent": 0
+    },
+    "title": "Escape non-English characters",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "users[0].score is not a number (NaN).",
+    "facts": {},
+    "inputs": {
+     "data": {
+      "users": [
+       {
+        "score": "__nan__"
+       }
+      ]
+     }
+    },
+    "params": {},
+    "title": "Reject NaN with path to offending value",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-2",
+  "kind": "WriteJson",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "export json",
+    "format json",
+    "save json",
+    "to json",
+    "json writer",
+    "encode json",
+    "stringify"
+   ],
+   "class": "Dictionary",
+   "description": "Formats values as strict JSON text (arrays as nested lists, tables as lists of row objects). NaN, infinity, bytes, complex numbers, and unsupported values return an error naming the exact location. Writes to File only when Save Now is pressed, using a temporary file beside the target moved into place.",
+   "icon": "file-export",
+   "name": "Write JSON",
+   "subclass": "JSON",
+   "summary": "Format data as JSON text and save to a file on Save Now.",
+   "supersedes": [],
+   "tags": [
+    "json",
+    "dictionary",
+    "write",
+    "format",
+    "export",
+    "file",
+    "io"
+   ],
+   "title": "Write JSON",
+   "version": 1
+  },
+  "module": "weave_stdlib::collections",
+  "native_kernel": "WriteJson",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Value to format as JSON (lists, dictionaries, scalars, arrays, or tables).",
+     "name": "data",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Optional destination path; written only when Save Now is pressed.",
+     "fallback": "control:filepath",
+     "name": "filepath",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Formatted JSON text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Path written when Save Now was pressed; otherwise empty.",
+     "name": "saved_path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:d5f42ef691fa1e3cc392cfcd3e96c46ab6cd55b738291e81f3bbd3ad05228be6"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
