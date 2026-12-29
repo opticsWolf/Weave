@@ -104,7 +104,7 @@
     "default": "auto",
     "description": "Whether the first row after any skipped lines contains column names.",
     "kind": "choice",
-    "label": "Header Row",
+    "label": "Header row",
     "name": "has_header",
     "options": [
      {
@@ -132,7 +132,7 @@
     "default": "auto",
     "description": "Decimal sign for numbers. Thousands separators are accepted only when grouping is unmistakable (for example 1.234,56).",
     "kind": "choice",
-    "label": "Decimal Sign",
+    "label": "Decimal sign",
     "name": "decimal",
     "options": [
      {
@@ -160,7 +160,7 @@
     "default": 0,
     "description": "Number of lines to skip at the top of the file before reading.",
     "kind": "int",
-    "label": "Skip Lines",
+    "label": "Skip lines",
     "maximum": 1000000,
     "minimum": 0,
     "name": "skip_lines",
@@ -196,7 +196,7 @@
     "default": "Pick a CSV file.",
     "description": "Summary of detected settings, table size, and warnings.",
     "kind": "display",
-    "label": "Info",
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -397,7 +397,7 @@
     "default": "point",
     "description": "Decimal sign used when formatting floating-point values.",
     "kind": "choice",
-    "label": "Decimal Sign",
+    "label": "Decimal sign",
     "name": "decimal",
     "options": [
      {
@@ -455,7 +455,7 @@
     "default": "windows",
     "description": "Line ending written after each record.",
     "kind": "choice",
-    "label": "Line Ending",
+    "label": "Line ending",
     "name": "line_ending",
     "options": [
      {
@@ -489,7 +489,7 @@
     "default": "Wire a table, pick a file, press Save.",
     "description": "CSV save status or error message.",
     "kind": "display",
-    "label": "Info",
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

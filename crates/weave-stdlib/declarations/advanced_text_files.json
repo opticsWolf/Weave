@@ -239,7 +239,7 @@
     "effect": "save",
     "enabled": true,
     "kind": "action",
-    "label": "Save Now",
+    "label": "Save now",
     "name": "btn_save",
     "on_click": "save",
     "persisted": false,

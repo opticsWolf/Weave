@@ -221,7 +221,7 @@
     "default": "auto",
     "description": "Output dtype, or Auto to keep the inferred type.",
     "kind": "choice",
-    "label": "Out Dtype",
+    "label": "Out dtype",
     "name": "dtype",
     "options": [
      {
@@ -271,7 +271,7 @@
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

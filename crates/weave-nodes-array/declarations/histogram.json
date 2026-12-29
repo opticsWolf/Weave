@@ -8,7 +8,7 @@
     "default": "auto_rule",
     "description": "Choose automatic bin-count rules or a fixed number of bins.",
     "kind": "choice",
-    "label": "Bin Mode",
+    "label": "Bin mode",
     "name": "bin_mode",
     "options": [
      {
@@ -114,7 +114,7 @@
     "default": "data_extents",
     "description": "Use the data extents or an explicit min/max range.",
     "kind": "choice",
-    "label": "Range Limit",
+    "label": "Range limit",
     "name": "use_range",
     "options": [
      {
@@ -183,7 +183,7 @@
     "default": "Idle",
     "description": "Last-run bin count or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -477,7 +477,7 @@
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

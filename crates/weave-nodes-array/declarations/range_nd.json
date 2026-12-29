@@ -26,7 +26,7 @@
     "default": "arange",
     "description": "Generate each axis with arange or linspace.",
     "kind": "choice",
-    "label": "Gen Mode",
+    "label": "Gen mode",
     "name": "gen_mode",
     "options": [
      {
@@ -49,7 +49,7 @@
     "default": "shape_fill",
     "description": "How per-axis values are combined into the output array.",
     "kind": "choice",
-    "label": "Result Mode",
+    "label": "Result mode",
     "name": "result_mode",
     "options": [
      {
@@ -180,7 +180,7 @@
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

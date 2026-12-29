@@ -84,7 +84,7 @@
     "default": "false",
     "description": "Keep reduced axes as length-one dimensions.",
     "kind": "choice",
-    "label": "Keep Dims",
+    "label": "Keep dims",
     "name": "keepdims",
     "options": [
      {
@@ -131,7 +131,7 @@
     "default": "--",
     "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -427,7 +427,7 @@
     "default": "--",
     "description": "Last-run value or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

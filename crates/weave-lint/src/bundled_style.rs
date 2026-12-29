@@ -350,6 +350,135 @@ pub(crate) fn check_port_numbering(decl: &Declaration, opts: &Options, out: &mut
     }
 }
 
+/// WL159: a checkbox (`bool` control) must not repeat the same words in both
+/// `label` and `text`.
+pub(crate) fn check_checkbox_duplicate(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    for (i, c) in decl.controls.iter().enumerate() {
+        if c.kind != "bool" {
+            continue;
+        }
+        let label = c.label.as_deref().map(str::trim).unwrap_or("");
+        let text = c.text.as_deref().map(str::trim).unwrap_or("");
+        if !label.is_empty() && !text.is_empty() && label.eq_ignore_ascii_case(text) {
+            let name = c.name.as_deref().unwrap_or("bool");
+            push(
+                out,
+                decl,
+                opts,
+                "WL159",
+                format!("controls[{i}] ({name})"),
+                format!("checkbox {name:?} repeats {label:?} in both label and text"),
+                "omit label (keep text beside the checkbox) or make label and text say different things",
+            );
+        }
+    }
+}
+
+/// WL161: a status display (`status` / `status_text`) should carry the label
+/// `"Status"`, matching the majority of bundled nodes.
+pub(crate) fn check_status_label(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    for (i, c) in decl.controls.iter().enumerate() {
+        if c.kind != "display" {
+            continue;
+        }
+        let Some(name) = c.name.as_deref() else { continue };
+        if !matches!(name, "status" | "status_text") {
+            continue;
+        }
+        let label = c.label.as_deref().map(str::trim).unwrap_or("");
+        if label != "Status" {
+            let shown = if label.is_empty() { "no label" } else { &format!("label {label:?}") };
+            push(
+                out,
+                decl,
+                opts,
+                "WL161",
+                format!("controls[{i}] ({name}).label"),
+                format!("status display {name:?} has {shown} instead of \"Status\""),
+                "set label to \"Status\" to match the other bundled nodes",
+            );
+        }
+    }
+}
+
+const TITLE_STOPWORDS: &[&str] = &[
+    "a", "an", "the", "of", "to", "in", "on", "at", "for", "by", "and", "or", "as", "vs", "vs.", "with",
+    "from", "per", "is",
+];
+
+fn is_acronym_or_special(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+    if trimmed.len() <= 1 {
+        return true;
+    }
+    if trimmed.chars().all(|c| !c.is_ascii_lowercase()) {
+        return true;
+    }
+    matches!(trimmed, "NaN" | "Inf" | "p-Value")
+}
+
+fn is_title_case_label(label: &str) -> bool {
+    let words: Vec<&str> =
+        label.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
+    if words.len() < 2 {
+        return false;
+    }
+    let rest: Vec<&str> = words[1..]
+        .iter()
+        .copied()
+        .filter(|w| {
+            let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '.');
+            !clean.is_empty()
+                && !TITLE_STOPWORDS.contains(&clean.to_ascii_lowercase().as_str())
+                && clean.chars().next().is_some_and(char::is_alphabetic)
+                && !is_acronym_or_special(clean)
+        })
+        .collect();
+    !rest.is_empty()
+        && rest.iter().all(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+        })
+}
+
+fn to_sentence_case_hint(label: &str) -> String {
+    let parts: Vec<&str> = label.split_whitespace().collect();
+    let mut out = Vec::with_capacity(parts.len());
+    for (idx, part) in parts.iter().enumerate() {
+        if idx == 0 || is_acronym_or_special(part) {
+            out.push((*part).to_string());
+        } else {
+            out.push(part.to_lowercase());
+        }
+    }
+    out.join(" ")
+}
+
+/// WL162: control labels should use sentence case (the majority across bundled
+/// nodes: 68 sentence case vs 55 Title Case).
+pub(crate) fn check_label_casing(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    for (i, c) in decl.controls.iter().enumerate() {
+        let Some(label) = c.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if is_title_case_label(label) {
+            let name = c.name.as_deref().unwrap_or(c.kind.as_str());
+            let suggestion = to_sentence_case_hint(label);
+            push(
+                out,
+                decl,
+                opts,
+                "WL162",
+                format!("controls[{i}] ({name}).label"),
+                format!("control label {label:?} is in Title Case instead of sentence case"),
+                format!("use sentence case, such as {suggestion:?}"),
+            );
+        }
+    }
+}
+
 /// Run all bundled style checks enabled behind `--classes`.
 pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     check_icon(decl, opts, out);
@@ -357,6 +486,9 @@ pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) 
     check_type_names(decl, opts, out);
     check_xy_order(decl, opts, out);
     check_port_numbering(decl, opts, out);
+    check_checkbox_duplicate(decl, opts, out);
+    check_status_label(decl, opts, out);
+    check_label_casing(decl, opts, out);
 }
 
 #[cfg(test)]
@@ -518,5 +650,72 @@ mod tests {
         bad.inputs[0].description = "Part 0 to join.".into();
         bad.state.signature = bad.signature();
         assert!(lint(&bad, &bundled).iter().all(|f| f.rule != "WL158"));
+    }
+
+    #[test]
+    fn wl159_wl161_wl162_check_bundled_control_style() {
+        use weave_core::declaration::ControlDecl;
+        let bundled =
+            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+
+        let mut bad = base_decl(None);
+        bad.controls = vec![
+            ControlDecl {
+                kind: "bool".into(),
+                name: Some("trim".into()),
+                role: Some("INTERNAL".into()),
+                label: Some("Trim parts".into()),
+                text: Some("Trim parts".into()),
+                default: Some(json!(false)),
+                ..Default::default()
+            },
+            ControlDecl {
+                kind: "display".into(),
+                name: Some("status".into()),
+                role: Some("DISPLAY".into()),
+                label: Some("Info".into()),
+                default: Some(json!("Idle")),
+                ..Default::default()
+            },
+            ControlDecl {
+                kind: "int".into(),
+                name: Some("window".into()),
+                role: Some("INTERNAL".into()),
+                label: Some("Window Size".into()),
+                default: Some(json!(3)),
+                ..Default::default()
+            },
+        ];
+        bad.state.signature = bad.signature();
+        let found: Vec<_> = lint(&bad, &bundled)
+            .into_iter()
+            .filter(|f| matches!(f.rule.as_str(), "WL159" | "WL161" | "WL162"))
+            .map(|f| f.rule)
+            .collect();
+        assert_eq!(found, ["WL159", "WL161", "WL162"], "{found:#?}");
+
+        // Fixed controls + acronym label -> clean.
+        bad.controls[0].label = None;
+        bad.controls[1].label = Some("Status".into());
+        bad.controls[2].label = Some("Window size".into());
+        bad.controls.push(ControlDecl {
+            kind: "float".into(),
+            name: Some("iqr".into()),
+            role: Some("INTERNAL".into()),
+            label: Some("IQR multiplier".into()),
+            default: Some(json!(1.5)),
+            ..Default::default()
+        });
+        bad.state.signature = bad.signature();
+        assert!(
+            lint(&bad, &bundled)
+                .iter()
+                .all(|f| !matches!(f.rule.as_str(), "WL159" | "WL161" | "WL162"))
+        );
+
+        // Off for plugins.
+        bad.controls[1].label = Some("Info".into());
+        bad.state.signature = bad.signature();
+        assert!(lint(&bad, &Options::default()).iter().all(|f| f.rule != "WL161"));
     }
 }
