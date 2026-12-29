@@ -5,23 +5,25 @@
 //! unpivot.
 //!
 //! Pivot reuses [`crate::group::GroupIndex`] and [`crate::group::aggregate`]
-//! directly so all calculation rules stay in one place.
+//! directly, compacting populated cells so large sparse pivots do not allocate
+//! per-cell state for empty cells.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use weave_core::table::{Column, Table, normalize_column_names};
 
 use crate::group::{
-    AggKind, GroupIndex, aggregate, build_group_index, build_group_index_limited, check_cancel,
-    friendly_dtype, validate_agg,
+    AggKind, ColumnType, FastBuildHasher, GroupIndex, aggregate, build_group_index,
+    build_group_index_limited, check_cancel, gather_opt_rows, gather_rows, is_all_missing, validate_agg,
+    with_col,
 };
 use crate::join::exact_i64_to_f64;
 
 /// Default limit on new columns created by [`pivot`].
 pub const DEFAULT_MAX_PIVOT_COLS: usize = 1_000;
 /// Default limit on result cells (`rows * new_cols`) created by [`pivot`].
-pub const DEFAULT_MAX_PIVOT_CELLS: usize = 50_000_000;
+pub const DEFAULT_MAX_PIVOT_CELLS: usize = 10_000_000;
 /// Default limit on rows created by [`unpivot`].
 pub const DEFAULT_MAX_UNPIVOT_ROWS: usize = 10_000_000;
 
@@ -75,7 +77,6 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    /// Unbiased uniform index in `0..bound` (`bound > 0`) via rejection sampling.
     #[inline]
     fn next_below(&mut self, bound: usize) -> usize {
         let b = bound as u64;
@@ -89,54 +90,26 @@ impl SplitMix64 {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum MergedType {
-    Int,
-    Float,
-    Bool,
-    Str,
-    Date,
-    Datetime,
+fn push_nulls(target: &mut Column, count: usize, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    with_col!(target, |v, _wrap| {
+        for i in 0..count {
+            check_cancel(i, cancelled)?;
+            v.push(None);
+        }
+    });
+    Ok(())
 }
 
-impl MergedType {
-    fn of(col: &Column) -> Self {
-        match col {
-            Column::Int(_) => MergedType::Int,
-            Column::Float(_) => MergedType::Float,
-            Column::Bool(_) => MergedType::Bool,
-            Column::Str(_) => MergedType::Str,
-            Column::Date(_) => MergedType::Date,
-            Column::Datetime(_) => MergedType::Datetime,
-        }
+fn push_same_vec<T: Clone>(
+    d: &mut Vec<Option<T>>,
+    s: &[Option<T>],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    for x in s {
+        check_cancel(d.len(), cancelled)?;
+        d.push(x.clone());
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            MergedType::Int => "Integer",
-            MergedType::Float => "Float",
-            MergedType::Bool => "True/False",
-            MergedType::Str => "Text",
-            MergedType::Date => "Date",
-            MergedType::Datetime => "Date and time",
-        }
-    }
-
-    fn merge(self, other: Self, col_name: &str, table_num: usize, context: &str) -> Result<Self, String> {
-        if self == other {
-            return Ok(self);
-        }
-        match (self, other) {
-            (MergedType::Int, MergedType::Float) | (MergedType::Float, MergedType::Int) => {
-                Ok(MergedType::Float)
-            }
-            _ => Err(format!(
-                "Column {col_name:?} has type {} in table {table_num}, which does not match {} ({context}).",
-                other.label(),
-                self.label()
-            )),
-        }
-    }
+    Ok(())
 }
 
 fn push_column_into(
@@ -146,92 +119,42 @@ fn push_column_into(
     table_num: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
+    if is_all_missing(src) {
+        return push_nulls(target, src.len(), cancelled);
+    }
     match (target, src) {
-        (Column::Int(dst), Column::Int(s)) | (Column::Datetime(dst), Column::Datetime(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                dst.push(*x);
-            }
+        (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
+            push_same_vec(d, s, cancelled)?;
         }
-        (Column::Float(dst), Column::Float(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                dst.push(*x);
-            }
-        }
-        (Column::Float(dst), Column::Int(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
+        (Column::Float(d), Column::Float(s)) => push_same_vec(d, s, cancelled)?,
+        (Column::Bool(d), Column::Bool(s)) => push_same_vec(d, s, cancelled)?,
+        (Column::Str(d), Column::Str(s)) => push_same_vec(d, s, cancelled)?,
+        (Column::Date(d), Column::Date(s)) => push_same_vec(d, s, cancelled)?,
+        (Column::Float(d), Column::Int(s)) => {
+            for x in s {
+                check_cancel(d.len(), cancelled)?;
                 match x {
-                    None => dst.push(None),
+                    None => d.push(None),
                     Some(v) => {
                         let f = exact_i64_to_f64(*v).ok_or_else(|| {
                             format!(
                                 "Column {col_name:?} in table {table_num} has integer {v}, which cannot be represented exactly as Float."
                             )
                         })?;
-                        dst.push(Some(f));
+                        d.push(Some(f));
                     }
                 }
             }
         }
-        (Column::Bool(dst), Column::Bool(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                dst.push(*x);
-            }
-        }
-        (Column::Str(dst), Column::Str(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                dst.push(x.clone());
-            }
-        }
-        (Column::Date(dst), Column::Date(s)) => {
-            for (i, x) in s.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                dst.push(*x);
-            }
-        }
         (t, s) => {
             return Err(format!(
-                "Column {col_name:?} in table {table_num} has type {}, expected {}.",
-                friendly_dtype(s),
-                friendly_dtype(t)
+                "Column {col_name:?} is {} in table {table_num}, expected {}.",
+                ColumnType::of(s).label(),
+                ColumnType::of(t).label()
             ));
         }
     }
     Ok(())
-}
-
-fn push_nulls(target: &mut Column, count: usize, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
-    macro_rules! go {
-        ($v:expr) => {{
-            for i in 0..count {
-                check_cancel(i, cancelled)?;
-                $v.push(None);
-            }
-        }};
-    }
-    match target {
-        Column::Int(v) | Column::Datetime(v) => go!(v),
-        Column::Float(v) => go!(v),
-        Column::Bool(v) => go!(v),
-        Column::Str(v) => go!(v),
-        Column::Date(v) => go!(v),
-    }
-    Ok(())
-}
-
-fn empty_column_of(ty: MergedType, cap: usize) -> Column {
-    match ty {
-        MergedType::Int => Column::Int(Vec::with_capacity(cap)),
-        MergedType::Float => Column::Float(Vec::with_capacity(cap)),
-        MergedType::Bool => Column::Bool(Vec::with_capacity(cap)),
-        MergedType::Str => Column::Str(Vec::with_capacity(cap)),
-        MergedType::Date => Column::Date(Vec::with_capacity(cap)),
-        MergedType::Datetime => Column::Datetime(Vec::with_capacity(cap)),
-    }
 }
 
 /// Append *tables* one below another, matching columns by name.
@@ -252,12 +175,18 @@ pub fn append_tables(
 
     let first = tables[0];
     let out_names: Vec<String> = match on_missing {
-        AppendColumns::CommonOnly => first
-            .names()
-            .iter()
-            .filter(|n| tables[1..].iter().all(|t| t.column_index(n).is_ok()))
-            .cloned()
-            .collect(),
+        AppendColumns::CommonOnly => {
+            let common: Vec<String> = first
+                .names()
+                .iter()
+                .filter(|n| tables[1..].iter().all(|t| t.column_index(n).is_ok()))
+                .cloned()
+                .collect();
+            if common.is_empty() {
+                return Err("No common columns found across the tables to append.".into());
+            }
+            common
+        }
         AppendColumns::Error => {
             let first_set: HashSet<&str> = first.names().iter().map(String::as_str).collect();
             for (ti, tbl) in tables.iter().enumerate().skip(1) {
@@ -282,20 +211,43 @@ pub fn append_tables(
         }
     };
 
-    // Determine merged type for each output column and verify Int->Float exactness before allocating output.
+    // Determine merged type per column. All-missing columns adapt to any other type;
+    // if every occurrence is all-missing, the first table's type wins.
     let mut merged_types = Vec::with_capacity(out_names.len());
     for name in &out_names {
-        let mut cur: Option<MergedType> = None;
+        let mut first_type: Option<ColumnType> = None;
+        let mut chosen: Option<(ColumnType, usize)> = None;
         for (ti, tbl) in tables.iter().enumerate() {
             if let Ok(ci) = tbl.column_index(name) {
-                let ty = MergedType::of(&tbl.columns()[ci]);
-                cur = Some(match cur {
-                    None => ty,
-                    Some(prev) => prev.merge(ty, name, ti + 1, "previous table")?,
-                });
+                let col = tbl.columns()[ci].as_ref();
+                let ty = ColumnType::of(col);
+                if first_type.is_none() {
+                    first_type = Some(ty);
+                }
+                if is_all_missing(col) {
+                    continue;
+                }
+                chosen = match chosen {
+                    None => Some((ty, ti + 1)),
+                    Some((prev_ty, prev_t)) if prev_ty == ty => Some((prev_ty, prev_t)),
+                    Some((ColumnType::Int, _)) if ty == ColumnType::Float => {
+                        Some((ColumnType::Float, ti + 1))
+                    }
+                    Some((ColumnType::Float, prev_t)) if ty == ColumnType::Int => {
+                        Some((ColumnType::Float, prev_t))
+                    }
+                    Some((prev_ty, prev_t)) => {
+                        return Err(format!(
+                            "Column {name:?} is {} in table {prev_t} and {} in table {}.",
+                            prev_ty.label(),
+                            ty.label(),
+                            ti + 1
+                        ));
+                    }
+                };
             }
         }
-        merged_types.push(cur.unwrap_or(MergedType::Str));
+        merged_types.push(chosen.map(|(t, _)| t).or(first_type).unwrap_or(ColumnType::Str));
     }
 
     let total_rows: usize = tables
@@ -303,7 +255,8 @@ pub fn append_tables(
         .try_fold(0_usize, |acc, t| acc.checked_add(t.height()))
         .ok_or_else(|| "Total row count overflows usize.".to_string())?;
 
-    let mut out_cols: Vec<Column> = merged_types.iter().map(|&ty| empty_column_of(ty, total_rows)).collect();
+    let mut out_cols: Vec<Column> =
+        merged_types.iter().map(|&ty| ty.empty_with_capacity(total_rows)).collect();
 
     for (ti, tbl) in tables.iter().enumerate() {
         for (ci, col_name) in out_names.iter().enumerate() {
@@ -327,8 +280,8 @@ pub fn append_tables(
                 let mut v = Vec::with_capacity(total_rows);
                 for (ti, tbl) in tables.iter().enumerate() {
                     let num = (ti + 1) as i64;
-                    for r in 0..tbl.height() {
-                        check_cancel(r, cancelled)?;
+                    for _ in 0..tbl.height() {
+                        check_cancel(v.len(), cancelled)?;
                         v.push(Some(num));
                     }
                 }
@@ -339,8 +292,8 @@ pub fn append_tables(
                 let mut v = Vec::with_capacity(total_rows);
                 for (ti, tbl) in tables.iter().enumerate() {
                     let label: Arc<str> = Arc::from(names[ti].as_str());
-                    for r in 0..tbl.height() {
-                        check_cancel(r, cancelled)?;
+                    for _ in 0..tbl.height() {
+                        check_cancel(v.len(), cancelled)?;
                         v.push(Some(label.clone()));
                     }
                 }
@@ -359,10 +312,7 @@ pub fn take_rows(table: &Table, mode: TakeMode, cancelled: &dyn Fn() -> bool) ->
     let h = table.height();
     let indices: Vec<usize> = match mode {
         TakeMode::First(n) => (0..n.min(h)).collect(),
-        TakeMode::Last(n) => {
-            let start = h.saturating_sub(n);
-            (start..h).collect()
-        }
+        TakeMode::Last(n) => (h.saturating_sub(n)..h).collect(),
         TakeMode::Range { start, end } => {
             if start == 0 {
                 return Err("Row range starts at 1, not 0.".into());
@@ -414,30 +364,11 @@ pub fn take_rows(table: &Table, mode: TakeMode, cancelled: &dyn Fn() -> bool) ->
         }
     };
 
-    let mut out_cols = Vec::with_capacity(table.width());
-    for col in table.columns() {
-        let mut next = empty_column_of(MergedType::of(col), indices.len());
-        macro_rules! gather_checked {
-            ($dst:expr, $src:expr) => {{
-                for (i, &r) in indices.iter().enumerate() {
-                    check_cancel(i, cancelled)?;
-                    $dst.push($src[r].clone());
-                }
-            }};
-        }
-        match (&mut next, col.as_ref()) {
-            (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
-                gather_checked!(d, s)
-            }
-            (Column::Float(d), Column::Float(s)) => gather_checked!(d, s),
-            (Column::Bool(d), Column::Bool(s)) => gather_checked!(d, s),
-            (Column::Str(d), Column::Str(s)) => gather_checked!(d, s),
-            (Column::Date(d), Column::Date(s)) => gather_checked!(d, s),
-            _ => unreachable!("matching column types"),
-        }
-        out_cols.push(Arc::new(next));
-    }
-
+    let out_cols = table
+        .columns()
+        .iter()
+        .map(|col| gather_rows(col, &indices, cancelled).map(Arc::new))
+        .collect::<Result<Vec<_>, _>>()?;
     Table::from_columns(table.names().to_vec(), out_cols)
 }
 
@@ -454,20 +385,40 @@ fn pivot_col_label(col: &Column, row: Option<usize>) -> String {
     col.text(r).unwrap_or_else(|| "missing".into())
 }
 
-fn slice_column(col: &Column, start: usize, end: usize) -> Column {
-    match col {
-        Column::Int(v) => Column::Int(v[start..end].to_vec()),
-        Column::Float(v) => Column::Float(v[start..end].to_vec()),
-        Column::Bool(v) => Column::Bool(v[start..end].to_vec()),
-        Column::Str(v) => Column::Str(v[start..end].to_vec()),
-        Column::Date(v) => Column::Date(v[start..end].to_vec()),
-        Column::Datetime(v) => Column::Datetime(v[start..end].to_vec()),
+fn empty_pivot_column(kind: AggKind, val_col: &Column, n_rows: usize) -> Column {
+    match kind {
+        AggKind::Count | AggKind::CountDistinct => Column::Int(vec![Some(0); n_rows]),
+        AggKind::Sum => match val_col {
+            Column::Float(_) => Column::Float(vec![None; n_rows]),
+            _ => Column::Int(vec![None; n_rows]),
+        },
+        AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(vec![None; n_rows]),
+        AggKind::JoinText => Column::Str(vec![None; n_rows]),
+        AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => {
+            with_col!(val_col, |_v, wrap| wrap(vec![None; n_rows]))
+        }
+    }
+}
+
+fn scatter_pivot_column(dst: &mut Column, src: &Column, cell_pos: &[(usize, usize)], src_idx: usize) {
+    match (dst, src) {
+        (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
+            d[cell_pos[src_idx].1] = s[src_idx];
+        }
+        (Column::Float(d), Column::Float(s)) => d[cell_pos[src_idx].1] = s[src_idx],
+        (Column::Bool(d), Column::Bool(s)) => d[cell_pos[src_idx].1] = s[src_idx],
+        (Column::Str(d), Column::Str(s)) => d[cell_pos[src_idx].1] = s[src_idx].clone(),
+        (Column::Date(d), Column::Date(s)) => d[cell_pos[src_idx].1] = s[src_idx],
+        _ => unreachable!("matching pivot column types"),
     }
 }
 
 /// Pivot *table* by row columns *index*, turning unique values of *columns*
 /// into new columns populated from *values* using *agg* (or erroring on
 /// duplicates when *agg* is `None`).
+///
+/// Aggregates only over populated `(row, column)` cells so sparse pivots up to
+/// `DEFAULT_MAX_PIVOT_CELLS` do not allocate per-cell state for empty cells.
 #[allow(clippy::too_many_arguments)]
 pub fn pivot(
     table: &Table,
@@ -484,7 +435,7 @@ pub fn pivot(
     let mut idx_cols = Vec::with_capacity(index.len());
     for &name in index {
         if !seen_idx.insert(name) {
-            return Err(format!("Pivot row column {name:?} is listed more than once."));
+            return Err(format!("Column that stays {name:?} is listed more than once."));
         }
         idx_cols.push(table.column_index(name)?);
     }
@@ -499,8 +450,10 @@ pub fn pivot(
     let row_key_cols: Vec<&Column> = idx_cols.iter().map(|&i| table.columns()[i].as_ref()).collect();
 
     // Count new columns first and enforce `max_new_cols` before reserving cell memory.
-    let col_groups =
-        build_group_index_limited(table.height(), &[col_col], Some((columns, max_new_cols)), cancelled)?;
+    let col_groups = build_group_index_limited(table.height(), &[col_col], max_new_cols, cancelled)?
+        .ok_or_else(|| {
+            format!("Pivot would create more than {max_new_cols} new columns from {columns:?}.")
+        })?;
     let row_groups = build_group_index(table.height(), &row_key_cols, cancelled)?;
 
     let n_rows = row_groups.n_groups;
@@ -512,20 +465,29 @@ pub fn pivot(
         ));
     }
 
-    // Column-major group id: `col_gid * n_rows + row_gid` so each output column is one contiguous slice.
+    // Compact only populated `(col_gid, row_gid)` cells into dense ids `0..cell_pos.len()`.
+    let mut dense_map: HashMap<u128, usize, FastBuildHasher> = HashMap::with_hasher(FastBuildHasher);
+    let mut cell_pos: Vec<(usize, usize)> = Vec::new();
     let mut cell_row_group = Vec::with_capacity(table.height());
     for r in 0..table.height() {
         check_cancel(r, cancelled)?;
-        cell_row_group.push(col_groups.group_of(r) * n_rows + row_groups.group_of(r));
+        let cg = col_groups.group_of(r);
+        let rg = row_groups.group_of(r);
+        let key = (cg as u128) * (n_rows as u128) + (rg as u128);
+        let cid = *dense_map.entry(key).or_insert_with(|| {
+            let id = cell_pos.len();
+            cell_pos.push((cg, rg));
+            id
+        });
+        cell_row_group.push(cid);
     }
-    let cell_index = GroupIndex::from_row_groups(n_cells as usize, cell_row_group)?;
+    drop(dense_map);
+    let cell_index = GroupIndex::from_row_groups(cell_pos.len(), cell_row_group)?;
 
     if agg.is_none() {
         for r in 0..table.height() {
             check_cancel(r, cancelled)?;
-            let cg = col_groups.group_of(r);
-            let rg = row_groups.group_of(r);
-            let cid = cg * n_rows + rg;
+            let cid = cell_index.group_of(r);
             if cell_index.counts[cid] > 1 {
                 let row_desc = if idx_cols.is_empty() {
                     "(whole table)".to_string()
@@ -550,56 +512,60 @@ pub fn pivot(
         }
     }
 
-    let flat = aggregate(effective_agg, Some(values), Some(val_col), &cell_index, separator, cancelled)?;
+    let dense_vals =
+        aggregate(effective_agg, Some(values), Some(val_col), &cell_index, separator, cancelled)?;
 
     let mut raw_names = Vec::with_capacity(idx_cols.len() + n_cols);
     let mut out_cols = Vec::with_capacity(idx_cols.len() + n_cols);
 
     for &i in &idx_cols {
         raw_names.push(table.names()[i].clone());
-        let idxs: Vec<usize> = row_groups.first_row.iter().filter_map(|&x| x).collect();
-        out_cols.push(Arc::new(table.columns()[i].take(&idxs)?));
+        out_cols.push(Arc::new(gather_opt_rows(&table.columns()[i], &row_groups.first_row, cancelled)?));
     }
 
-    for (c, &first_r) in col_groups.first_row.iter().enumerate() {
-        raw_names.push(pivot_col_label(col_col, first_r));
-        let start = c * n_rows;
-        let end = start + n_rows;
-        out_cols.push(Arc::new(slice_column(&flat, start, end)));
+    let mut pivot_cols: Vec<Column> =
+        (0..n_cols).map(|_| empty_pivot_column(effective_agg, val_col, n_rows)).collect();
+    for (src_idx, &(cg, _rg)) in cell_pos.iter().enumerate() {
+        check_cancel(src_idx, cancelled)?;
+        scatter_pivot_column(&mut pivot_cols[cg], &dense_vals, &cell_pos, src_idx);
+    }
+    for (first_r, col) in col_groups.first_row.iter().zip(pivot_cols) {
+        raw_names.push(pivot_col_label(col_col, *first_r));
+        out_cols.push(Arc::new(col));
     }
 
     let (names, _, _) = normalize_column_names(raw_names);
     Table::from_columns(names, out_cols)
 }
 
-/// Unpivot (melt) *table*: keep *id_cols* and turn *value_cols* (all other
+/// Unpivot (melt) *table*: keep *stay_cols* and turn *value_cols* (all other
 /// columns when empty) into rows of `(name_col, value_col)`.
 pub fn unpivot(
     table: &Table,
-    id_cols: &[&str],
+    stay_cols: &[&str],
     value_cols: &[&str],
     name_col: &str,
     value_col: &str,
     max_rows: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Table, String> {
-    let mut seen_id = HashSet::with_capacity(id_cols.len());
-    let mut id_indices = Vec::with_capacity(id_cols.len());
-    for &name in id_cols {
-        if !seen_id.insert(name) {
-            return Err(format!("Unpivot id column {name:?} is listed more than once."));
+    let mut seen_stay = HashSet::with_capacity(stay_cols.len());
+    let mut stay_indices = Vec::with_capacity(stay_cols.len());
+    for &name in stay_cols {
+        if !seen_stay.insert(name) {
+            return Err(format!("Column that stays {name:?} is listed more than once."));
         }
-        id_indices.push(table.column_index(name)?);
+        stay_indices.push(table.column_index(name)?);
     }
 
     let val_indices: Vec<usize> = if value_cols.is_empty() {
-        (0..table.width()).filter(|i| !id_indices.contains(i)).collect()
+        (0..table.width()).filter(|i| !stay_indices.contains(i)).collect()
     } else {
         let mut seen_v = HashSet::with_capacity(value_cols.len());
         let mut out = Vec::with_capacity(value_cols.len());
         for &name in value_cols {
             if !seen_v.insert(name) {
-                return Err(format!("Unpivot value column {name:?} is listed more than once."));
+                return Err(format!("Value column {name:?} is listed more than once."));
             }
             out.push(table.column_index(name)?);
         }
@@ -610,28 +576,34 @@ pub fn unpivot(
         return Err("Unpivot needs at least one value column.".into());
     }
 
-    // Check types across value columns (Int + Float allowed if all ints are exact).
-    let mut merged = MergedType::of(&table.columns()[val_indices[0]]);
-    for &vi in &val_indices[1..] {
-        let ty = MergedType::of(&table.columns()[vi]);
-        if ty != merged
-            && !matches!(
-                (merged, ty),
-                (MergedType::Int, MergedType::Float) | (MergedType::Float, MergedType::Int)
-            )
-        {
-            return Err(format!(
-                "Cannot unpivot columns with different types: {:?} ({}) and {:?} ({}). \
-                 Use Change Column Type first.",
-                table.names()[val_indices[0]],
-                merged.label(),
-                table.names()[vi],
-                ty.label()
-            ));
+    // Merge types across value columns. All-missing columns adapt to any other type;
+    // if every value column is all-missing, the first one's type wins.
+    let first_ty = ColumnType::of(&table.columns()[val_indices[0]]);
+    let mut chosen: Option<(ColumnType, &str)> = None;
+    for &vi in &val_indices {
+        let col = table.columns()[vi].as_ref();
+        if is_all_missing(col) {
+            continue;
         }
-        merged =
-            if merged == MergedType::Float || ty == MergedType::Float { MergedType::Float } else { merged };
+        let ty = ColumnType::of(col);
+        let cname = table.names()[vi].as_str();
+        chosen = match chosen {
+            None => Some((ty, cname)),
+            Some((prev_ty, prev_name)) if prev_ty == ty => Some((prev_ty, prev_name)),
+            Some((ColumnType::Int, _)) if ty == ColumnType::Float => Some((ColumnType::Float, cname)),
+            Some((ColumnType::Float, prev_name)) if ty == ColumnType::Int => {
+                Some((ColumnType::Float, prev_name))
+            }
+            Some((prev_ty, prev_name)) => {
+                return Err(format!(
+                    "Column {prev_name:?} is {} and column {cname:?} is {}. Use Change Column Type first.",
+                    prev_ty.label(),
+                    ty.label()
+                ));
+            }
+        };
     }
+    let merged = chosen.map(|(t, _)| t).unwrap_or(first_ty);
 
     // Overflow-free pre-count before allocating output memory.
     let h = table.height();
@@ -645,7 +617,7 @@ pub fn unpivot(
     let cap = total_rows as usize;
 
     // Validate exactness for Int -> Float before building output.
-    if merged == MergedType::Float {
+    if merged == ColumnType::Float {
         for &vi in &val_indices {
             if let Column::Int(ints) = table.columns()[vi].as_ref() {
                 for (r, item) in ints.iter().enumerate() {
@@ -664,40 +636,24 @@ pub fn unpivot(
         }
     }
 
-    let mut raw_names = Vec::with_capacity(id_indices.len() + 2);
-    let mut out_cols: Vec<Arc<Column>> = Vec::with_capacity(id_indices.len() + 2);
+    let mut raw_names = Vec::with_capacity(stay_indices.len() + 2);
+    let mut out_cols: Vec<Arc<Column>> = Vec::with_capacity(stay_indices.len() + 2);
 
-    // Repeat each id column k times per row (for each old row, its unpivoted columns in order).
-    for &ii in &id_indices {
+    // Repeat each staying column k times per row using the shared gather helper.
+    let mut repeat_indices = Vec::with_capacity(cap);
+    let mut written = 0_usize;
+    for r in 0..h {
+        for _ in 0..k {
+            check_cancel(written, cancelled)?;
+            written += 1;
+            repeat_indices.push(r);
+        }
+    }
+    for &ii in &stay_indices {
         raw_names.push(table.names()[ii].clone());
-        let src = table.columns()[ii].as_ref();
-        let mut dst = empty_column_of(MergedType::of(src), cap);
-        let mut written = 0_usize;
-        macro_rules! repeat_rows {
-            ($d:expr, $s:expr) => {{
-                for item in $s {
-                    for _ in 0..k {
-                        check_cancel(written, cancelled)?;
-                        written += 1;
-                        $d.push(item.clone());
-                    }
-                }
-            }};
-        }
-        match (&mut dst, src) {
-            (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
-                repeat_rows!(d, s)
-            }
-            (Column::Float(d), Column::Float(s)) => repeat_rows!(d, s),
-            (Column::Bool(d), Column::Bool(s)) => repeat_rows!(d, s),
-            (Column::Str(d), Column::Str(s)) => repeat_rows!(d, s),
-            (Column::Date(d), Column::Date(s)) => repeat_rows!(d, s),
-            _ => unreachable!("matching types"),
-        }
-        out_cols.push(Arc::new(dst));
+        out_cols.push(Arc::new(gather_rows(&table.columns()[ii], &repeat_indices, cancelled)?));
     }
 
-    // Build `name` column.
     let val_names: Vec<Arc<str>> =
         val_indices.iter().map(|&i| Arc::from(table.names()[i].as_str())).collect();
     let mut names_vec = Vec::with_capacity(cap);
@@ -712,22 +668,33 @@ pub fn unpivot(
     raw_names.push(name_col.to_string());
     out_cols.push(Arc::new(Column::Str(names_vec)));
 
-    // Build `value` column.
-    let val_refs: Vec<&Column> = val_indices.iter().map(|&i| table.columns()[i].as_ref()).collect();
-    let mut vals_col = empty_column_of(merged, cap);
+    let val_refs: Vec<(&Column, bool)> = val_indices
+        .iter()
+        .map(|&i| {
+            let c = table.columns()[i].as_ref();
+            (c, is_all_missing(c))
+        })
+        .collect();
+    let mut vals_col = merged.empty_with_capacity(cap);
     let mut written = 0_usize;
     for r in 0..h {
-        for col in &val_refs {
+        for &(col, all_miss) in &val_refs {
             check_cancel(written, cancelled)?;
             written += 1;
-            match (&mut vals_col, *col) {
-                (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => d.push(s[r]),
-                (Column::Float(d), Column::Float(s)) => d.push(s[r]),
-                (Column::Float(d), Column::Int(s)) => d.push(s[r].map(|i| i as f64)),
-                (Column::Bool(d), Column::Bool(s)) => d.push(s[r]),
-                (Column::Str(d), Column::Str(s)) => d.push(s[r].clone()),
-                (Column::Date(d), Column::Date(s)) => d.push(s[r]),
-                _ => unreachable!("types validated"),
+            if all_miss {
+                with_col!(&mut vals_col, |d, _wrap| d.push(None));
+            } else {
+                match (&mut vals_col, col) {
+                    (Column::Int(d), Column::Int(s)) | (Column::Datetime(d), Column::Datetime(s)) => {
+                        d.push(s[r])
+                    }
+                    (Column::Float(d), Column::Float(s)) => d.push(s[r]),
+                    (Column::Float(d), Column::Int(s)) => d.push(s[r].map(|i| i as f64)),
+                    (Column::Bool(d), Column::Bool(s)) => d.push(s[r]),
+                    (Column::Str(d), Column::Str(s)) => d.push(s[r].clone()),
+                    (Column::Date(d), Column::Date(s)) => d.push(s[r]),
+                    _ => unreachable!("types validated"),
+                }
             }
         }
     }
@@ -741,7 +708,6 @@ pub fn unpivot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use weave_core::value::Value;
 
     fn never() -> bool {
@@ -749,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn append_tables_rules_and_errors() {
+    fn append_tables_rules_and_all_missing_and_errors() {
         let t1 = Table::new(
             vec!["a".into(), "b".into()],
             vec![Column::Int(vec![Some(1), Some(2)]), Column::Str(vec![Some("x".into()), None])],
@@ -784,15 +750,32 @@ mod tests {
         let common = append_tables(&[&t1, &t2], AppendColumns::CommonOnly, None, &never).unwrap();
         assert_eq!(common.names(), ["a", "b"]);
 
+        // CommonOnly with no common columns errors.
+        let disjoint = Table::new(vec!["z".into()], vec![Column::Int(vec![Some(1)])]).unwrap();
+        assert!(append_tables(&[&t1, &disjoint], AppendColumns::CommonOnly, None, &never).is_err());
+
+        // All-missing Text column (e.g. empty CSV column) fits Integer column.
+        let empty_csv = Table::new(vec!["a".into()], vec![Column::Str(vec![None, None])]).unwrap();
+        let merged = append_tables(&[&empty_csv, &t1], AppendColumns::FillMissing, None, &never).unwrap();
+        assert_eq!(merged.columns()[0].dtype(), "Int64");
+        assert!(merged.columns()[0].is_null(0));
+        assert_eq!(merged.columns()[0].value(2), Value::Int(1));
+
+        // All-missing everywhere keeps the first table's type.
+        let empty_int = Table::new(vec!["a".into()], vec![Column::Int(vec![])]).unwrap();
+        let both_empty =
+            append_tables(&[&empty_csv, &empty_int], AppendColumns::FillMissing, None, &never).unwrap();
+        assert_eq!(both_empty.columns()[0].dtype(), "String");
+
         assert!(append_tables(&[&t1, &t2], AppendColumns::Error, None, &never).is_err());
 
-        // Type mismatch names column, both types, and table number.
-        let t_bad = Table::new(vec!["a".into()], vec![Column::Str(vec![Some("no".into())])]).unwrap();
-        let err = append_tables(&[&t1, &t_bad], AppendColumns::FillMissing, None, &never).unwrap_err();
-        assert!(
-            err.contains("a") && err.contains("Integer") && err.contains("Text") && err.contains("table 2"),
-            "{err}"
-        );
+        // Type mismatch names column, both types, and both table numbers.
+        let t_str = Table::new(vec!["x".into()], vec![Column::Str(vec![Some("hi".into())])]).unwrap();
+        let t_empty = Table::new(vec!["x".into()], vec![Column::Bool(vec![None])]).unwrap();
+        let t_int = Table::new(vec!["x".into()], vec![Column::Int(vec![Some(1)])]).unwrap();
+        let err =
+            append_tables(&[&t_str, &t_empty, &t_int], AppendColumns::FillMissing, None, &never).unwrap_err();
+        assert_eq!(err, "Column \"x\" is Text in table 1 and Integer in table 3.");
     }
 
     #[test]
@@ -818,7 +801,6 @@ mod tests {
         let r1 = take_rows(&t, TakeMode::Random { count: 4, seed: 42 }, &never).unwrap();
         let r2 = take_rows(&t, TakeMode::Random { count: 4, seed: 42 }, &never).unwrap();
         assert_eq!(r1, r2);
-        // Preserves ascending original order and has no duplicates.
         let vals: Vec<i64> = (0..4)
             .map(|r| match r1.columns()[0].value(r) {
                 Value::Int(i) => i,
@@ -840,12 +822,11 @@ mod tests {
         )
         .unwrap();
 
-        // Duplicate cell without agg errors and names row and column.
-        let err = pivot(&t, &["r"], "c", "v", None, ",", 1000, 50_000_000, &never).unwrap_err();
+        let err = pivot(&t, &["r"], "c", "v", None, ",", 1000, DEFAULT_MAX_PIVOT_CELLS, &never).unwrap_err();
         assert!(err.contains("r1") && err.contains("1.0"), "{err}");
 
-        // With Sum aggregation, missing col -> "missing", NaN col -> "NaN", empty cells -> missing.
-        let p = pivot(&t, &["r"], "c", "v", Some(AggKind::Sum), ",", 1000, 50_000_000, &never).unwrap();
+        let p = pivot(&t, &["r"], "c", "v", Some(AggKind::Sum), ",", 1000, DEFAULT_MAX_PIVOT_CELLS, &never)
+            .unwrap();
         assert_eq!(p.names(), ["r", "1.0", "missing", "NaN"]);
         assert_eq!(p.height(), 2);
         assert_eq!(p.columns()[1].value(0), Value::Int(15));
@@ -854,42 +835,48 @@ mod tests {
         assert!(p.columns()[1].is_null(1));
         assert_eq!(p.columns()[3].value(1), Value::Int(30));
 
-        // Column limit enforced.
-        let err_cols =
-            pivot(&t, &["r"], "c", "v", Some(AggKind::Sum), ",", 2, 50_000_000, &never).unwrap_err();
-        assert!(err_cols.contains("2"), "{err_cols}");
+        // Empty cells give 0 for Count / CountDistinct.
+        let pc =
+            pivot(&t, &["r"], "c", "v", Some(AggKind::Count), ",", 1000, DEFAULT_MAX_PIVOT_CELLS, &never)
+                .unwrap();
+        assert_eq!(pc.columns()[3].value(0), Value::Int(0));
+        assert_eq!(pc.columns()[1].value(1), Value::Int(0));
 
-        // Cell limit enforced.
+        let err_cols =
+            pivot(&t, &["r"], "c", "v", Some(AggKind::Sum), ",", 2, DEFAULT_MAX_PIVOT_CELLS, &never)
+                .unwrap_err();
+        assert!(err_cols.contains("Pivot") && err_cols.contains("2"), "{err_cols}");
+
         let err_cells = pivot(&t, &["r"], "c", "v", Some(AggKind::Sum), ",", 1000, 5, &never).unwrap_err();
         assert!(err_cells.contains("6") && err_cells.contains("5"), "{err_cells}");
     }
 
     #[test]
-    fn unpivot_rules_and_limits() {
+    fn unpivot_rules_all_missing_and_limits() {
         let t = Table::new(
-            vec!["id".into(), "q1".into(), "q2".into()],
+            vec!["id".into(), "q1".into(), "q2".into(), "q_empty".into()],
             vec![
                 Column::Str(vec![Some("a".into()), Some("b".into())]),
                 Column::Int(vec![Some(10), Some(20)]),
                 Column::Float(vec![Some(1.5), None]),
+                Column::Str(vec![None, None]),
             ],
         )
         .unwrap();
         let u = unpivot(&t, &["id"], &[], "name", "value", 10_000_000, &never).unwrap();
         assert_eq!(u.names(), ["id", "name", "value"]);
-        assert_eq!(u.height(), 4);
-        assert_eq!(u.columns()[0].value(0), Value::str("a"));
-        assert_eq!(u.columns()[1].value(0), Value::str("q1"));
+        assert_eq!(u.height(), 6);
+        assert_eq!(u.columns()[2].dtype(), "Float64");
         assert_eq!(u.columns()[2].value(0), Value::Float(10.0));
-        assert_eq!(u.columns()[1].value(1), Value::str("q2"));
         assert_eq!(u.columns()[2].value(1), Value::Float(1.5));
-        assert!(u.columns()[2].is_null(3));
+        assert!(u.columns()[2].is_null(2));
 
-        // Limit enforced.
-        let err_lim = unpivot(&t, &["id"], &[], "name", "value", 3, &never).unwrap_err();
-        assert!(err_lim.contains("4") && err_lim.contains("3"), "{err_lim}");
+        let err_lim = unpivot(&t, &["id"], &[], "name", "value", 5, &never).unwrap_err();
+        assert!(err_lim.contains("6") && err_lim.contains("5"), "{err_lim}");
 
-        // Incompatible types propose Change Column Type.
+        let err_dup = unpivot(&t, &["id", "id"], &[], "name", "value", 10_000_000, &never).unwrap_err();
+        assert!(err_dup.contains("Column that stays"), "{err_dup}");
+
         let bad = Table::new(
             vec!["id".into(), "a".into(), "b".into()],
             vec![
@@ -900,7 +887,7 @@ mod tests {
         )
         .unwrap();
         let err_ty = unpivot(&bad, &["id"], &[], "name", "value", 10_000_000, &never).unwrap_err();
-        assert!(err_ty.contains("Change Column Type"), "{err_ty}");
+        assert_eq!(err_ty, "Column \"a\" is Integer and column \"b\" is Text. Use Change Column Type first.");
     }
 
     struct Rng(u64);
@@ -976,7 +963,6 @@ mod tests {
                 }
             }
 
-            // Random unpivot round-trip order check.
             let t2 = Table::new(
                 vec!["id".into(), "x".into(), "y".into()],
                 vec![

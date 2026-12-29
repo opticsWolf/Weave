@@ -127,16 +127,127 @@ impl Hasher for FastHasher {
     }
 }
 
-/// User-facing type name for error messages.
-pub(crate) fn friendly_dtype(col: &Column) -> &'static str {
-    match col {
-        Column::Int(_) => "Integer",
-        Column::Float(_) => "Float",
-        Column::Bool(_) => "True/False",
-        Column::Str(_) => "Text",
-        Column::Date(_) => "Date",
-        Column::Datetime(_) => "Date and time",
+/// Column value type shared across all table operations in this crate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ColumnType {
+    Int,
+    Float,
+    Bool,
+    Str,
+    Date,
+    Datetime,
+}
+
+impl ColumnType {
+    pub fn label(self) -> &'static str {
+        match self {
+            ColumnType::Int => "Integer",
+            ColumnType::Float => "Float",
+            ColumnType::Bool => "True/False",
+            ColumnType::Str => "Text",
+            ColumnType::Date => "Date",
+            ColumnType::Datetime => "Date and time",
+        }
     }
+
+    pub fn of(col: &Column) -> Self {
+        match col {
+            Column::Int(_) => ColumnType::Int,
+            Column::Float(_) => ColumnType::Float,
+            Column::Bool(_) => ColumnType::Bool,
+            Column::Str(_) => ColumnType::Str,
+            Column::Date(_) => ColumnType::Date,
+            Column::Datetime(_) => ColumnType::Datetime,
+        }
+    }
+
+    pub fn empty_with_capacity(self, cap: usize) -> Column {
+        match self {
+            ColumnType::Int => Column::Int(Vec::with_capacity(cap)),
+            ColumnType::Float => Column::Float(Vec::with_capacity(cap)),
+            ColumnType::Bool => Column::Bool(Vec::with_capacity(cap)),
+            ColumnType::Str => Column::Str(Vec::with_capacity(cap)),
+            ColumnType::Date => Column::Date(Vec::with_capacity(cap)),
+            ColumnType::Datetime => Column::Datetime(Vec::with_capacity(cap)),
+        }
+    }
+}
+
+/// Apply an expression `$body` binding `$vec` (the inner `Vec<Option<T>>`) and
+/// `$wrap` (the `Column` constructor) for whichever variant `$col` holds.
+macro_rules! with_col {
+    ($col:expr, |$vec:ident, $wrap:ident| $body:expr) => {
+        match $col {
+            Column::Int($vec) => {
+                #[allow(unused_imports)]
+                use Column::Int as $wrap;
+                $body
+            }
+            Column::Float($vec) => {
+                #[allow(unused_imports)]
+                use Column::Float as $wrap;
+                $body
+            }
+            Column::Bool($vec) => {
+                #[allow(unused_imports)]
+                use Column::Bool as $wrap;
+                $body
+            }
+            Column::Str($vec) => {
+                #[allow(unused_imports)]
+                use Column::Str as $wrap;
+                $body
+            }
+            Column::Date($vec) => {
+                #[allow(unused_imports)]
+                use Column::Date as $wrap;
+                $body
+            }
+            Column::Datetime($vec) => {
+                #[allow(unused_imports)]
+                use Column::Datetime as $wrap;
+                $body
+            }
+        }
+    };
+}
+pub(crate) use with_col;
+
+/// Whether every cell in *col* is missing (always `true` for a 0-row column).
+pub(crate) fn is_all_missing(col: &Column) -> bool {
+    with_col!(col, |v, _wrap| v.iter().all(Option::is_none))
+}
+
+fn gather_vec<T: Clone>(
+    v: &[Option<T>],
+    indices: &[usize],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<Option<T>>, String> {
+    let mut out = Vec::with_capacity(indices.len());
+    for (i, &idx) in indices.iter().enumerate() {
+        check_cancel(i, cancelled)?;
+        out.push(if idx == usize::MAX { None } else { v[idx].clone() });
+    }
+    Ok(out)
+}
+
+/// Single shared gather helper: `usize::MAX` produces a missing cell.
+pub(crate) fn gather_rows(
+    col: &Column,
+    indices: &[usize],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Column, String> {
+    with_col!(col, |v, wrap| Ok(wrap(gather_vec(v, indices, cancelled)?)))
+}
+
+/// Gather using `Option<usize>` row indices (`None` produces a missing cell).
+pub(crate) fn gather_opt_rows(
+    col: &Column,
+    indices: &[Option<usize>],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Column, String> {
+    let raw: Vec<usize> = indices.iter().map(|i| i.unwrap_or(usize::MAX)).collect();
+    gather_rows(col, &raw, cancelled)
 }
 
 /// Aggregation calculations supported by Group (and later Pivot).
@@ -247,7 +358,7 @@ pub fn validate_agg(kind: AggKind, col_name: Option<&str>, col: Option<&Column>)
         return Err(format!(
             "Cannot calculate {} of column {name:?} because its type is {}.",
             kind.label(),
-            friendly_dtype(col)
+            ColumnType::of(col).label()
         ));
     }
     Ok(())
@@ -352,46 +463,41 @@ pub(crate) fn build_group_index(
     key_cols: &[&Column],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<GroupIndex, String> {
-    build_group_index_limited(n_rows, key_cols, None, cancelled)
+    Ok(build_group_index_limited(n_rows, key_cols, usize::MAX, cancelled)?
+        .expect("unlimited group build never hits limit"))
 }
 
+/// Like [`build_group_index`], returning `Ok(None)` without writing a
+/// caller-specific error when distinct groups exceed `max_groups`.
 pub(crate) fn build_group_index_limited(
     n_rows: usize,
     key_cols: &[&Column],
-    max_groups: Option<(&str, usize)>,
+    max_groups: usize,
     cancelled: &dyn Fn() -> bool,
-) -> Result<GroupIndex, String> {
-    let check_limit = |next_count: usize| -> Result<(), String> {
-        if let Some((label, limit)) = max_groups
-            && next_count > limit
-        {
-            return Err(format!("Pivot would create more than {limit} new columns from {label:?}."));
-        }
-        Ok(())
-    };
+) -> Result<Option<GroupIndex>, String> {
     if key_cols.is_empty() {
         // Without grouping columns, the whole table is one group even when empty.
         let (first_row, last_row) =
             if n_rows > 0 { (vec![Some(0)], vec![Some(n_rows - 1)]) } else { (vec![None], vec![None]) };
-        return Ok(GroupIndex {
+        return Ok(Some(GroupIndex {
             n_groups: 1,
             row_group: Vec::new(),
             single_group: true,
             first_row,
             last_row,
             counts: vec![n_rows],
-        });
+        }));
     }
 
     if n_rows == 0 {
-        return Ok(GroupIndex {
+        return Ok(Some(GroupIndex {
             n_groups: 0,
             row_group: Vec::new(),
             single_group: false,
             first_row: Vec::new(),
             last_row: Vec::new(),
             counts: Vec::new(),
-        });
+        }));
     }
 
     let mut row_group = Vec::with_capacity(n_rows);
@@ -413,7 +519,9 @@ pub(crate) fn build_group_index_limited(
                     }
                     None => {
                         let id = first_row.len();
-                        check_limit(id + 1)?;
+                        if id + 1 > max_groups {
+                            return Ok(None);
+                        }
                         map.insert(key, id);
                         first_row.push(Some(r));
                         last_row.push(Some(r));
@@ -445,7 +553,9 @@ pub(crate) fn build_group_index_limited(
                         }
                         None => {
                             let id = first_row.len();
-                            check_limit(id + 1)?;
+                            if id + 1 > max_groups {
+                                return Ok(None);
+                            }
                             map.insert(key, id);
                             first_row.push(Some(r));
                             last_row.push(Some(r));
@@ -473,7 +583,9 @@ pub(crate) fn build_group_index_limited(
                         id
                     } else {
                         let id = first_row.len();
-                        check_limit(id + 1)?;
+                        if id + 1 > max_groups {
+                            return Ok(None);
+                        }
                         slots[slot] = id;
                         first_row.push(Some(r));
                         last_row.push(Some(r));
@@ -497,7 +609,9 @@ pub(crate) fn build_group_index_limited(
                 }
                 None => {
                     let id = first_row.len();
-                    check_limit(id + 1)?;
+                    if id + 1 > max_groups {
+                        return Ok(None);
+                    }
                     map.insert(key, id);
                     first_row.push(Some(r));
                     last_row.push(Some(r));
@@ -509,7 +623,14 @@ pub(crate) fn build_group_index_limited(
         }
     }
 
-    Ok(GroupIndex { n_groups: first_row.len(), row_group, single_group: false, first_row, last_row, counts })
+    Ok(Some(GroupIndex {
+        n_groups: first_row.len(),
+        row_group,
+        single_group: false,
+        first_row,
+        last_row,
+        counts,
+    }))
 }
 
 // --- shared numeric helpers -------------------------------------------------
@@ -669,39 +790,9 @@ fn empty_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
         },
         AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(Vec::new()),
         AggKind::JoinText => Column::Str(Vec::new()),
-        AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => match col.expect("validated") {
-            Column::Int(_) => Column::Int(Vec::new()),
-            Column::Float(_) => Column::Float(Vec::new()),
-            Column::Bool(_) => Column::Bool(Vec::new()),
-            Column::Str(_) => Column::Str(Vec::new()),
-            Column::Date(_) => Column::Date(Vec::new()),
-            Column::Datetime(_) => Column::Datetime(Vec::new()),
-        },
-    }
-}
-
-fn gather_optional_rows(
-    col: &Column,
-    indices: &[Option<usize>],
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Column, String> {
-    macro_rules! go {
-        ($v:expr, $wrap:expr) => {{
-            let mut out = Vec::with_capacity(indices.len());
-            for (i, &idx) in indices.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                out.push(idx.and_then(|r| $v[r].clone()));
-            }
-            Ok($wrap(out))
-        }};
-    }
-    match col {
-        Column::Int(v) => go!(v, Column::Int),
-        Column::Float(v) => go!(v, Column::Float),
-        Column::Bool(v) => go!(v, Column::Bool),
-        Column::Str(v) => go!(v, Column::Str),
-        Column::Date(v) => go!(v, Column::Date),
-        Column::Datetime(v) => go!(v, Column::Datetime),
+        AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => {
+            ColumnType::of(col.expect("validated")).empty_with_capacity(0)
+        }
     }
 }
 
@@ -1024,8 +1115,8 @@ pub fn aggregate(
             }
         }
 
-        AggKind::First => gather_optional_rows(col.expect("validated"), &groups.first_row, cancelled),
-        AggKind::Last => gather_optional_rows(col.expect("validated"), &groups.last_row, cancelled),
+        AggKind::First => gather_opt_rows(col.expect("validated"), &groups.first_row, cancelled),
+        AggKind::Last => gather_opt_rows(col.expect("validated"), &groups.last_row, cancelled),
 
         AggKind::JoinText => {
             let col = col.expect("validated");
@@ -1084,7 +1175,7 @@ pub fn group_by(
 
     for &idx in &key_indices {
         raw_names.push(table.names()[idx].clone());
-        out_cols.push(Arc::new(gather_optional_rows(&table.columns()[idx], &groups.first_row, cancelled)?));
+        out_cols.push(Arc::new(gather_opt_rows(&table.columns()[idx], &groups.first_row, cancelled)?));
     }
 
     for (agg, col_idx) in resolved {

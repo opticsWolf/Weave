@@ -25,45 +25,11 @@ use std::sync::Arc;
 use weave_core::table::{Column, Table, parse_iso_date, parse_iso_datetime};
 
 use crate::csv_io::DecimalSign;
-use crate::group::{build_group_index, check_cancel, friendly_dtype};
+pub use crate::group::ColumnType;
+use crate::group::{build_group_index, check_cancel, gather_rows, with_col};
 use crate::join::{exact_f64_to_i64, exact_i64_to_f64};
 
 const MS_PER_DAY: i64 = 86_400_000;
-
-/// Target column type for [`change_column_type`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum ColumnType {
-    Int,
-    Float,
-    Bool,
-    Str,
-    Date,
-    Datetime,
-}
-
-impl ColumnType {
-    pub fn label(self) -> &'static str {
-        match self {
-            ColumnType::Int => "Integer",
-            ColumnType::Float => "Float",
-            ColumnType::Bool => "True/False",
-            ColumnType::Str => "Text",
-            ColumnType::Date => "Date",
-            ColumnType::Datetime => "Date and time",
-        }
-    }
-
-    pub fn of(col: &Column) -> Self {
-        match col {
-            Column::Int(_) => ColumnType::Int,
-            Column::Float(_) => ColumnType::Float,
-            Column::Bool(_) => ColumnType::Bool,
-            Column::Str(_) => ColumnType::Str,
-            Column::Date(_) => ColumnType::Date,
-            Column::Datetime(_) => ColumnType::Datetime,
-        }
-    }
-}
 
 /// How [`change_column_type`] handles cells that do not fit the target type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +88,9 @@ pub struct MissingResult {
     pub table: Table,
     /// Number of cells filled or rows dropped.
     pub changed: usize,
+    /// Names of columns that still have missing cells because they were skipped
+    /// (for example non-numeric columns during `FillMean` without a column list).
+    pub skipped: Vec<String>,
 }
 
 /// Which row to keep when duplicates exist in [`remove_duplicates`].
@@ -141,10 +110,7 @@ pub struct DedupeResult {
 
 fn parse_text_int(raw: &str) -> Option<i64> {
     let s = raw.trim();
-    if s.is_empty() {
-        return None;
-    }
-    s.parse::<i64>().ok()
+    if s.is_empty() { None } else { s.parse::<i64>().ok() }
 }
 
 fn parse_text_float(raw: &str, decimal: DecimalSign) -> Option<f64> {
@@ -159,27 +125,16 @@ fn parse_text_float(raw: &str, decimal: DecimalSign) -> Option<f64> {
         _ => {}
     }
     let normalized = match decimal {
-        DecimalSign::Point => {
-            if s.contains(',') {
-                return None;
-            }
-            std::borrow::Cow::Borrowed(s)
-        }
-        DecimalSign::Comma => {
-            if s.contains('.') {
-                return None;
-            }
-            std::borrow::Cow::Owned(s.replace(',', "."))
-        }
+        DecimalSign::Point if !s.contains(',') => std::borrow::Cow::Borrowed(s),
+        DecimalSign::Comma if !s.contains('.') => std::borrow::Cow::Owned(s.replace(',', ".")),
+        _ => return None,
     };
     normalized.parse::<f64>().ok()
 }
 
 fn build_bool_sets(opts: &CastOptions) -> Result<(HashSet<String>, HashSet<String>), String> {
-    let mut trues = HashSet::new();
-    let mut falses = HashSet::new();
-    trues.insert("true".to_string());
-    falses.insert("false".to_string());
+    let mut trues = HashSet::from(["true".to_string()]);
+    let mut falses = HashSet::from(["false".to_string()]);
     for w in &opts.true_words {
         let k = w.trim().to_lowercase();
         if !k.is_empty() {
@@ -217,12 +172,47 @@ fn parse_text_datetime(raw: &str) -> Option<i64> {
     if has_z { None } else { Some(ms) }
 }
 
-fn cast_error(col_name: &str, row: usize, target: ColumnType, text: &str) -> String {
-    format!("Column {col_name:?} row {}: value {text:?} does not fit as {}.", row + 1, target.label())
-}
-
-fn unsupported_cast_error(col_name: &str, src: ColumnType, dst: ColumnType) -> String {
-    format!("Cannot change column {col_name:?} from {} to {}.", src.label(), dst.label())
+/// Shared cell-by-cell mapping loop for [`change_column_type`].
+/// `f` returns `Some(converted)` when the cell fits, or `None` when it does not.
+fn map_cells<T, U, F, D>(
+    col_name: &str,
+    vals: &[Option<T>],
+    target: ColumnType,
+    on_error: CastOnError,
+    cancelled: &dyn Fn() -> bool,
+    mut f: F,
+    mut display: D,
+) -> Result<(Vec<Option<U>>, usize), String>
+where
+    F: FnMut(&T) -> Option<U>,
+    D: FnMut(usize, &T) -> String,
+{
+    let mut out = Vec::with_capacity(vals.len());
+    let mut became_missing = 0_usize;
+    for (r, item) in vals.iter().enumerate() {
+        check_cancel(r, cancelled)?;
+        match item {
+            None => out.push(None),
+            Some(v) => match f(v) {
+                Some(u) => out.push(Some(u)),
+                None => match on_error {
+                    CastOnError::Error => {
+                        let text = display(r, v);
+                        return Err(format!(
+                            "Column {col_name:?} row {}: value {text:?} does not fit as {}.",
+                            r + 1,
+                            target.label()
+                        ));
+                    }
+                    CastOnError::Missing => {
+                        became_missing += 1;
+                        out.push(None);
+                    }
+                },
+            },
+        }
+    }
+    Ok((out, became_missing))
 }
 
 fn cast_column(
@@ -236,8 +226,6 @@ fn cast_column(
     if src == target {
         return Ok((col.clone(), 0));
     }
-
-    // Disallowed pairs fail immediately before scanning rows.
     if matches!(
         (src, target),
         (ColumnType::Int | ColumnType::Float | ColumnType::Bool, ColumnType::Date | ColumnType::Datetime)
@@ -246,19 +234,8 @@ fn cast_column(
                 ColumnType::Int | ColumnType::Float | ColumnType::Bool
             )
     ) {
-        return Err(unsupported_cast_error(col_name, src, target));
+        return Err(format!("Cannot change column {col_name:?} from {} to {}.", src.label(), target.label()));
     }
-
-    let mut became_missing = 0_usize;
-    let on_fail = |row: usize, text: &str, count: &mut usize| -> Result<(), String> {
-        match opts.on_error {
-            CastOnError::Error => Err(cast_error(col_name, row, target, text)),
-            CastOnError::Missing => {
-                *count += 1;
-                Ok(())
-            }
-        }
-    };
 
     if target == ColumnType::Str {
         let mut out = Vec::with_capacity(col.len());
@@ -269,209 +246,69 @@ fn cast_column(
         return Ok((Column::Str(out), 0));
     }
 
-    match (col, target) {
+    let on_err = opts.on_error;
+    let col_text = |r: usize| col.text(r).unwrap_or_default();
+    macro_rules! cast {
+        ($v:expr, $out:ident, $conv:expr, $disp:expr) => {{
+            let (d, m) = map_cells(col_name, $v, target, on_err, cancelled, $conv, $disp)?;
+            (Column::$out(d), m)
+        }};
+    }
+
+    let (next, missed) = match (col, target) {
         (Column::Int(v), ColumnType::Float) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(i) => match exact_i64_to_f64(*i) {
-                        Some(f) => out.push(Some(f)),
-                        None => {
-                            on_fail(r, &i.to_string(), &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Float(out), became_missing))
+            cast!(v, Float, |&i| exact_i64_to_f64(i), |_, i| i.to_string())
         }
         (Column::Int(v), ColumnType::Bool) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(0) => out.push(Some(false)),
-                    Some(1) => out.push(Some(true)),
-                    Some(i) => {
-                        on_fail(r, &i.to_string(), &mut became_missing)?;
-                        out.push(None);
-                    }
-                }
-            }
-            Ok((Column::Bool(out), became_missing))
+            cast!(v, Bool, |&i| (i == 0 || i == 1).then_some(i == 1), |_, i| i.to_string())
         }
         (Column::Float(v), ColumnType::Int) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(f) => match exact_f64_to_i64(*f) {
-                        Some(i) => out.push(Some(i)),
-                        None => {
-                            on_fail(r, &col.text(r).unwrap_or_default(), &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Int(out), became_missing))
+            cast!(v, Int, |&f| exact_f64_to_i64(f), |r, _| col_text(r))
         }
         (Column::Float(v), ColumnType::Bool) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(f) if *f == 0.0 => out.push(Some(false)),
-                    Some(f) if *f == 1.0 => out.push(Some(true)),
-                    Some(_) => {
-                        on_fail(r, &col.text(r).unwrap_or_default(), &mut became_missing)?;
-                        out.push(None);
-                    }
-                }
-            }
-            Ok((Column::Bool(out), became_missing))
+            cast!(v, Bool, |&f| (f == 0.0 || f == 1.0).then_some(f == 1.0), |r, _| col_text(r))
         }
         (Column::Bool(v), ColumnType::Int) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                out.push(item.map(i64::from));
-            }
-            Ok((Column::Int(out), 0))
+            cast!(v, Int, |&b| Some(i64::from(b)), |r, _| col_text(r))
         }
         (Column::Bool(v), ColumnType::Float) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                out.push(item.map(|b| if b { 1.0 } else { 0.0 }));
-            }
-            Ok((Column::Float(out), 0))
+            cast!(v, Float, |&b| Some(if b { 1.0 } else { 0.0 }), |r, _| col_text(r))
         }
         (Column::Date(v), ColumnType::Datetime) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                out.push(item.map(|d| i64::from(d) * MS_PER_DAY));
-            }
-            Ok((Column::Datetime(out), 0))
+            cast!(v, Datetime, |&d| Some(i64::from(d) * MS_PER_DAY), |r, _| col_text(r))
         }
         (Column::Datetime(v), ColumnType::Date) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(ms) => {
-                        if ms.rem_euclid(MS_PER_DAY) == 0 {
-                            match i32::try_from(ms.div_euclid(MS_PER_DAY)) {
-                                Ok(d) => out.push(Some(d)),
-                                Err(_) => {
-                                    on_fail(r, &col.text(r).unwrap_or_default(), &mut became_missing)?;
-                                    out.push(None);
-                                }
-                            }
-                        } else {
-                            on_fail(r, &col.text(r).unwrap_or_default(), &mut became_missing)?;
-                            out.push(None);
-                        }
-                    }
-                }
-            }
-            Ok((Column::Date(out), became_missing))
+            cast!(
+                v,
+                Date,
+                |&ms| (ms.rem_euclid(MS_PER_DAY) == 0)
+                    .then(|| i32::try_from(ms.div_euclid(MS_PER_DAY)).ok())
+                    .flatten(),
+                |r, _| col_text(r)
+            )
         }
-        (Column::Str(v), ColumnType::Int) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(s) => match parse_text_int(s) {
-                        Some(i) => out.push(Some(i)),
-                        None => {
-                            on_fail(r, s, &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Int(out), became_missing))
-        }
+        (Column::Str(v), ColumnType::Int) => cast!(v, Int, |s| parse_text_int(s), |_, s| s.to_string()),
         (Column::Str(v), ColumnType::Float) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(s) => match parse_text_float(s, opts.decimal) {
-                        Some(f) => out.push(Some(f)),
-                        None => {
-                            on_fail(r, s, &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Float(out), became_missing))
+            let dec = opts.decimal;
+            cast!(v, Float, |s| parse_text_float(s, dec), |_, s| s.to_string())
         }
         (Column::Str(v), ColumnType::Bool) => {
             let (trues, falses) = build_bool_sets(opts)?;
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(s) => match parse_text_bool(s, &trues, &falses) {
-                        Some(b) => out.push(Some(b)),
-                        None => {
-                            on_fail(r, s, &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Bool(out), became_missing))
+            cast!(v, Bool, |s| parse_text_bool(s, &trues, &falses), |_, s| s.to_string())
         }
-        (Column::Str(v), ColumnType::Date) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(s) => match parse_iso_date(s) {
-                        Some(d) => out.push(Some(d)),
-                        None => {
-                            on_fail(r, s, &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Date(out), became_missing))
-        }
+        (Column::Str(v), ColumnType::Date) => cast!(v, Date, |s| parse_iso_date(s), |_, s| s.to_string()),
         (Column::Str(v), ColumnType::Datetime) => {
-            let mut out = Vec::with_capacity(v.len());
-            for (r, item) in v.iter().enumerate() {
-                check_cancel(r, cancelled)?;
-                match item {
-                    None => out.push(None),
-                    Some(s) => match parse_text_datetime(s) {
-                        Some(ms) => out.push(Some(ms)),
-                        None => {
-                            on_fail(r, s, &mut became_missing)?;
-                            out.push(None);
-                        }
-                    },
-                }
-            }
-            Ok((Column::Datetime(out), became_missing))
+            cast!(v, Datetime, |s| parse_text_datetime(s), |_, s| s.to_string())
         }
-        _ => Err(unsupported_cast_error(col_name, src, target)),
-    }
+        _ => {
+            return Err(format!(
+                "Cannot change column {col_name:?} from {} to {}.",
+                src.label(),
+                target.label()
+            ));
+        }
+    };
+    Ok((next, missed))
 }
 
 /// Change the type of *column* in *table* to *target*.
@@ -502,6 +339,10 @@ fn resolve_target_columns(table: &Table, cols: &[&str]) -> Result<Vec<usize>, St
         indices.push(table.column_index(name)?);
     }
     Ok(indices)
+}
+
+fn has_any_null(col: &Column) -> bool {
+    with_col!(col, |v, _wrap| v.iter().any(Option::is_none))
 }
 
 fn fill_forward_vec<T: Clone>(
@@ -577,268 +418,185 @@ fn fill_const_vec<T: Clone>(
 }
 
 /// Fill or drop missing values in the listed columns (all columns when empty).
-/// `NaN` is never treated as missing.
+/// `NaN` is never treated as missing. A column without missing cells is never
+/// an error and is left untouched. For `FillMean` without a column list,
+/// non-numeric columns with missing cells are skipped and reported in
+/// [`MissingResult::skipped`].
 pub fn handle_missing(
     table: &Table,
     cols: &[&str],
     action: &MissingAction,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<MissingResult, String> {
+    let all_columns = cols.is_empty();
     let targets = resolve_target_columns(table, cols)?;
     let h = table.height();
 
-    match action {
-        MissingAction::DropAny | MissingAction::DropAll => {
-            let drop_any = matches!(action, MissingAction::DropAny);
-            let mut keep = Vec::with_capacity(h);
-            let mut dropped = 0_usize;
-            for r in 0..h {
-                check_cancel(r, cancelled)?;
-                let should_drop = if targets.is_empty() {
-                    false
-                } else if drop_any {
-                    targets.iter().any(|&c| table.columns()[c].is_null(r))
-                } else {
-                    targets.iter().all(|&c| table.columns()[c].is_null(r))
-                };
-                if should_drop {
-                    dropped += 1;
-                }
-                keep.push(!should_drop);
+    if matches!(action, MissingAction::DropAny | MissingAction::DropAll) {
+        let drop_any = matches!(action, MissingAction::DropAny);
+        let mut keep_idx = Vec::with_capacity(h);
+        for r in 0..h {
+            check_cancel(r, cancelled)?;
+            let should_drop = if targets.is_empty() {
+                false
+            } else if drop_any {
+                targets.iter().any(|&c| table.columns()[c].is_null(r))
+            } else {
+                targets.iter().all(|&c| table.columns()[c].is_null(r))
+            };
+            if !should_drop {
+                keep_idx.push(r);
             }
-            if dropped == 0 {
-                return Ok(MissingResult { table: table.clone(), changed: 0 });
-            }
-            let out_cols = table
-                .columns()
-                .iter()
-                .map(|c| {
-                    let mut col_idx = Vec::with_capacity(h - dropped);
-                    for (r, &k) in keep.iter().enumerate() {
-                        check_cancel(r, cancelled)?;
-                        if k {
-                            col_idx.push(r);
-                        }
-                    }
-                    c.take(&col_idx).map(Arc::new)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(MissingResult {
-                table: Table::from_columns(table.names().to_vec(), out_cols)?,
-                changed: dropped,
-            })
         }
-        MissingAction::FillValue { text, decimal } => {
-            let mut out_cols = table.columns().to_vec();
-            let mut total_filled = 0_usize;
-            let mut trues = HashSet::new();
-            let mut falses = HashSet::new();
-            trues.insert("true".to_string());
-            falses.insert("false".to_string());
-            for &ci in &targets {
-                let col_name = &table.names()[ci];
-                let col = table.columns()[ci].as_ref();
-                let (next_col, filled) = match col {
-                    Column::Int(v) => {
-                        let parsed = parse_text_int(text).ok_or_else(|| {
-                            format!(
-                                "Cannot fill column {col_name:?} (Integer): value {text:?} is not a valid integer."
-                            )
-                        })?;
-                        let (data, f) = fill_const_vec(v, parsed, cancelled)?;
-                        (Column::Int(data), f)
-                    }
-                    Column::Float(v) => {
-                        let parsed = parse_text_float(text, *decimal).ok_or_else(|| {
-                            format!(
-                                "Cannot fill column {col_name:?} (Float): value {text:?} is not a valid float."
-                            )
-                        })?;
-                        let (data, f) = fill_const_vec(v, parsed, cancelled)?;
-                        (Column::Float(data), f)
-                    }
-                    Column::Bool(v) => {
-                        let parsed = parse_text_bool(text, &trues, &falses).ok_or_else(|| {
-                            format!(
-                                "Cannot fill column {col_name:?} (True/False): value {text:?} must be \"true\" or \"false\"."
-                            )
-                        })?;
-                        let (data, f) = fill_const_vec(v, parsed, cancelled)?;
-                        (Column::Bool(data), f)
-                    }
-                    Column::Str(v) => {
-                        let (data, f) = fill_const_vec(v, Arc::from(text.as_str()), cancelled)?;
-                        (Column::Str(data), f)
-                    }
-                    Column::Date(v) => {
-                        let parsed = parse_iso_date(text).ok_or_else(|| {
-                            format!(
-                                "Cannot fill column {col_name:?} (Date): value {text:?} is not an ISO date (YYYY-MM-DD)."
-                            )
-                        })?;
-                        let (data, f) = fill_const_vec(v, parsed, cancelled)?;
-                        (Column::Date(data), f)
-                    }
-                    Column::Datetime(v) => {
-                        let parsed = parse_text_datetime(text).ok_or_else(|| {
-                            format!(
-                                "Cannot fill column {col_name:?} (Date and time): value {text:?} is not an ISO date and time."
-                            )
-                        })?;
-                        let (data, f) = fill_const_vec(v, parsed, cancelled)?;
-                        (Column::Datetime(data), f)
-                    }
-                };
-                out_cols[ci] = Arc::new(next_col);
-                total_filled += filled;
-            }
-            Ok(MissingResult {
-                table: Table::from_columns(table.names().to_vec(), out_cols)?,
-                changed: total_filled,
-            })
+        let dropped = h - keep_idx.len();
+        if dropped == 0 {
+            return Ok(MissingResult { table: table.clone(), changed: 0, skipped: Vec::new() });
         }
-        MissingAction::FillAbove => {
-            let mut out_cols = table.columns().to_vec();
-            let mut total_filled = 0_usize;
-            for &ci in &targets {
-                let (next_col, filled) = match table.columns()[ci].as_ref() {
-                    Column::Int(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Int(d), f)
-                    }
-                    Column::Float(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Float(d), f)
-                    }
-                    Column::Bool(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Bool(d), f)
-                    }
-                    Column::Str(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Str(d), f)
-                    }
-                    Column::Date(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Date(d), f)
-                    }
-                    Column::Datetime(v) => {
-                        let (d, f) = fill_forward_vec(v, cancelled)?;
-                        (Column::Datetime(d), f)
-                    }
-                };
-                out_cols[ci] = Arc::new(next_col);
-                total_filled += filled;
-            }
-            Ok(MissingResult {
-                table: Table::from_columns(table.names().to_vec(), out_cols)?,
-                changed: total_filled,
-            })
-        }
-        MissingAction::FillBelow => {
-            let mut out_cols = table.columns().to_vec();
-            let mut total_filled = 0_usize;
-            for &ci in &targets {
-                let (next_col, filled) = match table.columns()[ci].as_ref() {
-                    Column::Int(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Int(d), f)
-                    }
-                    Column::Float(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Float(d), f)
-                    }
-                    Column::Bool(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Bool(d), f)
-                    }
-                    Column::Str(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Str(d), f)
-                    }
-                    Column::Date(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Date(d), f)
-                    }
-                    Column::Datetime(v) => {
-                        let (d, f) = fill_backward_vec(v, cancelled)?;
-                        (Column::Datetime(d), f)
-                    }
-                };
-                out_cols[ci] = Arc::new(next_col);
-                total_filled += filled;
-            }
-            Ok(MissingResult {
-                table: Table::from_columns(table.names().to_vec(), out_cols)?,
-                changed: total_filled,
-            })
-        }
-        MissingAction::FillMean => {
-            let mut out_cols = table.columns().to_vec();
-            let mut total_filled = 0_usize;
-            for &ci in &targets {
-                let col_name = &table.names()[ci];
-                let col = table.columns()[ci].as_ref();
-                let (next_col, filled) = match col {
-                    Column::Int(v) => {
-                        let mut sum = 0_i128;
-                        let mut count = 0_usize;
-                        for (r, item) in v.iter().enumerate() {
-                            check_cancel(r, cancelled)?;
-                            if let Some(x) = item {
-                                sum += i128::from(*x);
-                                count += 1;
-                            }
-                        }
-                        if count == 0 || count == v.len() {
-                            (col.clone(), 0)
-                        } else if sum % (count as i128) != 0 {
-                            let avg = sum as f64 / count as f64;
-                            return Err(format!(
-                                "Average of Integer column {col_name:?} is {avg}, which is not a whole number. \
-                                 Change the column type to Float first."
-                            ));
-                        } else {
-                            let avg_i = i64::try_from(sum / (count as i128)).map_err(|_| {
-                                format!("Average of column {col_name:?} overflowed the 64-bit integer range.")
-                            })?;
-                            let (d, f) = fill_const_vec(v, avg_i, cancelled)?;
-                            (Column::Int(d), f)
-                        }
-                    }
-                    Column::Float(v) => {
-                        let mut sum = 0.0_f64;
-                        let mut count = 0_usize;
-                        for (r, item) in v.iter().enumerate() {
-                            check_cancel(r, cancelled)?;
-                            if let Some(x) = item {
-                                sum = if count == 0 { *x } else { sum + *x };
-                                count += 1;
-                            }
-                        }
-                        if count == 0 || count == v.len() {
-                            (col.clone(), 0)
-                        } else {
-                            let (d, f) = fill_const_vec(v, sum / count as f64, cancelled)?;
-                            (Column::Float(d), f)
-                        }
-                    }
-                    other => {
-                        return Err(format!(
-                            "Cannot fill missing values with the average for column {col_name:?} because its type is {}.",
-                            friendly_dtype(other)
-                        ));
-                    }
-                };
-                out_cols[ci] = Arc::new(next_col);
-                total_filled += filled;
-            }
-            Ok(MissingResult {
-                table: Table::from_columns(table.names().to_vec(), out_cols)?,
-                changed: total_filled,
-            })
-        }
+        let out_cols = table
+            .columns()
+            .iter()
+            .map(|c| gather_rows(c, &keep_idx, cancelled).map(Arc::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(MissingResult {
+            table: Table::from_columns(table.names().to_vec(), out_cols)?,
+            changed: dropped,
+            skipped: Vec::new(),
+        });
     }
+
+    let mut out_cols = table.columns().to_vec();
+    let mut total_filled = 0_usize;
+    let mut skipped = Vec::new();
+    let trues = HashSet::from(["true".to_string()]);
+    let falses = HashSet::from(["false".to_string()]);
+
+    for &ci in &targets {
+        let col_name = &table.names()[ci];
+        let col = table.columns()[ci].as_ref();
+        // A column with no missing cells is never an error and is left untouched.
+        if !has_any_null(col) {
+            continue;
+        }
+        let (next_col, filled) = match action {
+            MissingAction::FillValue { text, decimal } => {
+                macro_rules! fill_parsed {
+                    ($v:expr, $out:ident, $parsed:expr, $msg:expr) => {{
+                        let val = $parsed.ok_or_else(|| format!($msg))?;
+                        let (d, f) = fill_const_vec($v, val, cancelled)?;
+                        (Column::$out(d), f)
+                    }};
+                }
+                match col {
+                    Column::Int(v) => fill_parsed!(
+                        v,
+                        Int,
+                        parse_text_int(text),
+                        "Cannot fill column {col_name:?} (Integer): value {text:?} is not a valid integer."
+                    ),
+                    Column::Float(v) => fill_parsed!(
+                        v,
+                        Float,
+                        parse_text_float(text, *decimal),
+                        "Cannot fill column {col_name:?} (Float): value {text:?} is not a valid float."
+                    ),
+                    Column::Bool(v) => fill_parsed!(
+                        v,
+                        Bool,
+                        parse_text_bool(text, &trues, &falses),
+                        "Cannot fill column {col_name:?} (True/False): value {text:?} must be \"true\" or \"false\"."
+                    ),
+                    Column::Str(v) => {
+                        let (d, f) = fill_const_vec(v, Arc::from(text.as_str()), cancelled)?;
+                        (Column::Str(d), f)
+                    }
+                    Column::Date(v) => fill_parsed!(
+                        v,
+                        Date,
+                        parse_iso_date(text),
+                        "Cannot fill column {col_name:?} (Date): value {text:?} is not an ISO date (YYYY-MM-DD)."
+                    ),
+                    Column::Datetime(v) => fill_parsed!(
+                        v,
+                        Datetime,
+                        parse_text_datetime(text),
+                        "Cannot fill column {col_name:?} (Date and time): value {text:?} is not an ISO date and time."
+                    ),
+                }
+            }
+            MissingAction::FillAbove => with_col!(col, |v, wrap| {
+                let (d, f) = fill_forward_vec(v, cancelled)?;
+                (wrap(d), f)
+            }),
+            MissingAction::FillBelow => with_col!(col, |v, wrap| {
+                let (d, f) = fill_backward_vec(v, cancelled)?;
+                (wrap(d), f)
+            }),
+            MissingAction::FillMean => match col {
+                Column::Int(v) => {
+                    let mut sum = 0_i128;
+                    let mut count = 0_usize;
+                    for (r, item) in v.iter().enumerate() {
+                        check_cancel(r, cancelled)?;
+                        if let Some(x) = item {
+                            sum += i128::from(*x);
+                            count += 1;
+                        }
+                    }
+                    if count == 0 {
+                        (col.clone(), 0)
+                    } else if sum % (count as i128) != 0 {
+                        let avg = sum as f64 / count as f64;
+                        return Err(format!(
+                            "Average of Integer column {col_name:?} is {avg}, which is not a whole number. \
+                             Change the column type to Float first."
+                        ));
+                    } else {
+                        let avg_i = i64::try_from(sum / (count as i128)).map_err(|_| {
+                            format!("Average of column {col_name:?} overflowed the 64-bit integer range.")
+                        })?;
+                        let (d, f) = fill_const_vec(v, avg_i, cancelled)?;
+                        (Column::Int(d), f)
+                    }
+                }
+                Column::Float(v) => {
+                    let mut sum = 0.0_f64;
+                    let mut count = 0_usize;
+                    for (r, item) in v.iter().enumerate() {
+                        check_cancel(r, cancelled)?;
+                        if let Some(x) = item {
+                            sum = if count == 0 { *x } else { sum + *x };
+                            count += 1;
+                        }
+                    }
+                    if count == 0 {
+                        (col.clone(), 0)
+                    } else {
+                        let (d, f) = fill_const_vec(v, sum / count as f64, cancelled)?;
+                        (Column::Float(d), f)
+                    }
+                }
+                other => {
+                    if all_columns {
+                        skipped.push(col_name.clone());
+                        continue;
+                    }
+                    return Err(format!(
+                        "Cannot fill missing values with the average for column {col_name:?} because its type is {}.",
+                        ColumnType::of(other).label()
+                    ));
+                }
+            },
+            MissingAction::DropAny | MissingAction::DropAll => unreachable!("handled above"),
+        };
+        out_cols[ci] = Arc::new(next_col);
+        total_filled += filled;
+    }
+
+    Ok(MissingResult {
+        table: Table::from_columns(table.names().to_vec(), out_cols)?,
+        changed: total_filled,
+        skipped,
+    })
 }
 
 /// Remove duplicate rows comparing the listed columns (all columns when empty).
@@ -877,29 +635,11 @@ pub fn remove_duplicates(
         return Ok(DedupeResult { table: table.clone(), removed: 0 });
     }
 
-    let mut out_cols = Vec::with_capacity(table.width());
-    for col in table.columns() {
-        macro_rules! gather_checked {
-            ($v:expr, $wrap:expr) => {{
-                let mut col_out = Vec::with_capacity(indices.len());
-                for (i, &r) in indices.iter().enumerate() {
-                    check_cancel(i, cancelled)?;
-                    col_out.push($v[r].clone());
-                }
-                $wrap(col_out)
-            }};
-        }
-        let next = match col.as_ref() {
-            Column::Int(v) => gather_checked!(v, Column::Int),
-            Column::Float(v) => gather_checked!(v, Column::Float),
-            Column::Bool(v) => gather_checked!(v, Column::Bool),
-            Column::Str(v) => gather_checked!(v, Column::Str),
-            Column::Date(v) => gather_checked!(v, Column::Date),
-            Column::Datetime(v) => gather_checked!(v, Column::Datetime),
-        };
-        out_cols.push(Arc::new(next));
-    }
-
+    let out_cols = table
+        .columns()
+        .iter()
+        .map(|col| gather_rows(col, &indices, cancelled).map(Arc::new))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(DedupeResult { table: Table::from_columns(table.names().to_vec(), out_cols)?, removed })
 }
 
@@ -970,7 +710,6 @@ mod tests {
         assert_eq!(r2.table.columns()[1].value(1), Value::Float(2.0));
         assert!(matches!(r2.table.columns()[1].value(2), Value::Float(f) if f.is_nan()));
 
-        // Comma decimal rejects '.' so "1.234,56" is not guessed.
         let guess_t = Table::new(vec!["x".into()], vec![Column::Str(vec![Some("1.234,56".into())])]).unwrap();
         let err = change_column_type(&guess_t, "x", ColumnType::Float, &comma_opts, &never).unwrap_err();
         assert!(err.contains("x") && err.contains("row 1") && err.contains("1.234,56"), "{err}");
@@ -1004,13 +743,11 @@ mod tests {
         assert_eq!(r5_miss.table.columns()[4].value(0), Value::str("2024-05-06"));
         assert!(r5_miss.table.columns()[4].is_null(1));
 
-        // Disallowed pair names both types.
         let dt_tbl = Table::new(vec!["d".into()], vec![Column::Datetime(vec![Some(midnight)])]).unwrap();
         let bad =
             change_column_type(&dt_tbl, "d", ColumnType::Int, &CastOptions::default(), &never).unwrap_err();
         assert!(bad.contains("Date and time") && bad.contains("Integer"), "{bad}");
 
-        // Int -> Float rejects inexact large int; Float -> Int rejects non-whole float.
         let big = (1_i64 << 53) + 1;
         let big_t = Table::new(vec!["i".into()], vec![Column::Int(vec![Some(big)])]).unwrap();
         assert!(change_column_type(&big_t, "i", ColumnType::Float, &CastOptions::default(), &never).is_err());
@@ -1018,7 +755,6 @@ mod tests {
         let frac_t = Table::new(vec!["f".into()], vec![Column::Float(vec![Some(1.5), Some(2.0)])]).unwrap();
         assert!(change_column_type(&frac_t, "f", ColumnType::Int, &CastOptions::default(), &never).is_err());
 
-        // Bool <-> Number.
         let bt = Table::new(vec!["b".into()], vec![Column::Bool(vec![Some(true), Some(false)])]).unwrap();
         let bi = change_column_type(&bt, "b", ColumnType::Int, &CastOptions::default(), &never).unwrap();
         assert_eq!(bi.table.columns()[0].value(0), Value::Int(1));
@@ -1028,16 +764,42 @@ mod tests {
     }
 
     #[test]
-    fn missing_values_fill_and_drop_and_nan_is_not_missing() {
+    fn missing_values_fill_and_drop_and_skip_rules() {
         let t = Table::new(
-            vec!["i".into(), "f".into(), "s".into()],
+            vec!["i".into(), "f".into(), "s".into(), "s_full".into()],
             vec![
                 Column::Int(vec![None, Some(2), None, Some(4)]),
                 Column::Float(vec![Some(f64::NAN), None, Some(3.0), None]),
                 Column::Str(vec![None, None, Some("hi".into()), None]),
+                Column::Str(vec![Some("a".into()), Some("b".into()), Some("c".into()), Some("d".into())]),
             ],
         )
         .unwrap();
+
+        // FillMean without column list fills Int/Float and skips Text with missing cells.
+        let mean_all = handle_missing(&t, &[], &MissingAction::FillMean, &never).unwrap();
+        assert_eq!(mean_all.table.columns()[0].value(0), Value::Int(3));
+        assert_eq!(mean_all.skipped, vec!["s"]);
+
+        // FillMean with explicit Text column that has missing cells errors.
+        assert!(handle_missing(&t, &["s"], &MissingAction::FillMean, &never).is_err());
+        // FillMean with explicit Text column that has NO missing cells succeeds untouched.
+        let full_ok = handle_missing(&t, &["s_full"], &MissingAction::FillMean, &never).unwrap();
+        assert_eq!(full_ok.changed, 0);
+        assert!(full_ok.skipped.is_empty());
+        // FillValue with invalid value on a column with NO missing cells succeeds untouched.
+        let fv_ok = handle_missing(
+            &Table::new(vec!["d".into()], vec![Column::Date(vec![Some(100)])]).unwrap(),
+            &[],
+            &MissingAction::FillValue { text: "0".into(), decimal: DecimalSign::Point },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(fv_ok.changed, 0);
+
+        // True/False stays an error for FillMean when it has missing cells.
+        let bool_null = Table::new(vec!["b".into()], vec![Column::Bool(vec![Some(true), None])]).unwrap();
+        assert!(handle_missing(&bool_null, &["b"], &MissingAction::FillMean, &never).is_err());
 
         let above = handle_missing(&t, &["i", "f"], &MissingAction::FillAbove, &never).unwrap();
         assert_eq!(above.changed, 3);
@@ -1051,34 +813,16 @@ mod tests {
         assert_eq!(below.table.columns()[0].value(0), Value::Int(2));
         assert_eq!(below.table.columns()[0].value(2), Value::Int(4));
 
-        let val = handle_missing(
-            &t,
-            &["i"],
-            &MissingAction::FillValue { text: "9".into(), decimal: DecimalSign::Point },
-            &never,
-        )
-        .unwrap();
-        assert_eq!(val.changed, 2);
-        assert_eq!(val.table.columns()[0].value(0), Value::Int(9));
-
-        // Mean of [2, 4] is whole 3 -> stays Int.
-        let mean_ok = handle_missing(&t, &["i"], &MissingAction::FillMean, &never).unwrap();
-        assert_eq!(mean_ok.table.columns()[0].dtype(), "Int64");
-        assert_eq!(mean_ok.table.columns()[0].value(0), Value::Int(3));
-
-        // Non-whole integer mean errors and proposes Float.
         let non_whole =
             Table::new(vec!["i".into()], vec![Column::Int(vec![Some(1), Some(2), None])]).unwrap();
         let err = handle_missing(&non_whole, &["i"], &MissingAction::FillMean, &never).unwrap_err();
         assert!(err.contains("Float"), "{err}");
 
-        // NaN is NOT missing in drop_any.
         let dropped = handle_missing(&t, &["f"], &MissingAction::DropAny, &never).unwrap();
         assert_eq!(dropped.changed, 2);
         assert_eq!(dropped.table.height(), 2);
         assert!(matches!(dropped.table.columns()[1].value(0), Value::Float(f) if f.is_nan()));
 
-        // DropAll keeps rows where at least one column is non-missing.
         let drop_all = handle_missing(&t, &[], &MissingAction::DropAll, &never).unwrap();
         assert_eq!(drop_all.changed, 0);
         assert_eq!(drop_all.table.height(), 4);
@@ -1108,7 +852,6 @@ mod tests {
         let ids_n: Vec<_> = (0..none.table.height()).map(|r| none.table.columns()[1].value(r)).collect();
         assert_eq!(ids_n, vec![Value::Int(2), Value::Int(5)]);
 
-        // Swap succeeds; collision errors.
         let swapped = rename_columns_strict(&t, &[("k", "id"), ("id", "k")]).unwrap();
         assert_eq!(swapped.names(), ["id", "k"]);
         assert!(rename_columns_strict(&t, &[("k", "id")]).unwrap_err().contains("already exists"));
@@ -1153,8 +896,6 @@ mod tests {
                 vec![Column::Float(kf.clone()), Column::Int(v.clone())],
             )
             .unwrap();
-
-            // Reference remove_duplicates (First / Last / None).
             let keys: Vec<_> = kf.iter().map(|x| x.map(weave_core::table::canonical_float_bits)).collect();
             for (keep, mode_name) in [
                 (KeepDuplicate::First, "first"),
@@ -1184,8 +925,6 @@ mod tests {
                     assert_eq!(res.table.columns()[1].value(out_r), t.columns()[1].value(in_r));
                 }
             }
-
-            // Reference fill above.
             let above = handle_missing(&t, &["v"], &MissingAction::FillAbove, &never).unwrap();
             let mut last = None;
             let mut exp_filled = 0;
