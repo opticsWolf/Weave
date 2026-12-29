@@ -66,7 +66,6 @@ use lyon::tessellation::{LineCap, LineJoin};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, TextareaState};
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, ElementId, Entity, Focusable as _, FontWeight,
