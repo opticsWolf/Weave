@@ -479,7 +479,7 @@ fn invalid_regex_glob_path_and_settings_return_errors() {
     ])
     .unwrap_err();
     assert!(err.message.to_lowercase().contains("regex") || err.message.to_lowercase().contains("unclosed"));
-    assert!(err.message.contains("line") || err.message.contains('^'), "{}", err.message);
+    assert!(err.message.contains("position 4"), "{}", err.message);
 
     // Regex exceeding size limit fails cleanly instead of eating all memory.
     let err = run_fif(&[

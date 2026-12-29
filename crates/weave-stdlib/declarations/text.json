@@ -1,0 +1,2119 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of single text input ports (0 to 16).",
+    "kind": "int",
+    "label": "Inputs",
+    "maximum": 16,
+    "minimum": 0,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Text placed between joined entries.",
+    "kind": "text",
+    "label": "Separator",
+    "name": "separator",
+    "persisted": true,
+    "placeholder": "Separator...",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Skip empty text entries when joining.",
+    "kind": "bool",
+    "label": "Skip Empty",
+    "name": "skip_empty",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Skip Empty"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Count of joined entries or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "text_0": "hello",
+     "text_1": "world"
+    },
+    "outputs": {
+     "text": "hello world"
+    },
+    "params": {
+     "count": 2,
+     "separator": " ",
+     "skip_empty": false
+    },
+    "title": "Join two inputs with a space",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "items": [
+      "a",
+      2,
+      "",
+      "b"
+     ],
+     "text_0": "end"
+    },
+    "outputs": {
+     "text": "a, 2, b, end"
+    },
+    "params": {
+     "count": 1,
+     "separator": ", ",
+     "skip_empty": true
+    },
+    "title": "Join a list first, skip empty, then append single input",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "text_0": "",
+     "text_1": "after"
+    },
+    "outputs": {
+     "text": "-after"
+    },
+    "params": {
+     "count": 2,
+     "separator": "-",
+     "skip_empty": false
+    },
+    "title": "Empty text is kept when Skip Empty is off",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "JoinText",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "concat",
+    "concatenate",
+    "combine",
+    "join",
+    "merge text",
+    "append text",
+    "implode",
+    "glue"
+   ],
+   "class": "Text",
+   "description": "Joins an optional list of items first, then the single inputs text_0 to text_n in order, placing Separator between entries. List entries and single inputs that are not text are converted using the engine's standard text form. Empty text is a valid entry unless Skip Empty is turned on. If neither items nor any text input is provided, waits for items.",
+   "icon": "arrows-join",
+   "name": "Join Text",
+   "subclass": "Join",
+   "summary": "Join a list and individual inputs into one text.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "join",
+    "concat",
+    "combine",
+    "dynamic"
+   ],
+   "title": "Join Text",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "JoinText",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Optional list of entries placed before the single text inputs.",
+     "name": "items",
+     "required": false,
+     "type": "list"
+    },
+    {
+     "description": "Number of single text input ports (0 to 16).",
+     "fallback": "control:count",
+     "name": "count",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "The joined text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:6c86003c1c31b5a9abcf1cc826ccea8c25ea875c82e86623ffe0e9603d4a709a"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of single text input ports (0 to 16).",
+     "from": "control:count",
+     "maximum": 16,
+     "minimum": 0,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One optional input port `text_<i>` for each i from 0 to count - 1."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "separator",
+    "description": "How to break the text into parts.",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Split on exact occurrences of Separator.",
+      "label": "Separator",
+      "value": "separator"
+     },
+     {
+      "doc": "Split on line breaks (\\r\\n, \\n, and \\r).",
+      "label": "Line breaks",
+      "value": "lines"
+     },
+     {
+      "doc": "Split on runs of Unicode blank space, ignoring leading and trailing blank space.",
+      "label": "Blank space",
+      "value": "whitespace"
+     },
+     {
+      "doc": "Split on matches of the regular expression in Separator.",
+      "label": "Regex",
+      "value": "regex"
+     },
+     {
+      "doc": "Split into Unicode grapheme clusters (what a person sees as one character).",
+      "label": "Characters",
+      "value": "characters"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": ",",
+    "description": "Text or regular expression to split on. Cannot be empty; use Characters mode to split into characters.",
+    "kind": "text",
+    "label": "Separator",
+    "name": "separator",
+    "persisted": true,
+    "placeholder": "Separator...",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "separator",
+      "regex"
+     ]
+    }
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 0,
+    "description": "Maximum number of splits to perform (0 means no limit).",
+    "kind": "int",
+    "label": "Max Splits",
+    "maximum": 1000000000,
+    "minimum": 0,
+    "name": "max_splits",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Trim leading and trailing blank space from each part after splitting.",
+    "kind": "bool",
+    "label": "Trim Parts",
+    "name": "trim",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Trim Parts"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Remove empty parts after splitting (and trimming if enabled).",
+    "kind": "bool",
+    "label": "Drop Empty",
+    "name": "drop_empty",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Drop Empty"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Number of output parts or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "a, b, , c"
+    },
+    "outputs": {
+     "list": [
+      "a",
+      "b",
+      "c"
+     ]
+    },
+    "params": {
+     "drop_empty": true,
+     "max_splits": 0,
+     "mode": "separator",
+     "separator": ",",
+     "trim": true
+    },
+    "title": "Split on comma, trim, and drop empty parts",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "a\r\nb\rc\nd"
+    },
+    "outputs": {
+     "list": [
+      "a",
+      "b",
+      "c",
+      "d"
+     ]
+    },
+    "params": {
+     "mode": "lines"
+    },
+    "title": "Split on mixed line breaks",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "é👍🏽x"
+    },
+    "outputs": {
+     "list": [
+      "é",
+      "👍🏽",
+      "x"
+     ]
+    },
+    "params": {
+     "mode": "characters"
+    },
+    "title": "Split into visible characters (grapheme clusters)",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Separator cannot be empty. Choose the Characters mode to split into characters.",
+    "facts": {},
+    "inputs": {
+     "text": "abc"
+    },
+    "params": {
+     "mode": "separator",
+     "separator": ""
+    },
+    "title": "Empty separator reports an error naming Characters mode"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SplitText",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "split",
+    "tokenize",
+    "explode",
+    "parse lines",
+    "divide text",
+    "break text",
+    "substring",
+    "characters"
+   ],
+   "class": "Text",
+   "description": "Splits text into a list using a separator, line breaks (\\r\\n, \\n, \\r), blank space runs, a regular expression, or Unicode grapheme clusters (what a person sees as one character). In Line breaks mode, empty text gives an empty list, a trailing line break does not start an extra line (matching Text Length), and when Max Splits is reached the remainder stays as it is. Applies Max Splits first, then Trim Parts, then Drop Empty. An empty separator is an error that points to Characters mode.",
+   "icon": "arrows-split",
+   "name": "Split Text",
+   "subclass": "Split",
+   "summary": "Split text into a list of parts.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "split",
+    "lines",
+    "regex",
+    "characters"
+   ],
+   "title": "Split Text",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "SplitText",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to split.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "List of split parts.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:9bbb533a57403a5b7da1142e5a9708512c33553232eb23673bf6650285322eb4"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Text or regular expression to search for. Cannot be empty.",
+    "kind": "text",
+    "label": "Find",
+    "name": "find",
+    "persisted": true,
+    "placeholder": "Find...",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Replacement text. In regex mode, $1 and ${name} insert captured groups; in plain text mode they are literal characters.",
+    "kind": "text",
+    "label": "Replace With",
+    "name": "replace_with",
+    "persisted": true,
+    "placeholder": "Replace with...",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Interpret Find as a regular expression and expand $1 / ${name} in Replace With.",
+    "kind": "bool",
+    "label": "Use Regex",
+    "name": "use_regex",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Use Regex"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Match letter case strictly. Turn off for Unicode case-insensitive matching.",
+    "kind": "bool",
+    "label": "Match Case",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match Case"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Replace every match. Turn off to replace only the first match.",
+    "kind": "bool",
+    "label": "Replace All",
+    "name": "replace_all",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Replace All"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Number of replacements made or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "find": "foo",
+     "replace_with": "$1",
+     "text": "foo bar foo"
+    },
+    "outputs": {
+     "count": 2,
+     "text": "$1 bar $1"
+    },
+    "params": {
+     "match_case": true,
+     "replace_all": true,
+     "use_regex": false
+    },
+    "title": "Plain text mode keeps $1 literal",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "find": "(\\d{4})-(\\d{2})-(\\d{2})",
+     "replace_with": "$3/$2/$1",
+     "text": "2026-12-29"
+    },
+    "outputs": {
+     "count": 1,
+     "text": "29/12/2026"
+    },
+    "params": {
+     "match_case": true,
+     "replace_all": true,
+     "use_regex": true
+    },
+    "title": "Regex mode expands numbered capture groups",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "find": "hello",
+     "replace_with": "hi",
+     "text": "Hello hello"
+    },
+    "outputs": {
+     "count": 1,
+     "text": "hi hello"
+    },
+    "params": {
+     "match_case": false,
+     "replace_all": false,
+     "use_regex": false
+    },
+    "title": "Case-insensitive first match only",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Find cannot be empty.",
+    "facts": {},
+    "inputs": {
+     "find": "",
+     "replace_with": "x",
+     "text": "abc"
+    },
+    "params": {},
+    "title": "Empty find text fails with an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ReplaceText",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "replace",
+    "substitute",
+    "find and replace",
+    "sub",
+    "gsub",
+    "regex replace",
+    "edit text",
+    "remove text",
+    "substring"
+   ],
+   "class": "Text",
+   "description": "Replaces occurrences of Find in text with Replace With, returning the updated text and how many replacements were made. Supports plain text or regex mode, case-sensitive or case-insensitive matching (simple Unicode case folding: é matches É, while ß does not match ss), and replacing all matches or only the first. In regex mode, $1 and ${name} expand capture groups, $$ is a literal $, a single $ before a non-name character stays literal, and unknown group references are errors. In plain text mode $1 and ${name} are literal characters. An empty Find is an error.",
+   "icon": "a-b",
+   "name": "Replace",
+   "subclass": "Edit",
+   "summary": "Find and replace plain text or regex matches.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "replace",
+    "regex",
+    "edit"
+   ],
+   "title": "Replace",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "ReplaceText",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to modify.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Text or regular expression to find.",
+     "fallback": "control:find",
+     "name": "find",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Replacement text.",
+     "fallback": "control:replace_with",
+     "name": "replace_with",
+     "required": false,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Text after replacement.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "Number of replacements made.",
+     "name": "count",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:af09d19e82f7c7b0f582712847842fe6b66de24925e40456c46d7dbdb3e26e6c"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Regular expression pattern to match.",
+    "kind": "text",
+    "label": "Pattern",
+    "name": "pattern",
+    "persisted": true,
+    "placeholder": "Pattern...",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Match letter case strictly.",
+    "kind": "bool",
+    "label": "Match Case",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match Case"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Let ^ and $ match the start and end of each line.",
+    "kind": "bool",
+    "label": "Multi-Line",
+    "name": "multi_line",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Multi-Line"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Let . match line break characters as well.",
+    "kind": "bool",
+    "label": "Dot Matches Line Breaks",
+    "name": "dot_matches_newline",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Dot Matches Line Breaks"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1000,
+    "description": "Maximum number of whole matches to collect. Status reports when the limit is reached.",
+    "kind": "int",
+    "label": "Match Limit",
+    "maximum": 10000000,
+    "minimum": 1,
+    "name": "limit",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Match count, limit notice, or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "pattern": "\\d+",
+     "text": "a1 b22 c333"
+    },
+    "outputs": {
+     "found": true,
+     "groups": [],
+     "matches": [
+      "1",
+      "22",
+      "333"
+     ]
+    },
+    "params": {
+     "dot_matches_newline": false,
+     "limit": 1000,
+     "match_case": true,
+     "multi_line": false
+    },
+    "title": "Collect all whole matches",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "pattern": "(\\w+)=(\\d+)(-(\\w+))?",
+     "text": "id=42"
+    },
+    "outputs": {
+     "found": true,
+     "groups": [
+      "id",
+      "42",
+      null,
+      null
+     ],
+     "matches": [
+      "id=42"
+     ]
+    },
+    "params": {},
+    "title": "Capture groups of the first match with empty optional groups",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "pattern": "\\d+",
+     "text": "hello"
+    },
+    "outputs": {
+     "found": false,
+     "groups": [],
+     "matches": []
+    },
+    "params": {},
+    "title": "No match returns false and empty lists",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Invalid regular expression at position 1: unclosed character class",
+    "facts": {},
+    "inputs": {
+     "pattern": "[unclosed",
+     "text": "abc"
+    },
+    "params": {},
+    "title": "Invalid pattern reports a plain-English error with position"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "RegexMatch",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "regex",
+    "regular expression",
+    "regexp",
+    "match text",
+    "extract",
+    "find pattern",
+    "capture groups",
+    "grep"
+   ],
+   "class": "Text",
+   "description": "Matches a regular expression against text using Rust's linear-time regex engine (with default size limits). Returns whether any match was found, the list of whole matches (up to Match Limit), and the capture groups of the first match (unmatched optional groups are empty values). An empty pattern waits for a pattern. Invalid patterns fail with a plain-English message and position.",
+   "icon": "search",
+   "name": "Regex Match",
+   "subclass": "Match",
+   "summary": "Find regex matches and capture groups in text.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "regex",
+    "match",
+    "groups",
+    "extract"
+   ],
+   "title": "Regex Match",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "RegexMatch",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to search.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Regular expression pattern.",
+     "fallback": "control:pattern",
+     "name": "pattern",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "True when at least one match was found.",
+     "name": "found",
+     "streams": false,
+     "type": "bool"
+    },
+    {
+     "description": "List of whole matches, capped at Match Limit.",
+     "name": "matches",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "Capture groups of the first match (empty value if a group did not match).",
+     "name": "groups",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:c35c58c56be7982ee9e415fcf6e7ecc49cef2c4571d6a284a5efa47951bb0113"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Template text with {name} placeholders. Use {{ and }} for literal braces. Allowed number formats: {x:.2f}, {x:,}, {x:05d}.",
+    "kind": "text",
+    "label": "Template",
+    "multiline": true,
+    "name": "template",
+    "persisted": true,
+    "placeholder": "Hello, {name}!",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Formatting or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {
+     "names": [
+      "name"
+     ]
+    },
+    "inputs": {
+     "name": "Ada",
+     "template": "Hello, {name}!"
+    },
+    "outputs": {
+     "text": "Hello, Ada!"
+    },
+    "params": {},
+    "title": "Substitute a placeholder from a dynamic port",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "names": [
+      "label",
+      "price",
+      "n",
+      "id"
+     ]
+    },
+    "inputs": {
+     "label": "new",
+     "template": "{{{label}}}: {price:.2f}, {n:,}, {id:05d}",
+     "values": {
+      "id": 7,
+      "label": "old",
+      "n": 1234567,
+      "price": 12.5
+     }
+    },
+    "outputs": {
+     "text": "{new}: 12.50, 1,234,567, 00007"
+    },
+    "params": {},
+    "title": "Escaped braces, port override, and number formats",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Missing template value(s): a, b.",
+    "facts": {
+     "names": [
+      "a",
+      "b"
+     ]
+    },
+    "inputs": {
+     "template": "{a} and {b}"
+    },
+    "params": {},
+    "title": "Missing values are listed in the error"
+   },
+   {
+    "error": "Unsupported format 'b' for 'x'. Allowed formats: .Nf (for example .2f), , (thousands commas), and 0Nd (for example 05d).",
+    "facts": {
+     "names": [
+      "x"
+     ]
+    },
+    "inputs": {
+     "template": "{x:b}",
+     "x": 5
+    },
+    "params": {},
+    "title": "Unsupported format specifier lists what is allowed"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextTemplate",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "template",
+    "format",
+    "interpolate",
+    "f-string",
+    "sprintf",
+    "placeholder",
+    "string format",
+    "substitute"
+   ],
+   "class": "Text",
+   "description": "Replaces {name} placeholders with values from connected input ports (up to 64 unique placeholder names, excluding reserved names template and values; any additional names are read from the optional values dictionary and noted in Status). A connected port wins over the dictionary. Double braces {{ and }} produce literal braces. Supported number formats are {x:.2f}, {x:,}, and {x:05d}; anything else fails listing what is allowed. While typing, edits are debounced and temporarily removed port wires are parked by the engine and reconnected when the name returns.",
+   "icon": "braces",
+   "name": "Text Template",
+   "subclass": "Format",
+   "summary": "Fill {name} placeholders from ports or a dictionary.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "template",
+    "format",
+    "interpolate",
+    "dynamic"
+   ],
+   "title": "Text Template",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "TextTemplate",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Template text containing {name} placeholders.",
+     "fallback": "control:template",
+     "name": "template",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "Optional dictionary supplying fallback values for placeholder names.",
+     "name": "values",
+     "required": false,
+     "type": "dict"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Formatted text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:f97d984099b6b57a38b7225612598b39907ca496a37b0b8b330c697c0e8cc8e1"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": [],
+     "doc": "Unique valid placeholder names found in the template (excluding template and values).",
+     "name": "names",
+     "type": "list"
+    }
+   ],
+   "keys": [
+    "template"
+   ],
+   "shape_doc": "One optional input port per unique placeholder name found in the template (excluding reserved names template and values)."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "lower",
+    "description": "Target letter case style.",
+    "kind": "choice",
+    "label": "Case",
+    "name": "case",
+    "options": [
+     {
+      "doc": "All lowercase letters (Unicode aware).",
+      "label": "lower case",
+      "value": "lower"
+     },
+     {
+      "doc": "All uppercase letters (Unicode aware; e.g. straße becomes STRASSE).",
+      "label": "UPPER CASE",
+      "value": "upper"
+     },
+     {
+      "doc": "Capitalize the first letter of each word.",
+      "label": "Title Case",
+      "value": "title"
+     },
+     {
+      "doc": "Capitalize the first letter of each sentence.",
+      "label": "Sentence case",
+      "value": "sentence"
+     },
+     {
+      "doc": "Join words with lower camelCase.",
+      "label": "camelCase",
+      "value": "camel"
+     },
+     {
+      "doc": "Join words with Upper PascalCase.",
+      "label": "PascalCase",
+      "value": "pascal"
+     },
+     {
+      "doc": "Join lowercase words with underscores (snake_case).",
+      "label": "snake_case",
+      "value": "snake"
+     },
+     {
+      "doc": "Join lowercase words with hyphens (kebab-case).",
+      "label": "kebab-case",
+      "value": "kebab"
+     },
+     {
+      "doc": "Join uppercase words with underscores (CONSTANT_CASE).",
+      "label": "CONSTANT_CASE",
+      "value": "constant"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Conversion or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "straße"
+    },
+    "outputs": {
+     "text": "STRASSE"
+    },
+    "params": {
+     "case": "upper"
+    },
+    "title": "Unicode uppercase converts eszett to SS",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "hello world_fooBar"
+    },
+    "outputs": {
+     "text": "hello_world_foo_bar"
+    },
+    "params": {
+     "case": "snake"
+    },
+    "title": "Convert mixed text to snake_case",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "XMLParser test"
+    },
+    "outputs": {
+     "text": "xmlParserTest"
+    },
+    "params": {
+     "case": "camel"
+    },
+    "title": "Convert acronym prefix to camelCase",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ChangeCase",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "uppercase",
+    "lowercase",
+    "upper",
+    "lower",
+    "title case",
+    "sentence case",
+    "camelcase",
+    "pascalcase",
+    "snake_case",
+    "kebab-case",
+    "constant_case",
+    "capitalize",
+    "case"
+   ],
+   "class": "Text",
+   "description": "Converts text case using Unicode case mappings: lower, upper, title, sentence, camelCase, PascalCase, snake_case, kebab-case, or CONSTANT_CASE. Keeps combining marks attached to their base letters, lowers whole words (preserving Greek final sigma such as ΟΔΟΣ to οδος), handles multi-character mappings such as straße to STRASSE, and recognizes sentence breaks followed by closing quotes or brackets.",
+   "icon": "abc",
+   "name": "Change Case",
+   "subclass": "Edit",
+   "summary": "Convert text between common letter case styles.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "case",
+    "uppercase",
+    "lowercase",
+    "unicode"
+   ],
+   "title": "Change Case",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "ChangeCase",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to convert.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Converted text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:8b9bf251f5c12da4071b2e58f966c3186ef028ca29f322b4701a462e03babfc7"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "both",
+    "description": "Which end or ends of the text to trim.",
+    "kind": "choice",
+    "label": "Side",
+    "name": "side",
+    "options": [
+     {
+      "doc": "Trim both the start and the end.",
+      "label": "Both ends",
+      "value": "both"
+     },
+     {
+      "doc": "Trim only the start.",
+      "label": "Start",
+      "value": "start"
+     },
+     {
+      "doc": "Trim only the end.",
+      "label": "End",
+      "value": "end"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "whitespace",
+    "description": "Trim Unicode blank space or a custom set of characters.",
+    "kind": "choice",
+    "label": "Trim",
+    "name": "trim_what",
+    "options": [
+     {
+      "doc": "Remove leading and/or trailing Unicode blank space.",
+      "label": "Blank space",
+      "value": "whitespace"
+     },
+     {
+      "doc": "Remove characters that appear in the Characters field.",
+      "label": "Characters",
+      "value": "chars"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Set of characters to trim from the selected side(s) when Trim is set to Characters.",
+    "kind": "text",
+    "label": "Characters",
+    "name": "chars",
+    "persisted": true,
+    "placeholder": "Characters to trim...",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "trim_what",
+     "values": [
+      "chars"
+     ]
+    }
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Replace inner runs of Unicode blank space with a single ASCII space.",
+    "kind": "bool",
+    "label": "Collapse Inner Blank Space",
+    "name": "collapse_whitespace",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Collapse Inner Blank Space"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "  hello \t world  "
+    },
+    "outputs": {
+     "text": "hello \t world"
+    },
+    "params": {
+     "collapse_whitespace": false,
+     "side": "both",
+     "trim_what": "whitespace"
+    },
+    "title": "Trim blank space from both ends",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "  hello \t\n world  "
+    },
+    "outputs": {
+     "text": "hello world"
+    },
+    "params": {
+     "collapse_whitespace": true,
+     "side": "both",
+     "trim_what": "whitespace"
+    },
+    "title": "Trim ends and collapse inner blank space",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "--hello--"
+    },
+    "outputs": {
+     "text": "--hello"
+    },
+    "params": {
+     "chars": "-",
+     "side": "end",
+     "trim_what": "chars"
+    },
+    "title": "Trim custom characters from the end only",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TrimText",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "trim",
+    "strip",
+    "lstrip",
+    "rstrip",
+    "whitespace",
+    "clean text",
+    "collapse spaces",
+    "normalize whitespace"
+   ],
+   "class": "Text",
+   "description": "Removes blank space or a custom set of characters from both ends, the start, or the end of text. Can also collapse inner runs of Unicode blank space into a single space while preserving any untrimmed outer space.",
+   "icon": "slice",
+   "name": "Trim",
+   "subclass": "Edit",
+   "summary": "Trim blank space or characters from text ends.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "trim",
+    "strip",
+    "whitespace"
+   ],
+   "title": "Trim",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "TrimText",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to trim.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Trimmed text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:b662dcb6bd014748e2d0db110a5e26e87277c860adcb876e2911b13174854c19"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "characters",
+    "description": "What unit to count.",
+    "kind": "choice",
+    "label": "Count",
+    "name": "count_mode",
+    "options": [
+     {
+      "doc": "Count Unicode grapheme clusters (what a person sees as one character).",
+      "label": "Characters",
+      "value": "characters"
+     },
+     {
+      "doc": "Count Unicode scalar values (code points).",
+      "label": "Unicode code points",
+      "value": "code_points"
+     },
+     {
+      "doc": "Count bytes in the UTF-8 encoding.",
+      "label": "UTF-8 bytes",
+      "value": "bytes"
+     },
+     {
+      "doc": "Count Unicode word segments separated by word boundaries.",
+      "label": "Words",
+      "value": "words"
+     },
+     {
+      "doc": "Count lines separated by \\r\\n, \\n, or \\r (empty text has 0; \"a\\n\" has 1).",
+      "label": "Lines",
+      "value": "lines"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "é👍🏽"
+    },
+    "outputs": {
+     "length": 2
+    },
+    "params": {
+     "count_mode": "characters"
+    },
+    "title": "Count visible characters (grapheme clusters)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "a\n"
+    },
+    "outputs": {
+     "length": 1
+    },
+    "params": {
+     "count_mode": "lines"
+    },
+    "title": "Trailing line break does not add an extra line",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "héllo"
+    },
+    "outputs": {
+     "length": 6
+    },
+    "params": {
+     "count_mode": "bytes"
+    },
+    "title": "Count UTF-8 bytes",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextLength",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "length",
+    "len",
+    "count",
+    "characters",
+    "chars",
+    "bytes",
+    "words",
+    "word count",
+    "line count",
+    "size"
+   ],
+   "class": "Text",
+   "description": "Counts the length of text. Characters counts Unicode grapheme clusters (what a person sees as one character, so combining accents and emoji sequences count as 1). Unicode code points counts scalar values. UTF-8 bytes counts encoded bytes. Words counts Unicode word segments using standard word boundaries (punctuation is skipped). Lines counts lines separated by \\r\\n, \\n, or \\r (empty text has 0 lines; \"a\\n\" has 1).",
+   "icon": "ruler-measure-2",
+   "name": "Text Length",
+   "subclass": "Format",
+   "summary": "Count characters, code points, bytes, words, or lines.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "length",
+    "count",
+    "unicode",
+    "lines"
+   ],
+   "title": "Text Length",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "TextLength",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to measure.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Measured count as an integer.",
+     "name": "length",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:a8b28a4f8048d097fe4cf3385b0e480edffa9317c215107e02f350b843ec23de"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": -1,
+    "description": "Number of decimal places (-1 means as needed).",
+    "kind": "int",
+    "label": "Decimals",
+    "maximum": 100,
+    "minimum": -1,
+    "name": "decimals",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "none",
+    "description": "Character inserted between groups of three integer digits.",
+    "kind": "choice",
+    "label": "Thousands Separator",
+    "name": "thousands_sep",
+    "options": [
+     {
+      "doc": "Do not insert thousands separators.",
+      "label": "None",
+      "value": "none"
+     },
+     {
+      "doc": "Use comma (,) between thousands.",
+      "label": "Comma (,)",
+      "value": "comma"
+     },
+     {
+      "doc": "Use dot (.) between thousands.",
+      "label": "Dot (.)",
+      "value": "dot"
+     },
+     {
+      "doc": "Use space between thousands.",
+      "label": "Space",
+      "value": "space"
+     },
+     {
+      "doc": "Use apostrophe (') between thousands.",
+      "label": "Apostrophe (')",
+      "value": "apostrophe"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "dot",
+    "description": "Character placed between integer and fractional digits. Cannot match Thousands Separator.",
+    "kind": "choice",
+    "label": "Decimal Sign",
+    "name": "decimal_sep",
+    "options": [
+     {
+      "doc": "Use dot (.) as the decimal sign.",
+      "label": "Dot (.)",
+      "value": "dot"
+     },
+     {
+      "doc": "Use comma (,) as the decimal sign.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 0,
+    "description": "Minimum total width, padded with leading zeros after any minus sign.",
+    "kind": "int",
+    "label": "Minimum Width",
+    "maximum": 1000,
+    "minimum": 0,
+    "name": "min_width",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "number": 9007199254740993
+    },
+    "outputs": {
+     "text": "9,007,199,254,740,993"
+    },
+    "params": {
+     "decimals": -1,
+     "decimal_sep": "dot",
+     "min_width": 0,
+     "thousands_sep": "comma"
+    },
+    "title": "Large integer stays exact with thousands commas",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "number": 1234.5
+    },
+    "outputs": {
+     "text": "1.234,50"
+    },
+    "params": {
+     "decimals": 2,
+     "decimal_sep": "comma",
+     "min_width": 0,
+     "thousands_sep": "dot"
+    },
+    "title": "European dot thousands and comma decimal",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "number": 42
+    },
+    "outputs": {
+     "text": "00042"
+    },
+    "params": {
+     "decimals": -1,
+     "min_width": 5,
+     "thousands_sep": "none"
+    },
+    "title": "Minimum width pads with leading zeros",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Thousands Separator and Decimal Sign cannot both be ','.",
+    "facts": {},
+    "inputs": {
+     "number": 12.34
+    },
+    "params": {
+     "decimal_sep": "comma",
+     "thousands_sep": "comma"
+    },
+    "title": "Matching thousands and decimal separators fails with an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "NumberToText",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "format number",
+    "number to string",
+    "stringify number",
+    "float to text",
+    "int to text",
+    "decimals",
+    "thousands separator",
+    "stringify"
+   ],
+   "class": "Text",
+   "description": "Formats an integer or floating-point number as text with configurable decimals (-1 = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot or comma), and minimum zero-padded width. With Decimals set to -1, whole floats omit trailing .0 and values from 1e-7 up to (not including) 1e21 are written with all digits so thousands separators apply; exponent notation is used beyond that range. Integers up to 64 bits remain exact. Choosing the same character for Thousands Separator and Decimal Sign is an error.",
+   "icon": "decimal",
+   "name": "Number to Text",
+   "subclass": "Convert",
+   "summary": "Format a number as text with separators and precision.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "number",
+    "format",
+    "convert"
+   ],
+   "title": "Number to Text",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "NumberToText",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Number to format.",
+     "name": "number",
+     "required": true,
+     "type": "number"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Formatted number text.",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:03d7c9100b7bbbd79144bf39edb90a832fcf8b64b573a2cb46350467e85eb733"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Decimal sign to expect. Automatic refuses ambiguous inputs such as \"1,234\" and asks you to pick Dot or Comma.",
+    "kind": "choice",
+    "label": "Decimal Sign",
+    "name": "decimal_sep",
+    "options": [
+     {
+      "doc": "Detect unambiguously; fails on ambiguous single-separator values like \"1,234\".",
+      "label": "Automatic",
+      "value": "auto"
+     },
+     {
+      "doc": "Use dot (.) as decimal sign and comma (,) as thousands separator.",
+      "label": "Dot (.)",
+      "value": "dot"
+     },
+     {
+      "doc": "Use comma (,) as decimal sign and dot (.) as thousands separator.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "error",
+    "description": "What to do when the text is not a valid number.",
+    "kind": "choice",
+    "label": "If Not a Number",
+    "name": "on_error",
+    "options": [
+     {
+      "doc": "Fail the node with a plain-English error.",
+      "label": "Error",
+      "value": "error"
+     },
+     {
+      "doc": "Return an empty value (no value) instead of failing.",
+      "label": "No value",
+      "value": "none"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Parse or waiting status.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": true,
+   "reads": [],
+   "writes": []
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "9007199254740993"
+    },
+    "outputs": {
+     "number": 9007199254740993
+    },
+    "params": {
+     "decimal_sep": "auto",
+     "on_error": "error"
+    },
+    "title": "Exact 64-bit integer stays an integer",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "1.234,50"
+    },
+    "outputs": {
+     "number": 1234.5
+    },
+    "params": {
+     "decimal_sep": "comma",
+     "on_error": "error"
+    },
+    "title": "Parse European dot thousands and comma decimal",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "text": "abc"
+    },
+    "outputs": {
+     "number": null
+    },
+    "params": {
+     "decimal_sep": "auto",
+     "on_error": "none"
+    },
+    "title": "Return no value on invalid text when configured",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "'1,234' is ambiguous because ',' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
+    "facts": {},
+    "inputs": {
+     "text": "1,234"
+    },
+    "params": {
+     "decimal_sep": "auto",
+     "on_error": "error"
+    },
+    "title": "Ambiguous input in automatic mode fails naming Decimal Sign"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TextToNumber",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "parse",
+    "parse number",
+    "string to number",
+    "text to int",
+    "text to float",
+    "to number",
+    "convert number"
+   ],
+   "class": "Text",
+   "description": "Parses text into an integer (exact up to 64 bits) or a floating-point number. Accepts leading and trailing blank space, +, -, and the minus sign (−, U+2212), exponents, and correctly placed thousands separators (comma, dot, space, no-break space, narrow no-break space, thin space, apostrophe, and typographic apostrophe; one separator kind per number). Finite-looking numbers that overflow floating-point range fail as too large; only written inf or infinity gives infinity. Automatic mode refuses ambiguous single-separator inputs like \"1,234\" and reports which Decimal Sign setting to choose. Invalid text either fails (default) or returns no value.",
+   "icon": "number-123",
+   "name": "Text to Number",
+   "subclass": "Convert",
+   "summary": "Parse text into an exact integer or float.",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "number",
+    "parse",
+    "convert"
+   ],
+   "title": "Text to Number",
+   "version": null
+  },
+  "module": "weave.library.text",
+  "native_kernel": "TextToNumber",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Text to parse as a number.",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Parsed integer or floating-point number.",
+     "name": "number",
+     "streams": false,
+     "type": "number"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:f35dcdf970b3c9c3392a869fb87043de1e26a8f4b0aac98584616ea5097ebb64"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

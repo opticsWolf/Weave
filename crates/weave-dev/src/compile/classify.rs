@@ -90,6 +90,8 @@ const STDLIB_SHAPE_KINDS: &[&str] = &[
     "CodeDiff",
     "JoinLists",
     "MakeDictionary",
+    "JoinText",
+    "TextTemplate",
 ];
 
 /// The same for `weave_nodes_array::structure`.

@@ -65,7 +65,7 @@ pub fn float_for(label: &str, v: &Value) -> Result<f64, String> {
         Value::Str(s) => {
             let t = s.trim();
             let clean = t.replace('_', "");
-            clean.parse::<f64>().map_err(|_| format!("{label} must be a number, got {}.", str_repr(s)))
+            clean.parse::<f64>().map_err(|_| format!("{label} must be a number, got {}.", short_repr(s)))
         }
         Value::Opaque(_) => match v.native() {
             Value::Opaque(o) => {
@@ -94,7 +94,7 @@ pub fn int_for(label: &str, v: &Value) -> Result<i64, String> {
             let ok = !t.starts_with('_') && !t.ends_with('_') && !t.contains("__");
             match clean.parse::<i64>() {
                 Ok(i) if ok => Ok(i),
-                _ => Err(format!("{label} must be a 64-bit integer, got {}.", str_repr(s))),
+                _ => Err(format!("{label} must be a 64-bit integer, got {}.", short_repr(s))),
             }
         }
         Value::Opaque(_) => match v.native() {
@@ -174,6 +174,32 @@ pub fn type_name(v: &Value) -> String {
 /// fixed notation for exponents -4..16, else `1e+16` style.
 pub use weave_core::types::format_float as float_repr;
 
+/// Maximum number of characters quoted from user input in error messages.
+pub const MAX_QUOTED_CHARS: usize = 80;
+
+/// Shorten *s* to at most *max_chars* Unicode characters, appending `…` when
+/// truncated. Shared helper for keeping error messages concise on huge inputs.
+pub fn shorten_text(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let mut out = String::new();
+    for _ in 0..max_chars {
+        match chars.next() {
+            Some(c) => out.push(c),
+            None => return out,
+        }
+    }
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// Quote *s* as [`str_repr`] does, shortening inputs longer than
+/// [`MAX_QUOTED_CHARS`] characters with `…`.
+pub fn short_repr(s: &str) -> String {
+    str_repr(&shorten_text(s, MAX_QUOTED_CHARS))
+}
+
 /// A string as Python's `repr` quotes it.
 pub fn str_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
@@ -242,23 +268,6 @@ pub fn str(v: &Value) -> String {
             native => str(&native),
         },
     }
-}
-
-/// Maximum length of user-supplied text quoted in an error message.
-pub(crate) const ERROR_TEXT_LIMIT: usize = 80;
-
-/// Shorten *s* to at most *max_chars* Unicode scalar values, appending `…`
-/// when truncated so error messages never echo huge inputs verbatim.
-pub(crate) fn shorten(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_none() {
-        return head;
-    }
-    let keep = max_chars.saturating_sub(1);
-    let mut out: String = head.chars().take(keep).collect();
-    out.push('…');
-    out
 }
 
 #[cfg(test)]

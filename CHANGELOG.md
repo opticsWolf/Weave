@@ -17,15 +17,33 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   connected or an error listing up to five available keys. **Set Item** always returns a
   changed copy and appends when the position equals the list length.
 - **Sort** is stable, compares integers and floats exactly (`NaN` last in both directions),
-  supports Unicode order, **Match case**, **Numbers inside text by value**, and **Sort by**
-  for dictionaries (missing keys last). **Filter** sends incomparable entries to `rejected`
-  and reports how many in the status. **Unique** preserves first-occurrence order with counts
-  in linear time (`1` matches `1.0`; `true` stays distinct from `1`).
+  supports Unicode order, **Match case**, **Numbers inside text by value**, true/false values,
+  empty values last (counted in status), and **Sort by** for dictionaries (missing keys and
+  nulls last). **Filter** sends incomparable entries to `rejected` and reports how many in the
+  status. **Unique** preserves first-occurrence order with counts in linear time (`1` matches
+  `1.0`; `true` stays distinct from `1`). **Length** counts visible characters (grapheme
+  clusters), matching **Text Length**.
 - **Read JSON** parses strict RFC 8259 JSON from text or UTF-8 files (with or without BOM),
   keeps key order, rejects `NaN`, `Infinity`, comments, trailing commas, and integers outside
-  64 bits with line and column, enforces a 128-level nesting limit, and reports duplicate keys.
-  **Write JSON** formats arrays as nested lists and tables as lists of row objects, fails
-  with the offending path for unsupported values, and writes atomically only on **Save Now**.
+  64 bits with line and column, enforces a 128-level nesting limit, copies plain UTF-8 runs in
+  bulk, keeps error messages short with whole characters, and reports duplicate keys.
+  **Write JSON** formats arrays as nested lists and tables as lists of row objects (distinguishing
+  literal `"null"` strings via `Table::is_null`), fails with the offending path for unsupported
+  values, and writes atomically only on **Save Now**.
+
+### Standard text nodes
+
+- Added ten built-in **Text** nodes in `crates/weave-stdlib`:
+  - **Join Text** (`JoinText`): joins an optional list followed by `text_0`..`text_n` (0 to 16 dynamic inputs, default 2) with separator and optional skipping of empty entries.
+  - **Split Text** (`SplitText`): splits by separator, line breaks (`\r\n`, `\n`, `\r`), blank space, regex, or visible characters (grapheme clusters), with max splits, trim, and drop-empty options; an empty separator errors and names Characters mode.
+  - **Replace** (`ReplaceText`): plain text (keeping `$1`/`${name}` literal) or regex (expanding `$1`/`${name}`), with match case, replace all/first, replacement count, and empty-find error.
+  - **Regex Match** (`RegexMatch`): linear-time regex search returning `found`, whole `matches` (with match limit and limit-reached status), and first-match capture `groups` (empty value for unmatched optional groups), sharing plain-English position-aware regex error formatting with **Find in Files**.
+  - **Text Template** (`TextTemplate`): fills `{name}` placeholders (`{{`/`}}` literal) from dynamic input ports (debounced, with engine wire parking while typing) or the optional `values` dictionary (ports override dict), supporting `{x:.2f}`, `{x:,}`, and `{x:05d}`, and reporting missing names or unsupported formats.
+  - **Change Case** (`ChangeCase`): Unicode-aware lower, upper (`straße` to `STRASSE`), title, sentence, camelCase, PascalCase, snake_case, kebab-case, and CONSTANT_CASE.
+  - **Trim** (`TrimText`): trims both ends, start, or end by blank space or custom characters, with an option to collapse inner blank space runs.
+  - **Text Length** (`TextLength`): counts visible characters (grapheme clusters), Unicode code points, UTF-8 bytes, Unicode words, or lines (empty text has 0; `"a\n"` has 1).
+  - **Number to Text** (`NumberToText`): formats numbers with decimals (`-1` = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot, comma), and minimum zero-padded width, keeping 64-bit integers exact.
+  - **Text to Number** (`TextToNumber`): parses text into exact 64-bit integers or floats with automatic, dot, or comma decimal sign, refusing ambiguous inputs like `"1,234"` in automatic mode, and choosing between error or no value on invalid text. Shares thousands-grouping helpers with **CSV Reader**.
 
 ### Sharper node linters
 

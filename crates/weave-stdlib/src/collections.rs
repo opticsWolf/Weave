@@ -90,7 +90,7 @@ fn is_missing(inputs: &ValueMap, name: &str) -> bool {
 
 /// Shorten user-supplied text for error messages using the shared helper in `py`.
 fn short(s: &str) -> String {
-    py::shorten(s, py::ERROR_TEXT_LIMIT)
+    py::shorten_text(s, py::MAX_QUOTED_CHARS)
 }
 
 /// Strict boolean setting parser (matches G1's `logic.rs`), naming *label* on error.
