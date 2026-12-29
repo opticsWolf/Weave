@@ -103,10 +103,9 @@ impl Compute for ParityNode {
     fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
         if self.calls == 0 {
             if let Some(s) = ctx.state() {
-                if let Ok(j) = serde_json::from_str::<Json>(s) {
-                    if let Some(c) = j.get("calls").and_then(Json::as_u64) {
-                        self.calls = c as usize;
-                    }
+                let j: Json = serde_json::from_str(s).map_err(|e| format!("invalid saved state: {e}"))?;
+                if let Some(c) = j.get("calls").and_then(Json::as_u64) {
+                    self.calls = c as usize;
                 }
             }
         }
