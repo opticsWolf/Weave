@@ -394,3 +394,4 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | L3 |
 | coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 |
 | coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 |
+| F1 | missed problem | – | Two crates give their own type the same type name ("DataFrame"), so nodes connect but refuse each other's value | L3 |
