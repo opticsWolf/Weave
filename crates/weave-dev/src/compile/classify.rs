@@ -56,7 +56,7 @@ const DISPLAY_SINKS: &[&str] =
 
 /// Row 4: `Action`-gated savers, allowed only on `exe` with
 /// `--headless-actions`.
-const SAVERS: &[&str] = &["SimpleTextWriter", "TextFileWriter", "ExcelWriter"];
+const SAVERS: &[&str] = &["SimpleTextWriter", "TextFileWriter", "ExcelWriter", "CsvWriter"];
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimer"];
@@ -70,6 +70,7 @@ const FILESYSTEM_KINDS: &[&str] = &[
     "FolderList",
     "LimitPermissions",
     "ExcelReader",
+    "CsvReader",
 ];
 
 /// The dynamic `weave-stdlib` classes whose structure `weave_stdlib::structure`

@@ -5,6 +5,26 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### CSV Reader and CSV Writer
+
+- Added **CSV Reader** (`CsvReader`, Table / Read) and **CSV Writer**
+  (`CsvWriter`, Table / Write) in `crates/weave-nodes-table`.
+- **CSV Reader** streams delimited files in two low-memory passes with
+  automatic or manual encoding (UTF-8, UTF-16 LE/BE, Windows-1252), separator
+  (comma, semicolon, tab, pipe, plus Excel `sep=` directives), header row,
+  decimal sign (point or comma, unambiguous thousands grouping only), line
+  skipping, read-as-text, and keep-going on long rows. Whole-column typing
+  preserves original text on late type changes, leading zeros, oversized
+  integers, and ambiguous regional dates, distinguishes empty cells from quoted
+  empty text, and reports detected settings and warnings on `info` and in the
+  node status display.
+- **CSV Writer** saves tables on Save with configurable separator, encoding
+  (UTF-8, UTF-8 with BOM, UTF-16 LE, Windows-1252), decimal sign, header,
+  quoting, and line ending. It writes to a temporary file beside the target and
+  renames it into place, rejects unencodable characters by name, keeps floats
+  exact for round trips, and documents that leading `=`, `+`, `-`, or `@`
+  characters are written verbatim.
+
 ### Standard node names
 
 - All 81 built-in nodes now use clean names without `Node` suffixes or unused
