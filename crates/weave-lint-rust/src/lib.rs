@@ -184,10 +184,18 @@ fn first_turbofish_type_ident(seg: &syn::PathSegment) -> Option<String> {
     None
 }
 
+fn push_kind(map: &mut HashMap<String, Vec<String>>, ty: String, kind: String) {
+    let list = map.entry(ty).or_default();
+    if !list.contains(&kind) {
+        list.push(kind);
+    }
+}
+
 /// Collect kind names from `entry::<T>("Kind")`, `dynamic_entry::<T>("Kind", ...)`,
 /// and `Entry::new("Kind", ..., || Box::new(T))` calls outside `#[cfg(test)]`.
 struct KindCollector<'a> {
-    kinds: &'a mut HashMap<String, String>,
+    kinds: &'a mut HashMap<String, Vec<String>>,
+    registered: &'a mut HashSet<String>,
 }
 
 impl<'ast> Visit<'ast> for KindCollector<'_> {
@@ -228,7 +236,8 @@ impl<'ast> Visit<'ast> for KindCollector<'_> {
                 && let Some(ty) = first_turbofish_type_ident(last)
                 && let Some(kind) = c.args.first().and_then(first_str_lit)
             {
-                self.kinds.entry(ty).or_insert(kind);
+                self.registered.insert(kind.clone());
+                push_kind(self.kinds, ty, kind);
             } else if ends_with(&text, "Entry::new") && c.args.len() >= 3 {
                 let kind = match &c.args[1] {
                     syn::Expr::Call(decl_call) => match &*decl_call.func {
@@ -243,7 +252,8 @@ impl<'ast> Visit<'ast> for KindCollector<'_> {
                 if let Some(kind) = kind
                     && let Some(ty) = boxed_type_in_closure(&c.args[2])
                 {
-                    self.kinds.entry(ty).or_insert(kind);
+                    self.registered.insert(kind.clone());
+                    push_kind(self.kinds, ty, kind);
                 }
             }
         }
@@ -280,17 +290,22 @@ fn statics(file: &syn::File) -> Statics {
     s
 }
 
-fn collect_struct_kinds(items: &[syn::Item], kinds: &mut HashMap<String, String>) {
+fn collect_struct_kinds(
+    items: &[syn::Item],
+    kinds: &mut HashMap<String, Vec<String>>,
+    registered: &mut HashSet<String>,
+) {
     for item in items {
         match item {
             syn::Item::Struct(s) if !is_cfg_test(&s.attrs) => {
                 if let Some(k) = explicit_kind_of(s) {
-                    kinds.insert(s.ident.to_string(), k);
+                    registered.insert(k.clone());
+                    push_kind(kinds, s.ident.to_string(), k);
                 }
             }
             syn::Item::Mod(m) if !is_cfg_test(&m.attrs) => {
                 if let Some((_, inner)) = &m.content {
-                    collect_struct_kinds(inner, kinds);
+                    collect_struct_kinds(inner, kinds, registered);
                 }
             }
             _ => {}
@@ -516,7 +531,7 @@ struct ComputeSite<'a> {
 struct SourceScan<'a> {
     path: &'a str,
     plugin: &'a str,
-    kinds: &'a HashMap<String, String>,
+    kinds: &'a HashMap<String, Vec<String>>,
     statics: &'a Statics,
     nodes_seen: HashSet<String>,
     hooks_seen: HashSet<String>,
@@ -568,7 +583,7 @@ impl<'a> SourceScan<'a> {
         } else {
             self.hooks_seen.insert(ty.clone());
         }
-        let kind = self.kinds.get(&ty).cloned().unwrap_or_else(|| ty.clone());
+        let kind = self.kinds.get(&ty).map(|list| list.join(", ")).unwrap_or_else(|| ty.clone());
         for it in &imp.items {
             if let syn::ImplItem::Fn(f) = it {
                 if is_cfg_test(&f.attrs) {
@@ -616,13 +631,20 @@ impl<'a> SourceScan<'a> {
 
 fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -> CrateReport {
     let index = FnIndex::build(files);
-    let mut nodes = 0usize;
+    // Collect kinds across the whole crate so cross-module registrations
+    // (like `entry::<crate::find_in_files::FindInFiles>("FindInFiles")`) resolve
+    // and types registered as several kinds list every kind.
+    let mut kinds: HashMap<String, Vec<String>> = HashMap::new();
+    let mut registered: HashSet<String> = HashSet::new();
+    for (_, _, file) in files {
+        collect_struct_kinds(&file.items, &mut kinds, &mut registered);
+        KindCollector { kinds: &mut kinds, registered: &mut registered }.visit_file(file);
+    }
+    let mut unregistered_nodes: HashSet<String> = HashSet::new();
+    let mut unregistered_hooks: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let empty_uses = UseMap::new();
     for (path, mod_path, file) in files {
-        let mut kinds = HashMap::new();
-        collect_struct_kinds(&file.items, &mut kinds);
-        KindCollector { kinds: &mut kinds }.visit_file(file);
         let st = statics(file);
         let mut scan = SourceScan {
             path,
@@ -635,7 +657,16 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
             out: Vec::new(),
         };
         scan.walk_items(mod_path, &file.items, &empty_uses);
-        nodes += if !scan.nodes_seen.is_empty() { scan.nodes_seen.len() } else { scan.hooks_seen.len() };
+        for ty in &scan.nodes_seen {
+            if !kinds.contains_key(ty) {
+                unregistered_nodes.insert(ty.clone());
+            }
+        }
+        for ty in &scan.hooks_seen {
+            if !kinds.contains_key(ty) {
+                unregistered_hooks.insert(ty.clone());
+            }
+        }
         out.extend(scan.out);
         for site in scan.sites {
             out.extend(wl518::check_compute(
@@ -694,6 +725,11 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
             out.iter().filter(|f| f.rule == "WL551").map(|f| f.location.clone()).collect();
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
     }
+    let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
+        registered.len() + unregistered_nodes.len()
+    } else {
+        unregistered_hooks.len()
+    };
     CrateReport { nodes, findings: out }
 }
 
@@ -1602,6 +1638,37 @@ impl Kernel for Locked {
         let found = parse_clippy_json(&format!("{line}\n{line}\n"), "p");
         assert_eq!(found.len(), 1, "{found:#?}");
         assert_eq!(found[0].rule, "clippy:needless_return");
+    }
+
+    #[test]
+    fn multi_kind_type_reports_all_kinds_and_counts_registered_nodes() {
+        let src = r#"
+pub struct TextInput;
+impl Kernel for TextInput {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        println!("multi");
+        Ok(KernelOutput::Nothing)
+    }
+}
+pub struct Constant<const SCI: bool>;
+impl<const SCI: bool> Kernel for Constant<SCI> {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+fn entries() -> Vec<Entry> {
+    vec![
+        entry::<TextInput>("TextInput"),
+        entry::<TextInput>("TextBox"),
+        entry::<Constant<false>>("MathConstant"),
+        entry::<Constant<true>>("ScientificConstant"),
+    ]
+}
+"#;
+        let report = lint_source_report(src, "multi.rs", "");
+        assert_eq!(report.nodes, 4, "4 registered nodes, not 2 impl blocks");
+        let p = report.findings.iter().find(|f| f.rule == "WL511").unwrap();
+        assert_eq!(p.kind.as_deref(), Some("TextInput, TextBox"));
     }
 
     #[test]
