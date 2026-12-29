@@ -51,6 +51,7 @@ use syn::visit::Visit;
 mod index;
 mod wl518;
 mod wl519;
+mod wl550;
 
 use index::{FnIndex, UseMap, collect_uses, file_mod_path, is_cfg_test};
 
@@ -67,6 +68,11 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL517", "warning", "a blocking wait in a lifecycle hook, which runs on the host's thread"),
     ("WL518", "warning", "compute shows an error in a display and still returns a normal value"),
     ("WL519", "warning", "compute or a helper drops an error without handling or reporting it"),
+    (
+        "WL550",
+        "warning",
+        "compute shows a waiting or connect text and returns an empty value instead of Value::None",
+    ),
 ];
 
 /// Summary of checking a crate's source.
@@ -644,6 +650,19 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
                 },
                 site.block,
             ));
+            out.extend(wl550::check_compute(
+                wl550::CheckCtx {
+                    index: &index,
+                    file: site.file,
+                    mod_path: &site.mod_path,
+                    uses: &site.uses,
+                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
+                    plugin,
+                    kind: &site.kind,
+                    flavor: site.flavor,
+                },
+                site.block,
+            ));
         }
     }
     CrateReport { nodes, findings: out }
@@ -1088,7 +1107,7 @@ impl Kernel for Good {
         }
         if false {
             ctx.display("status", "Waiting for input");
-            return done(Value::Float(0.0));
+            return done(Value::None);
         }
         if false {
             ctx.display("status", "0 errors found");
@@ -1399,6 +1418,61 @@ impl Kernel for Clean {
 "#;
         let clean: Vec<_> =
             lint_source(good, "clean.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
+        assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl550_flags_empty_value_while_waiting_and_allows_none() {
+        let bad = r#"
+pub struct Waiter;
+impl Kernel for Waiter {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if false {
+            ctx.display("status", "Waiting for input");
+            return out([("result", Value::Int(0))]);
+        }
+        if false {
+            ctx.display("status", "Connect an array");
+            return done(Nd::empty(DType::F64).to_value());
+        }
+        if false {
+            ctx.display("status", "Waiting...");
+            return out([("items", Value::list(vec![]))]);
+        }
+        if false {
+            ctx.display("status", "Connect text");
+            return out([("text", Value::str(""))]);
+        }
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(bad, "wait.rs", "").into_iter().filter(|f| f.rule == "WL550").collect();
+        assert_eq!(found.len(), 4, "{found:#?}");
+
+        let good = r#"
+pub struct WaiterOk;
+impl Kernel for WaiterOk {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if false {
+            ctx.display("status", "Waiting for input");
+            return out([("result", Value::None)]);
+        }
+        if false {
+            ctx.display("status", "Connect files");
+            return Ok(KernelOutput::Nothing);
+        }
+        if false {
+            ctx.display("status", "Computed 0 matches");
+            return out([("count", Value::Int(0))]);
+        }
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let clean: Vec<_> =
+            lint_source(good, "wait_ok.rs", "").into_iter().filter(|f| f.rule == "WL550").collect();
         assert!(clean.is_empty(), "{clean:#?}");
     }
 
