@@ -52,6 +52,7 @@
 pub use weave_array::array;
 pub mod bindings;
 pub mod budget;
+pub use weave_protocol::chart;
 pub mod declaration;
 pub mod document;
 pub mod engine;

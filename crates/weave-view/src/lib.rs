@@ -37,6 +37,7 @@
 pub mod actions;
 pub mod arrange;
 pub mod canvas;
+pub use weave_protocol::chart;
 pub mod client;
 pub mod component;
 pub mod field_menu;

@@ -509,6 +509,19 @@ fn plot_rows_draw_each_series_against_x_or_its_index() {
 }
 
 #[test]
+fn chart_rows_keep_their_value_and_format() {
+    let rows = vec![json!({"kind": "display", "name": "c", "role": "DISPLAY", "format": "chart",
+                           "default": {"type": "line", "series": [{"y": [1, 2, null]}]}})];
+    let form = Form::from_rows(&rows);
+    let field = form.get("c").unwrap();
+    assert_eq!(field.widget, Widget::Display { muted: false, format: DisplayFormat::Chart });
+    assert_eq!(field.row_size(), weave_view::geometry::RowSize::Tall);
+    let record = form.render_json();
+    assert_eq!(record[0]["format"], json!("chart"));
+    assert_eq!(record[0]["value"]["type"], json!("line"));
+}
+
+#[test]
 fn a_form_shows_what_its_displays_show_now() {
     let rows = vec![
         json!({"kind": "display", "name": "grid", "role": "DISPLAY", "format": "table", "columns": ["a"], "default": []}),

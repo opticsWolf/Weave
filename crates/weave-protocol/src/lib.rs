@@ -29,6 +29,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod abi;
+pub mod chart;
 mod declaration;
 mod host;
 mod value;

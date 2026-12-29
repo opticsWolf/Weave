@@ -109,8 +109,8 @@ pub const LIST_MODES: [&str; 2] = ["file", "folder"];
 /// as source code (in its `language`), as a unified diff, a table
 /// (`{"columns": [...], "rows": [[...]]}`, or bare rows under its `columns`),
 /// or a line plot (`{"x": [...] | null, "ys": [[...], ...]}`, or one series
-/// as a bare list of numbers).
-pub const DISPLAY_FORMATS: [&str; 6] = ["plain", "markdown", "code", "diff", "table", "plot"];
+/// as a bare list of numbers), or a structured chart (`{"type": ...}`).
+pub const DISPLAY_FORMATS: [&str; 7] = ["plain", "markdown", "code", "diff", "table", "plot", "chart"];
 
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
