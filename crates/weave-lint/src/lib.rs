@@ -110,11 +110,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL150", Severity::Warning, "missing metadata"),
     ("WL151", Severity::Warning, "a bundled node's class or group is not in the agreed list"),
     ("WL152", Severity::Warning, "two nodes in a set show the same name"),
-    (
-        "WL153",
-        Severity::Warning,
-        "a bundled kind ends in Node, or its kind, name or class names NumPy, Polars or Python",
-    ),
+    ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
@@ -925,25 +921,85 @@ fn meta(cx: &mut Ctx<'_>) {
 
 const BANNED_LIBRARY_WORDS: [&str; 3] = ["numpy", "polars", "python"];
 
+fn check_banned_words(cx: &mut Ctx<'_>, loc: &str, text: &str, allow_python_lang: bool) {
+    let lower = text.to_ascii_lowercase();
+    for word in BANNED_LIBRARY_WORDS {
+        if word == "python" && allow_python_lang {
+            continue;
+        }
+        if lower.contains(word) {
+            cx.add("WL153", Severity::Warning, loc, format!("{loc} {text:?} names {word}"));
+            cx.fix("name what the node does, not a library it does not use");
+            break;
+        }
+    }
+}
+
+fn check_option_naming(
+    cx: &mut Ctx<'_>,
+    control_idx: usize,
+    prefix: &str,
+    options: &[weave_core::declaration::OptionDecl],
+    allow_python_lang: bool,
+) {
+    for (j, opt) in options.iter().enumerate() {
+        let base = format!("controls[{control_idx}].options{prefix}[{j}]");
+        check_banned_words(cx, &format!("{base}.label"), &opt.label, allow_python_lang);
+        if let Some(doc) = opt.doc.as_deref() {
+            check_banned_words(cx, &format!("{base}.doc"), doc, allow_python_lang);
+        }
+        if !opt.children.is_empty() {
+            check_option_naming(
+                cx,
+                control_idx,
+                &format!("{prefix}[{j}].children"),
+                &opt.children,
+                allow_python_lang,
+            );
+        }
+    }
+}
+
 fn bundled_naming(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     if d.kind.ends_with("Node") {
         cx.add("WL153", Severity::Warning, "kind", format!("bundled kind {:?} ends in \"Node\"", d.kind));
         cx.fix("drop the \"Node\" suffix");
     }
-    for (loc, text) in [
-        ("kind", Some(d.kind.as_str())),
-        ("meta.name", d.meta.name.as_deref()),
-        ("meta.class", d.meta.class.as_deref()),
-    ] {
-        let Some(text) = text else { continue };
-        let lower = text.to_ascii_lowercase();
-        for word in BANNED_LIBRARY_WORDS {
-            if lower.contains(word) {
-                cx.add("WL153", Severity::Warning, loc, format!("{loc} {text:?} names {word}"));
-                cx.fix("name what the node does, not a library it does not use");
-                break;
+    check_banned_words(cx, "kind", &d.kind, false);
+    if let Some(name) = d.meta.name.as_deref() {
+        check_banned_words(cx, "meta.name", name, false);
+    }
+    if let Some(class) = d.meta.class.as_deref() {
+        check_banned_words(cx, "meta.class", class, false);
+    }
+    // Code nodes legitimately mention Python as a syntax-highlighted language
+    // in example titles, control texts, choices, and port descriptions.
+    let allow_python_lang = d.meta.subclass.as_deref() == Some("Code");
+    for (i, ex) in d.examples.iter().enumerate() {
+        if let Some(title) = ex.get("title").and_then(J::as_str) {
+            check_banned_words(cx, &format!("examples[{i}].title"), title, allow_python_lang);
+        }
+    }
+    for (i, c) in d.controls.iter().enumerate() {
+        for (field, val) in [
+            ("label", c.label.as_deref()),
+            ("text", c.text.as_deref()),
+            ("description", c.description.as_deref()),
+            ("placeholder", c.placeholder.as_deref()),
+            ("suffix", c.suffix.as_deref()),
+        ] {
+            if let Some(text) = val {
+                check_banned_words(cx, &format!("controls[{i}].{field}"), text, allow_python_lang);
             }
+        }
+        if let Some(options) = &c.options {
+            check_option_naming(cx, i, "", options, allow_python_lang);
+        }
+    }
+    for (side, ports) in [("inputs", &d.inputs), ("outputs", &d.outputs)] {
+        for (i, p) in ports.iter().enumerate() {
+            check_banned_words(cx, &format!("{side}[{i}].description"), &p.description, allow_python_lang);
         }
     }
 }
@@ -2110,6 +2166,38 @@ mod tests {
         d.meta.class = Some("Math".into());
         d.state.signature = d.signature();
         assert!(lint(&d, &opts).is_empty());
+
+        // Example titles, control texts, choice texts, and port texts.
+        d.examples = vec![json!({"title": "NumPy example", "inputs": {}, "outputs": {}})];
+        d.controls[0].label = Some("Polars value".into());
+        d.controls[2].options.as_mut().unwrap()[0].label = "Python mode".into();
+        d.controls[2].options.as_mut().unwrap()[1].doc = Some("Uses NumPy.".into());
+        d.inputs[0].description = "A Polars input.".into();
+        d.state.signature = d.signature();
+        let extended: Vec<_> = lint(&d, &opts).into_iter().filter(|f| f.rule == "WL153").collect();
+        assert_eq!(extended.len(), 5, "{extended:#?}");
+
+        // Code nodes may mention Python as a highlighted language in texts,
+        // but still may not name NumPy/Polars or put Python in kind/name/class.
+        let mut code_node = d.clone();
+        code_node.meta.subclass = Some("Code".into());
+        code_node.examples = vec![json!({"title": "Display Python code", "inputs": {}, "outputs": {}})];
+        code_node.controls[0].label = Some("Value".into());
+        code_node.controls[2].options.as_mut().unwrap()[0].label = "Python mode".into();
+        code_node.controls[2].options.as_mut().unwrap()[1].doc = None;
+        code_node.inputs[0].description = "Language (for example rust or python).".into();
+        code_node.state.signature = code_node.signature();
+        let classes = parse_classes(&json!({"classes": {"Math": ["Scalar", "Code"]}})).unwrap();
+        let code_opts = Options { classes: Some(classes), ..Default::default() };
+        assert!(
+            lint(&code_node, &code_opts).iter().all(|f| f.rule != "WL153"),
+            "{:#?}",
+            lint(&code_node, &code_opts)
+        );
+        code_node.meta.name = Some("Python Display".into());
+        code_node.examples = vec![json!({"title": "NumPy example", "inputs": {}, "outputs": {}})];
+        code_node.state.signature = code_node.signature();
+        assert_eq!(lint(&code_node, &code_opts).iter().filter(|f| f.rule == "WL153").count(), 2);
     }
 
     #[test]
