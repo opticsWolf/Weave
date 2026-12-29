@@ -294,6 +294,11 @@ asks the owner.
 
 ### Later, not in this plan
 
+- A number field that knows integers from floats. Until then a whole number typed into
+  Math's B field takes the type of A (decided in A1).
+- Lace's own Markdown view needs the same check against malformed frontmatter: `yaml-peg`
+  1.0.9 loops forever on an unclosed quote. Weave has the check since M1.
+
 Date and time nodes, image nodes, branches that are not computed, tables as plugin
 inputs and outputs.
 
@@ -346,3 +351,4 @@ in the window in a dark and a light theme.
 | N1 | unclear | WL518 | Does not say which return it took for a normal one | L2 |
 | M1 | unclear | tier 3 | Clippy findings are printed twice, once per cargo target | L2 |
 | coordinator | missed problem | – | An error text from another language's library, such as "module 'numpy' has no attribute" | L2 |
+| M1 | missed problem | WL518 | An error text returned as a normal output (Markdown Display's "Conversion Error") | R1 |
