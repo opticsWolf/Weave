@@ -1448,7 +1448,7 @@ fn a_failing_math_node_leaves_downstream_without_a_value() {
     assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
     assert_eq!(eng.node(next).unwrap().state(), NodeState::Error);
     let next_err = eng.node(next).unwrap().last_error().unwrap();
-    assert_eq!(next_err.message, "No value for val (number): \"Divide\" failed");
+    assert_eq!(next_err.message, "No value for val (Number): \"Divide\" failed");
     assert!(next_err.upstream);
     assert_eq!(eng.node(next).unwrap().displays()["status"], Value::str(""));
 }
@@ -1520,14 +1520,14 @@ fn upstream_failure_blocks_field_fallback_and_recovers() {
     assert_eq!(eng.node(add).unwrap().state(), NodeState::Error);
     assert_eq!(
         eng.node(add).unwrap().last_error().unwrap().message,
-        "No value for B (number): \"Divide\" failed"
+        "No value for B (Number): \"Divide\" failed"
     );
     assert!(eng.node(add).unwrap().last_error().unwrap().upstream);
     assert!(!eng.node(add).unwrap().cache_entry("result").unwrap().valid);
     assert_eq!(eng.node(tail).unwrap().state(), NodeState::Error);
     assert_eq!(
         eng.node(tail).unwrap().last_error().unwrap().message,
-        "No value for val (number): \"Add\" failed"
+        "No value for val (Number): \"Add\" failed"
     );
     assert!(eng.node(tail).unwrap().last_error().unwrap().upstream);
 
@@ -1577,7 +1577,7 @@ fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_hos
     assert_eq!(default_runs.load(Ordering::SeqCst), 0, "downstream kernel must not run");
     assert_eq!(
         eng.node(def_node).unwrap().last_error().unwrap().message,
-        "No value for x (number): \"Div\" failed"
+        "No value for x (Number): \"Div\" failed"
     );
 
     // 2. Host-gathered inputs (prepare_labelled) also fail when upstream failed.
@@ -1601,7 +1601,7 @@ fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_hos
     eng.run(None);
     assert_eq!(
         eng.node(both).unwrap().last_error().unwrap().message,
-        "No value for A (number): \"Div\" failed"
+        "No value for A (Number): \"Div\" failed"
     );
 
     // 5. Passthrough downstream does NOT turn into Error.
@@ -1651,7 +1651,7 @@ fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_hos
     assert_eq!(eng3.node(cyc_a).unwrap().last_error().unwrap().message, "root");
     assert_eq!(
         eng3.node(cyc_b).unwrap().last_error().unwrap().message,
-        "No value for x (number): \"CycA\" failed"
+        "No value for x (Number): \"CycA\" failed"
     );
 }
 
