@@ -205,6 +205,21 @@ fn step(
             }
             (true, Vec::new())
         }
+        // A chart menu entry touches only the shared view state or clipboard.
+        MenuCommand::Chart { uid, name, place, command, pointer_text } => {
+            use crate::chart_view::ChartMenuCommand;
+            if command == ChartMenuCommand::CopyAtPointer {
+                if let Some(text) = pointer_text {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                }
+            } else {
+                let (_, tsv) = w.edits.apply_chart_command(&uid, &name, &place, command);
+                if let Some(text) = tsv {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                }
+            }
+            (true, Vec::new())
+        }
         MenuCommand::Graph(command) => (graph_command(&mut menu_parts!(w), command), Vec::new()),
         MenuCommand::FocusCanvas => {
             w.focus_canvas(window, cx);
@@ -387,9 +402,18 @@ fn panel_menu(
     open.into_iter().collect()
 }
 
-/// The field menu's target, when the right button went down on a form row
-/// with a field menu.
+/// The field menu's target, when the right button went down on a chart or
+/// a form row with a field menu.
 fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Option<MenuTarget> {
+    if let Some(chart) = parts.menus.right_chart.take() {
+        parts.menus.right_field = None;
+        return Some(MenuTarget::Chart {
+            node: chart.node,
+            field: chart.field,
+            place: chart.place,
+            info: chart.info,
+        });
+    }
     let FieldPress { node, field, place, without } = parts.menus.right_field.take()?;
     crate::inspector_pane::menu_field(parts.canvas, parts.extensions, &node, &field)?;
     let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
