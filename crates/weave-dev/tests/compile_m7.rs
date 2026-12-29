@@ -246,7 +246,7 @@ fn a_multi_suite_graph_compiles_to_all_four_headless_targets() {
     // The plan sees all four suites and the workbook's filesystem need.
     let plan = plan_of(&options(&graph, CompileTarget::Exe));
     let suites: Vec<String> = plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect();
-    for suite in ["stdlib", "numpy", "polars", "veil"] {
+    for suite in ["stdlib", "array", "table", "veil"] {
         assert!(suites.contains(&suite.to_string()), "{suites:?} names {suite}");
     }
     assert!(plan.needs_fs, "reading a workbook is a filesystem need");
@@ -699,7 +699,7 @@ spec: {}",
 // --- 6. dependency hygiene --------------------------------------------------
 
 #[test]
-fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
+fn a_stdlib_array_project_links_no_silk_gpui_or_python() {
     let tmp = TempDir::new("hygiene");
     let graph = spectrum_graph().write(tmp.path(), "spectrum.weave");
     let out = tmp.join("proj");
@@ -723,12 +723,14 @@ fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
         .expect("cargo tree runs");
     assert!(tree.status.success(), "{}", String::from_utf8_lossy(&tree.stderr));
     let tree = String::from_utf8_lossy(&tree.stdout);
+    // The crates' names alone: a path or a git address may hold any word.
+    let crates: Vec<&str> = tree.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    let linked = |name: &str| crates.iter().any(|c| *c == name || c.starts_with(&format!("{name}-")));
     for absent in [
-        "silk-",
+        "silk",
         "weave-silk",
         "gpui",
-        "lace",
-        "ort ",
+        "ort",
         "lbug",
         "pyo3",
         "weave-nodes-table",
@@ -737,7 +739,12 @@ fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
         "calamine",
         "navette",
     ] {
-        assert!(!tree.contains(absent), "`{absent}` is not in the tree:\n{tree}");
+        assert!(!linked(absent), "`{absent}` is not in the tree:\n{tree}");
+    }
+    // Of Lace only the parts without a window: the chart maths and the
+    // Markdown reader the nodes use.
+    for c in crates.iter().filter(|c| c.starts_with("lace")) {
+        assert!(["lace-viz", "lace-markdown"].contains(c), "`{c}` is not in the tree:\n{tree}");
     }
     assert!(tree.contains("weave-nodes-array"), "the suites the graph uses are:\n{tree}");
 }
