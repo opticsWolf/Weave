@@ -147,6 +147,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL201", Severity::Error, "an example failed to compute"),
     ("WL202", Severity::Error, "an example output differs from the expected value"),
     ("WL203", Severity::Error, "an example names a kind with no native kernel"),
+    (
+        "WL204",
+        Severity::Warning,
+        "a chart display example output fails the strict chart reader",
+    ),
     ("WL501", Severity::Warning, "a class in the state manifest has no declaration"),
     ("WL502", Severity::Error, "saved state changed shape without a state_api bump"),
     ("WL503", Severity::Error, "state_api differs from the state manifest"),

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value as J};
 use weave_core::array::{Array, Complex32, Complex64, DType};
+use weave_core::chart::ChartData;
 use weave_core::declaration::Declaration;
 use weave_core::engine::convert_input_value;
 use weave_core::kernels::{Catalog, Entry};
@@ -255,6 +256,7 @@ fn run_one(
         ));
         return out;
     };
+    let has_chart_display = decl.controls.iter().any(|c| c.kind == "display" && c.format.as_deref() == Some("chart"));
     for (name, want) in expected {
         let got = outputs.get(name).cloned().unwrap_or(Value::None);
         if let Some(why) = differ(want, &got, tolerance) {
@@ -266,6 +268,35 @@ fn run_one(
                 format!("output {name:?} differs: {why}"),
                 Some("fix the node's calculation or update the example's expected output"),
             ));
+        }
+        if has_chart_display && name == "chart" {
+            if !want.is_null()
+                && let Err(why) = ChartData::parse(want)
+            {
+                out.push(Finding {
+                    rule: "WL204".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: format!("{at}.outputs.{name}"),
+                    message: format!("expected chart output is invalid: {why}"),
+                    fix: Some("fix the example's chart object to match ChartData::parse".into()),
+                });
+            }
+            if !got.is_none()
+                && let Some(got_json) = got.to_json()
+                && let Err(why) = ChartData::parse(&got_json)
+            {
+                out.push(Finding {
+                    rule: "WL204".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: format!("{at}.outputs.{name}"),
+                    message: format!("actual chart output from node is invalid: {why}"),
+                    fix: Some("fix the node to emit a valid chart dictionary accepted by ChartData::parse".into()),
+                });
+            }
         }
     }
     out
@@ -672,5 +703,50 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "kernel error: Values needs an array, got text.");
+    }
+
+    #[test]
+    fn wl204_validates_chart_display_outputs_with_strict_chart_reader() {
+        use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+        struct BadChart;
+        impl Kernel for BadChart {
+            fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+                Ok(KernelOutput::Map(
+                    [(
+                        "chart".to_string(),
+                        Value::from_json(&json!({"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]})),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ))
+            }
+        }
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "BadChart",
+            "language": "rust",
+            "provider": "native",
+            "controls": [{"kind": "display", "name": "chart_view", "role": "DISPLAY", "format": "chart"}],
+            "ports": {"inputs": [], "outputs": [{"name": "chart", "type": "dict", "description": ""}]},
+            "examples": [{
+                "title": "invalid chart",
+                "outputs": {"chart": {"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]}}
+            }]
+        }))
+        .unwrap();
+        let mut catalog = Catalog::builtin();
+        catalog.add(Entry::new("BadChart", decl.clone(), || Box::new(BadChart)));
+        let found = run_examples_with(&[decl], &catalog, &Options::default());
+        let wl204: Vec<_> = found.iter().filter(|f| f.rule == "WL204").collect();
+        assert_eq!(wl204.len(), 2, "{found:#?}");
+        assert!(wl204.iter().all(|f| f.severity == Severity::Warning));
+        assert!(wl204.iter().any(|f| f.message.contains("expected chart output")));
+        assert!(wl204.iter().any(|f| f.message.contains("actual chart output")));
+
+        // Valid bundled charts pass with zero WL204 findings.
+        let bundled = bundled_catalog();
+        let line = bundled.get("LineChart").expect("LineChart is bundled").declaration.clone();
+        let ok = run_examples_with(&[line], &bundled, &Options::default());
+        assert!(ok.iter().all(|f| f.rule != "WL204"), "{ok:#?}");
     }
 }
