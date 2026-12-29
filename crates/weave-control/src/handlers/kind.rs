@@ -195,7 +195,7 @@ fn type_description(name: &str) -> String {
         "bool" => "Boolean value.".into(),
         "string" => "Text.".into(),
         "ndarray" => "N-dimensional numeric array with a dtype and a shape.".into(),
-        "dataframe" => "Table of typed columns (a data frame).".into(),
+        "dataframe" => "Table of typed columns.".into(),
         "list" => "Ordered list of values.".into(),
         "dict" | "json" => "Mapping or JSON document.".into(),
         "bytes" => "Raw byte buffer.".into(),

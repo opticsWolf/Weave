@@ -384,7 +384,7 @@
    "keys": [
     "dims"
    ],
-   "shape_doc": "For each dimension d from 0 to dims - 1: float inputs and controls `Start <d>`, `Stop <d>` and `Step <d>`, and an int input and control `Num <d>`."
+   "shape_doc": "For each dimension d from 0 to dims - 1: float inputs and controls `Start <d>`, `Stop <d>` and `Step <d>`, and an integer input and control `Num <d>`."
   }
  }
 ]

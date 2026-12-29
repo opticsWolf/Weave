@@ -380,6 +380,21 @@ impl TypeRegistry {
         self.by_id.get(&id).map(|t| t.name.as_str()).unwrap_or("Generic")
     }
 
+    /// The name of port type *id* shown to a person. Built-in identifiers in
+    /// [`BUILTIN`] and [`Self::name`] stay unchanged for lookup and saved graphs.
+    pub fn display_name(&self, id: TypeId) -> &str {
+        match self.by_id.get(&id) {
+            Some(ty) => match id {
+                GENERIC => "Any",
+                11 => "Float",
+                12 => "Integer",
+                81 => "Table",
+                _ => ty.name.as_str(),
+            },
+            None => "Any",
+        }
+    }
+
     /// Whether a wire from `source` to `target` is allowed, and what it does.
     pub fn conversion(&self, source: TypeId, target: TypeId) -> Option<Conversion> {
         if source == target {
@@ -656,5 +671,71 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn shown_name_of_every_builtin_type() {
+        let r = TypeRegistry::builtin();
+        for &(id, raw_name, _) in BUILTIN {
+            let expected = match id {
+                0 => "Any",
+                11 => "Float",
+                12 => "Integer",
+                81 => "Table",
+                _ => raw_name,
+            };
+            assert_eq!(r.display_name(id), expected, "id {id} ({raw_name})");
+            assert_eq!(r.name(id), raw_name, "identifier for id {id} stays unchanged");
+        }
+        assert_eq!(r.display_name(9999), "Any");
+    }
+
+    #[test]
+    fn four_identifiers_still_resolve_and_plugin_names_do_not_collide() {
+        let mut r = TypeRegistry::builtin();
+        assert_eq!(r.lookup("int"), Some(12));
+        assert_eq!(r.resolve("int"), 12);
+        assert_eq!(r.lookup("float"), Some(11));
+        assert_eq!(r.resolve("float"), 11);
+        assert_eq!(r.lookup("generic"), Some(GENERIC));
+        assert_eq!(r.resolve("generic"), GENERIC);
+        assert_eq!(r.resolve("any"), GENERIC);
+        assert_eq!(r.lookup("dataframe"), Some(81));
+        assert_eq!(r.resolve("dataframe"), 81);
+        assert_eq!(r.lookup("Integer"), None);
+        assert_eq!(r.lookup("Table"), None);
+
+        // Host/Silk types that pick the shown names do not collide with built-ins.
+        assert_eq!(r.register(205, "Any", -1), 205);
+        assert_eq!(r.register(206, "Table", -1), 206);
+        assert_eq!(r.lookup("Any"), Some(205));
+        assert_eq!(r.resolve("Any"), 205);
+        assert_eq!(r.lookup("Table"), Some(206));
+        assert_eq!(r.resolve("Table"), 206);
+        assert_eq!(r.lookup("generic"), Some(GENERIC));
+        assert_eq!(r.lookup("dataframe"), Some(81));
+        assert_eq!(r.display_name(GENERIC), "Any");
+        assert_eq!(r.display_name(81), "Table");
+        assert_eq!(r.display_name(205), "Any");
+        assert_eq!(r.display_name(206), "Table");
+        assert!(!r.can_connect(206, 81));
+
+        // Plugin-declared types keep their registered name.
+        let pid = r.register_declared("custom_thing", None, TypeMeta::default()).unwrap();
+        assert_eq!(r.display_name(pid), "custom_thing");
+    }
+
+    #[test]
+    fn conversion_errors_speak_of_table_and_integer() {
+        let int_err = by_value_mismatch("count", 12, "Int", &Value::str("hi"));
+        assert_eq!(int_err, "Count needs an integer, got text.");
+        let table_err = by_value_mismatch("data", 81, "DataFrame", &Value::Int(7));
+        assert_eq!(table_err, "Data needs a table, got an integer.");
+        // A custom type named "Table" is not confused with built-in DataFrame.
+        let custom_err = by_value_mismatch("out", 206, "Table", &Value::Int(7));
+        assert_eq!(custom_err, "Out needs a Table, got an integer.");
+        assert!(convert::to_float(&Value::str("abc")).unwrap_err().contains("text"));
+        assert!(convert::to_int(&Value::str("abc")).unwrap_err().contains("text"));
+        assert!(convert::number_to_str(&Value::list(vec![])).unwrap_err().contains("a list"));
     }
 }

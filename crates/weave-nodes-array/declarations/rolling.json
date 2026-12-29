@@ -255,7 +255,7 @@
    "keys": [
     "A"
    ],
-   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+   "shape_doc": "One `axis` integer control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  },
  {
@@ -560,7 +560,7 @@
    "keys": [
     "A"
    ],
-   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+   "shape_doc": "One `axis` integer control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  }
 ]

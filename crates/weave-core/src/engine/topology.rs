@@ -313,8 +313,8 @@ impl Topology {
             .ok_or_else(|| EngineError::NoPort { node: dst, port: input.into(), kind: "input" })?;
         if check_types && !types.can_connect(src_ty, dst_ty) {
             return Err(EngineError::TypeMismatch {
-                source_type: types.name(src_ty).into(),
-                target_type: types.name(dst_ty).into(),
+                source_type: types.display_name(src_ty).into(),
+                target_type: types.display_name(dst_ty).into(),
             });
         }
         self.unlink(dst, input);

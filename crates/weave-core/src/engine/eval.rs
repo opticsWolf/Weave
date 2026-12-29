@@ -145,7 +145,7 @@ impl Casts {
         cast: Cast,
     ) -> Result<Value, KernelError> {
         let types = ctx.types;
-        let pair = || format!("{} -> {}", types.name(source), types.name(target));
+        let pair = || format!("{} -> {}", types.display_name(source), types.display_name(target));
         let via_host = |value: &Value| -> Result<Value, KernelError> {
             match &self.hook {
                 Some(hook) => hook
@@ -153,8 +153,8 @@ impl Casts {
                     .map_err(KernelError::new),
                 None => Err(KernelError::new(format!(
                     "Cannot convert {} to {} because no converter is available here.",
-                    types.name(source),
-                    types.name(target)
+                    types.display_name(source),
+                    types.display_name(target)
                 ))),
             }
         };
@@ -399,11 +399,9 @@ impl Evaluator {
         let failed_upstream = if passthrough {
             None
         } else {
-            ctx.topo
-                .n(id)
-                .inputs
-                .iter()
-                .find_map(|p| upstream_error(ctx.topo, p.source.as_ref(), &p.name, &p.datatype))
+            ctx.topo.n(id).inputs.iter().find_map(|p| {
+                upstream_error(ctx.topo, p.source.as_ref(), &p.name, ctx.types.display_name(p.ty))
+            })
         };
         let (kernel, mode, result) = if let Some(err) = failed_upstream {
             (None, JobMode::Done, Some(Err(err)))
@@ -744,16 +742,11 @@ impl Evaluator {
         overrides: Option<&ValueMap>,
         ignore_upstream_errors: bool,
     ) -> Result<(ValueMap, Vec<String>), KernelError> {
-        let ports: Vec<(String, String, TypeId, Option<Wire>)> = ctx
-            .topo
-            .n(id)
-            .inputs
-            .iter()
-            .map(|p| (p.name.clone(), p.datatype.clone(), p.ty, p.source.clone()))
-            .collect();
+        let ports: Vec<(String, TypeId, Option<Wire>)> =
+            ctx.topo.n(id).inputs.iter().map(|p| (p.name.clone(), p.ty, p.source.clone())).collect();
         let mut gathered = ValueMap::new();
         let mut wired = Vec::new();
-        for (name, datatype, ty, source) in ports {
+        for (name, ty, source) in ports {
             let mut value = match overrides.and_then(|o| o.get(&name)) {
                 // The host pulled this one itself (a source it evaluates).
                 Some(v) => v.clone(),
@@ -761,7 +754,6 @@ impl Evaluator {
                     ctx,
                     fx,
                     &name,
-                    &datatype,
                     source,
                     ty,
                     visited.as_deref_mut(),
@@ -789,7 +781,6 @@ impl Evaluator {
         ctx: &mut EvalCtx<'_>,
         fx: &mut Effects,
         port_name: &str,
-        port_datatype: &str,
         source: Option<Wire>,
         ty: TypeId,
         visited: Option<&mut HashSet<NodeId>>,
@@ -804,7 +795,8 @@ impl Evaluator {
             None => self.request_in(ctx, fx, src, &out, &mut HashSet::new()),
         };
         if !ignore_upstream_errors
-            && let Some(err) = upstream_error(ctx.topo, Some(&(src, out.clone())), port_name, port_datatype)
+            && let Some(err) =
+                upstream_error(ctx.topo, Some(&(src, out.clone())), port_name, ctx.types.display_name(ty))
         {
             return Err(err);
         }
@@ -817,13 +809,9 @@ impl Evaluator {
 }
 
 /// Format a port name the way a node shows it (`name (type)`, or just `name`
-/// when the type is empty or `any`, matching `weave-view`).
-fn port_label(name: &str, datatype: &str) -> String {
-    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
-        name.to_string()
-    } else {
-        format!("{name} ({datatype})")
-    }
+/// when *type_label* is empty, matching `weave-view`).
+fn port_label(name: &str, type_label: &str) -> String {
+    if type_label.is_empty() { name.to_string() } else { format!("{name} ({type_label})") }
 }
 
 /// If *source* points to a node that failed (and was not merely cancelled),

@@ -47,6 +47,15 @@ impl<'a> NodeRef<'a> {
         self.0.outputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect()
     }
 
+    /// The resolved type id of port `name` (an output when `output` is true).
+    pub fn port_type(&self, name: &str, output: bool) -> Option<crate::types::TypeId> {
+        if output {
+            self.0.outputs.iter().find(|p| p.name == name).map(|p| p.ty)
+        } else {
+            self.0.inputs.iter().find(|p| p.name == name).map(|p| p.ty)
+        }
+    }
+
     /// The inputs `output` feeds, in wire order.
     pub fn targets_of(&self, output: &str) -> Vec<(NodeId, String)> {
         self.0.outputs.iter().find(|p| p.name == output).map(|p| p.targets.clone()).unwrap_or_default()

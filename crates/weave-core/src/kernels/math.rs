@@ -186,7 +186,13 @@ fn plain_type_with_article(v: &Value) -> String {
         Value::Map(_) => "a dictionary".into(),
         Value::Bytes(_) => "bytes".into(),
         Value::Array(_) => "an array".into(),
-        Value::Opaque(o) => type_article(&o.type_name()),
+        Value::Opaque(o) => {
+            if o.as_table().is_some() {
+                "a table".into()
+            } else {
+                type_article(&o.type_name())
+            }
+        }
     }
 }
 
@@ -236,7 +242,9 @@ fn parse_number(v: &Value) -> Result<Number, String> {
         Value::Bool(b) => Ok(Number::Int(i64::from(*b))),
         Value::Float(f) => Ok(Number::Float(*f)),
         Value::Opaque(_) => match v.native() {
-            Value::Opaque(o) => Err(format!("Expected a number, got {}", o.type_name())),
+            Value::Opaque(o) => {
+                Err(format!("Expected a number, got {}", plain_type_with_article(&Value::Opaque(o))))
+            }
             native => parse_number(&native),
         },
         Value::Str(s) => {
@@ -257,7 +265,7 @@ fn parse_number(v: &Value) -> Result<Number, String> {
             }
             clean.parse::<f64>().map(Number::Float).map_err(|_| format!("Not a number: '{s}'"))
         }
-        other => Err(format!("Expected a number, got {}", other.kind())),
+        other => Err(format!("Expected a number, got {}", plain_type_with_article(other))),
     }
 }
 

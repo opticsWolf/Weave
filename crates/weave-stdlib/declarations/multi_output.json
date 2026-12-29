@@ -164,7 +164,7 @@
      "internal_int_0": 3,
      "internal_int_1": -4
     },
-    "title": "Two int outputs",
+    "title": "Two integer outputs",
     "tolerance": 1e-09
    },
    {
@@ -179,7 +179,7 @@
      "count": 1,
      "internal_int_0": 9
     },
-    "title": "One int output",
+    "title": "One integer output",
     "tolerance": 1e-09
    }
   ],
@@ -196,7 +196,7 @@
     "generator"
    ],
    "class": "Input",
-   "description": "Creates count int output ports named int_<i>, each backed by a matching internal int control.",
+   "description": "Creates count integer output ports named int_<i>, each backed by a matching internal integer control.",
    "icon": "number-123",
    "name": "Multi Integer",
    "subclass": "Multiple",
@@ -235,7 +235,7 @@
    "facts": [
     {
      "default": 2,
-     "doc": "Number of int outputs.",
+     "doc": "Number of integer outputs.",
      "from": "control:count",
      "maximum": 32,
      "minimum": 1,
@@ -246,7 +246,7 @@
    "keys": [
     "count"
    ],
-   "shape_doc": "One int output port `int_<i>` and matching value control `internal_int_<i>` for each i from 0 to count - 1."
+   "shape_doc": "One integer output port `int_<i>` and matching value control `internal_int_<i>` for each i from 0 to count - 1."
   }
  },
  {

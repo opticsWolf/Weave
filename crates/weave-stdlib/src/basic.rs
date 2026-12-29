@@ -265,7 +265,7 @@ impl Kernel for FloatRange {
 /// The four `Multi*OutputNode` classes: (class, stem, label, datatype).
 const MULTI: [(&str, &str, &str, &str); 4] = [
     ("MultiFloat", "float", "Float", "float"),
-    ("MultiInteger", "int", "Int", "int"),
+    ("MultiInteger", "int", "Integer", "int"),
     ("MultiText", "text", "Text", "str"),
     ("MultiBoolean", "bool", "Bool", "bool"),
 ];

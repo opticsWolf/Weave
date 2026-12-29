@@ -400,22 +400,25 @@ fn mark_visible(controls: &mut J, values: &Map<String, J>) {
 pub(crate) fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError> {
     let uid = eng.node(id)?.uid().to_string();
     let meta = doc.meta(&uid);
-    let inputs: Vec<J> = eng
-        .node(id)?
+    let node = eng.node(id)?;
+    let inputs: Vec<J> = node
         .inputs()
         .into_iter()
         .map(|(name, datatype)| {
-            let connected = eng.node(id).ok().and_then(|n| n.source_of(&name)).is_some();
-            json!({"name": name, "datatype": datatype, "connected": connected})
+            let type_label =
+                node.port_type(&name, false).map_or(datatype.as_str(), |ty| eng.types.display_name(ty));
+            let connected = node.source_of(&name).is_some();
+            json!({"name": name, "datatype": datatype, "type_label": type_label, "connected": connected})
         })
         .collect();
-    let outputs: Vec<J> = eng
-        .node(id)?
+    let outputs: Vec<J> = node
         .outputs()
         .into_iter()
         .map(|(name, datatype)| {
-            let connected = !eng.node(id).map(|n| n.targets_of(&name)).unwrap_or_default().is_empty();
-            json!({"name": name, "datatype": datatype, "connected": connected})
+            let type_label =
+                node.port_type(&name, true).map_or(datatype.as_str(), |ty| eng.types.display_name(ty));
+            let connected = !node.targets_of(&name).is_empty();
+            json!({"name": name, "datatype": datatype, "type_label": type_label, "connected": connected})
         })
         .collect();
     Ok(json!({

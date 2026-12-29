@@ -53,7 +53,8 @@ pub fn value_type_id(value: &Value, lookup: impl Fn(&str) -> Option<i32>) -> Opt
 /// feed *port_name* of type *target_id* (`target_name`).
 pub fn by_value_mismatch(port_name: &str, target_id: i32, target_name: &str, value: &Value) -> String {
     let port = capitalize_port(port_name);
-    let want = target_type_phrase(target_name);
+    let want =
+        if is_custom_type(target_id) { with_article(target_name) } else { target_type_phrase(target_name) };
     let got = value_type_phrase(value);
     if target_id == BOOL && matches!(value, Value::List(_) | Value::Map(_)) {
         format!("{port} needs {want}, got {got}. Use Is Empty to check if it is empty.")
@@ -292,9 +293,7 @@ pub(super) fn array_to_list(v: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn to_float(v: &Value) -> Result<Value, String> {
-    v.as_f64()
-        .map(Value::Float)
-        .ok_or_else(|| format!("float() argument must be a number, not '{}'", v.kind()))
+    v.as_f64().map(Value::Float).ok_or_else(|| format!("Expected a number, got {}.", value_type_phrase(v)))
 }
 
 pub(super) fn to_int(v: &Value) -> Result<Value, String> {
@@ -315,7 +314,7 @@ pub(super) fn to_int(v: &Value) -> Result<Value, String> {
             }
             Ok(Value::Int(t as i64))
         }
-        other => Err(format!("Expected a number, got {}", other.kind())),
+        other => Err(format!("Expected a number, got {}.", value_type_phrase(other))),
     }
 }
 
@@ -365,7 +364,7 @@ pub(super) fn number_to_str(v: &Value) -> Result<Value, String> {
         Value::Float(f) => Ok(Value::str(format_float(*f))),
         Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
         Value::Str(s) => Ok(Value::Str(s.clone())),
-        other => Err(format!("Expected a number, got {}", other.kind())),
+        other => Err(format!("Expected a number, got {}.", value_type_phrase(other))),
     }
 }
 
@@ -373,7 +372,7 @@ pub(super) fn bool_to_str(v: &Value) -> Result<Value, String> {
     match v {
         Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
         Value::Str(s) => Ok(Value::Str(s.clone())),
-        other => Err(format!("cannot convert '{}' to str natively", other.kind())),
+        other => Err(format!("Cannot convert {} to text.", value_type_phrase(other))),
     }
 }
 

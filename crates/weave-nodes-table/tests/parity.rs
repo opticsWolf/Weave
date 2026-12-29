@@ -178,8 +178,8 @@ fn the_writer_saves_what_the_reader_reads_back() {
 fn the_writer_refuses_as_v6_does() {
     let target = Value::str(scratch("refused.xlsx").to_string_lossy());
     let cases = [
-        (inputs(&[]), "Nothing to save: wire a DataFrame into table."),
-        (inputs(&[("table", Value::Int(3))]), "table is a int, not a DataFrame."),
+        (inputs(&[]), "Nothing to save: connect a table first."),
+        (inputs(&[("table", Value::Int(3))]), "Expected a table, got an integer."),
         (inputs(&[("table", sample().into_value())]), "Pick where to save the workbook."),
         (
             inputs(&[

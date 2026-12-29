@@ -293,7 +293,12 @@ fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
         spread_ports: false,
         ..Default::default()
     };
-    let port = |n: &str| PortView { name: n.into(), datatype: "any".into(), connected: false };
+    let port = |n: &str| PortView {
+        name: n.into(),
+        datatype: "any".into(),
+        type_label: "Any".into(),
+        connected: false,
+    };
     let mut n = NodeView::from_json(&json!({"uid": "n", "kind": "K", "title": "n", "pos": [0, 0]}));
     n.inputs = vec![port("a"), port("b")];
     n.form_height = m.form_height([op.row_size()]);
@@ -313,8 +318,14 @@ fn a_node_keeps_room_for_its_port_labels_and_its_title() {
         HEADER_ACTIONS_ROOM, PORT_LABEL_MAX_WIDTH, RowSize, labels_least_width, port_label,
     };
     use weave_view::graph::{NodeView, PortView};
-    let port = |n: &str, t: &str| PortView { name: n.into(), datatype: t.into(), connected: false };
-    assert_eq!(port_label("result", "any"), "result", "a generic port: the name alone");
+    let port = |n: &str, t: &str| PortView {
+        name: n.into(),
+        datatype: t.into(),
+        type_label: t.into(),
+        connected: false,
+    };
+    assert_eq!(port_label("result", "Any"), "result (Any)");
+    assert_eq!(port_label("result", ""), "result");
     assert_eq!(port_label("result", "float"), "result (float)");
 
     let mut n = NodeView::from_json(&json!({"uid": "n", "kind": "K", "title": "Op", "pos": [0, 0]}));

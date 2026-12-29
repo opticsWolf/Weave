@@ -27,7 +27,7 @@ def Ramp(n=Int("n", "Points", default=16), ctx=None):
 
 How a function's parameters become ports and controls:
 
-- An annotated parameter (`x: float`) is an **input port**; its datatype comes from the annotation (`float`, `int`, `bool`, `str` → `string`, `list`, `dict`, `ndarray`, or a string naming any Weave port type).
+- An annotated parameter (`x: float`) is an **input port**; its datatype comes from the annotation (`float`, `int`, `bool`, `str` → `string`, `list`, `dict`, `ndarray`, or a string naming any Weave port type). See [Ports](DECLARATIVE_NODES.md#ports) for how the window names `any`/`generic`, `float`, `int`, and `dataframe`.
 - A default makes a **control**. A plain `2.0`, `3`, `True` or `"text"` becomes `Float`, `Int`, `Bool` or `Text`. Give a control yourself (`Float("k", "Factor", ...)`) for a label, range or step; its name must be the parameter's.
 - Both together (`k: float = Float(...)`) make an input whose control stands in while it is unconnected.
 - A parameter named `ctx` receives the `ComputeContext`: `ctx.progress(percent)`, `ctx.display(name, value)` and `ctx.is_cancelled()`.
