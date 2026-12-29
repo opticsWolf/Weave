@@ -150,6 +150,8 @@ impl NativeSession {
         engine.events().record_events(true);
         #[cfg(feature = "stdlib")]
         weave_stdlib::register_types(&mut engine.types);
+        #[cfg(feature = "table-nodes")]
+        weave_nodes_table::register_types(&mut engine.types);
         NativeSession {
             engine: Arc::new(Mutex::new(engine)),
             document: Document::new(factory),

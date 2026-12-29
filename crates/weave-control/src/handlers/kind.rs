@@ -249,6 +249,21 @@ fn widening(source: &str, target: &str) -> bool {
     )
 }
 
+/// Whether a native cast may fail or lose information (`"lossy"`).
+fn lossy_native(source: &str, target: &str) -> bool {
+    matches!(
+        (source, target),
+        ("number" | "float" | "int" | "string", "bool")
+            | ("number", "int")
+            | ("json", "list" | "dict")
+            | ("bytes", "string")
+            | ("string" | "dirpath" | "list", "dirpath_list")
+            | ("list" | "dict" | "json" | "ndarray", "dataframe")
+            | ("dataframe", "ndarray")
+            | ("ndarray", "list")
+    )
+}
+
 /// The note `kind.describe`'s `types` and `types.describe` give for one
 /// registered port type.
 pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
@@ -267,17 +282,17 @@ pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
             Conversion::Cast(Cast::Native(_)) => {
                 if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
                     "elementwise"
+                } else if lossy_native(&name, &target_name) {
+                    "lossy"
                 } else {
                     "lossless"
                 }
             }
             Conversion::Cast(Cast::Host) => {
-                if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
-                    "elementwise"
-                } else if widening(&name, &target_name) {
+                if widening(&name, &target_name) {
                     "lossless"
                 } else {
-                    "lossy"
+                    "host"
                 }
             }
         };

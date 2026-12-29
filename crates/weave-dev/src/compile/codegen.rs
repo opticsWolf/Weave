@@ -358,6 +358,9 @@ fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     if suites.contains(&Suite::Stdlib) {
         types.push_str("    weave_stdlib::register_types(&mut engine.types);\n");
     }
+    if suites.contains(&Suite::Table) {
+        types.push_str("    weave_nodes_table::register_types(&mut engine.types);\n");
+    }
     let mut run = String::new();
     run.push_str("    #[cfg(not(target_arch = \"wasm32\"))]\n    engine.run_parallel(None, None);\n");
     run.push_str("    #[cfg(target_arch = \"wasm32\")]\n    engine.run(None);\n");
@@ -1038,7 +1041,11 @@ fn app_session_source(plan: &CompilePlan) -> Result<String, String> {
     let mut types = String::new();
     if plan.suites.contains(&Suite::Stdlib) {
         types.push_str("        weave_stdlib::register_types(&mut engine.types);\n");
-    } else {
+    }
+    if plan.suites.contains(&Suite::Table) {
+        types.push_str("        weave_nodes_table::register_types(&mut engine.types);\n");
+    }
+    if types.is_empty() {
         types.push_str("        let _ = &mut *engine;\n");
     }
     Ok(source.replace("{{TYPES}}", &types))
@@ -1980,6 +1987,9 @@ pub fn evaluate_plan(
     let mut engine = Engine::new();
     if plan.suites.contains(&Suite::Stdlib) {
         weave_stdlib::register_types(&mut engine.types);
+    }
+    if plan.suites.contains(&Suite::Table) {
+        weave_nodes_table::register_types(&mut engine.types);
     }
     let mut ids: std::collections::HashMap<String, weave_core::engine::NodeId> = Default::default();
     for node in &plan.graph.nodes {

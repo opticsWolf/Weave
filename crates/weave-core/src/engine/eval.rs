@@ -95,10 +95,11 @@ impl Casts {
         target: TypeId,
         port_name: &str,
     ) -> Result<Value, KernelError> {
+        use crate::types::convert;
         let types = ctx.types;
-        let Some(src_ty) = types.value_type_id(&value) else {
+        let Some(src_ty) = convert::value_type_id(&value, |name| types.lookup(name)) else {
             if let Value::Opaque(o) = &value {
-                if types.is_custom_type(target) {
+                if convert::is_custom_type(target) {
                     return Ok(value);
                 }
                 if let Some(native) = o.to_native()
@@ -108,13 +109,29 @@ impl Casts {
                     return Ok(converted);
                 }
             }
-            return Err(KernelError::new(types.by_value_mismatch(port_name, target, &value)));
+            return Err(KernelError::new(convert::by_value_mismatch(
+                port_name,
+                target,
+                types.name(target),
+                &value,
+            )));
         };
         match types.conversion(src_ty, target) {
             Some(Conversion::Keep) => Ok(value),
             Some(Conversion::Cast(cast)) => self.apply_cast(ctx, value, src_ty, target, cast),
             None | Some(Conversion::ByValue) => {
-                Err(KernelError::new(types.by_value_mismatch(port_name, target, &value)))
+                // Stdlib and plugin custom types carry plain lists, dicts, or
+                // text whose schema the core cannot inspect; pass them through
+                // unchanged so the receiving node judges them.
+                if convert::is_custom_type(target) && !matches!(value, Value::Opaque(_)) {
+                    return Ok(value);
+                }
+                Err(KernelError::new(convert::by_value_mismatch(
+                    port_name,
+                    target,
+                    types.name(target),
+                    &value,
+                )))
             }
         }
     }
@@ -135,8 +152,9 @@ impl Casts {
                     .cast(value, types.name(source), types.name(target), ctx.site)
                     .map_err(KernelError::new),
                 None => Err(KernelError::new(format!(
-                    "{}: the converter is a host function and no host is attached",
-                    pair()
+                    "Cannot convert {} to {} because no converter is available here.",
+                    types.name(source),
+                    types.name(target)
                 ))),
             }
         };
