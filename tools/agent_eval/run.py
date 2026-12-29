@@ -41,9 +41,7 @@ TASK_KINDS = [
     "ArrayReduce",
     "ArrayFunction",
     "TextFileWriter",
-    "SimpleTextWriter",
     "TextInput",
-    "SimpleTextReader",
     "TextFileReader",
     "GenericDisplay",
     "MarkdownDisplay",
@@ -496,7 +494,7 @@ def check_text_file_write(res, ctx):
     if extras:
         reasons.append(f"unexpected files written under the run directory: {extras}")
     nodes = nodes_of(res)
-    saver_nodes = [n for n in nodes if n.get("kind") in ("TextFileWriter", "SimpleTextWriter")]
+    saver_nodes = [n for n in nodes if n.get("kind") == "TextFileWriter"]
     if not saver_nodes:
         reasons.append(
             "no text saver node in the final graph; kinds: "
@@ -554,16 +552,16 @@ def check_csv_load_display(res, ctx):
     nodes = nodes_of(res)
     loaders = []
     for n in nodes:
-        if n.get("kind") not in ("SimpleTextReader", "TextFileReader"):
+        if n.get("kind") != "TextFileReader":
             continue
         p = params_of(n)
-        path_val = p.get("internal_path") if n.get("kind") == "SimpleTextReader" else p.get("filepath")
+        path_val = p.get("filepath")
         if norm_path(path_val) == fixture_norm:
             loaders.append(n)
     if not loaders:
         reasons.append(
             "no text loader node points at the fixture CSV; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") in ("SimpleTextReader", "TextFileReader")])
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "TextFileReader"])
         )
     display_found = False
     for loader in loaders:

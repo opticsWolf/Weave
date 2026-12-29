@@ -245,10 +245,118 @@ pub fn columns_map(f: &Frame) -> IndexMap<String, Value> {
     }
 }
 
-// --- the Polars Table ---------------------------------------------------------
+// --- the Table View ---------------------------------------------------------
 
-/// `TableView`: an incoming DataFrame as a scrollable table, and
-/// its size under it.
+fn array_shape_text(a: &weave_core::array::Array) -> String {
+    let (rows, cols) = a.grid();
+    match a.shape() {
+        [] => "scalar (1 row × 1 col)".into(),
+        [_] | [_, _] => format!("{rows} rows × {cols} cols"),
+        shape => {
+            let dims = shape.iter().map(usize::to_string).collect::<Vec<_>>().join("×");
+            format!("{rows} rows × {cols} cols (shape {dims})")
+        }
+    }
+}
+
+fn scalar_array(v: &Value) -> Option<weave_core::array::Array> {
+    use weave_core::array::Array;
+    match v {
+        Value::Int(i) => Array::from_vec(vec![*i], vec![]).ok(),
+        Value::Float(f) => Array::from_vec(vec![*f], vec![]).ok(),
+        Value::Bool(b) => Array::from_vec(vec![*b], vec![]).ok(),
+        _ => None,
+    }
+}
+
+/// A list of cells as one typed column for `TableView`, keeping `i64` values
+/// above `2^53` exact (not lossily cast to `f64`).
+fn table_view_column(cells: &[Value]) -> Column {
+    const MAX_EXACT_FLOAT_INT: u64 = 1_u64 << 53;
+    let some = || cells.iter().filter(|c| !matches!(c, Value::None));
+    if some().next().is_some() && some().all(|c| matches!(c, Value::Bool(_))) {
+        return Column::Bool(
+            cells.iter().map(|c| if let Value::Bool(b) = c { Some(*b) } else { None }).collect(),
+        );
+    }
+    if some().next().is_some() && some().all(|c| matches!(c, Value::Int(_))) {
+        return Column::Int(
+            cells.iter().map(|c| if let Value::Int(i) = c { Some(*i) } else { None }).collect(),
+        );
+    }
+    if some().next().is_some()
+        && some().all(|c| match c {
+            Value::Float(_) => true,
+            Value::Int(i) => i.unsigned_abs() <= MAX_EXACT_FLOAT_INT,
+            _ => false,
+        })
+    {
+        return Column::Float(
+            cells
+                .iter()
+                .map(|c| match c {
+                    Value::Int(i) => Some(*i as f64),
+                    Value::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
+    Column::Str(
+        cells
+            .iter()
+            .map(|c| if matches!(c, Value::None) { None } else { Some(Arc::from(py::str(c))) })
+            .collect(),
+    )
+}
+
+/// Pad *cells* with `Value::None` up to *len*.
+fn pad_cells(mut cells: Vec<Value>, len: usize) -> Vec<Value> {
+    cells.resize(len, Value::None);
+    cells
+}
+
+/// Convert a value to a `Frame` specifically for `TableView`, without changing
+/// what [`as_frame`] accepts for writers.
+fn table_view_frame(v: &Value) -> Option<Frame> {
+    match v {
+        Value::List(rows) => {
+            if rows.is_empty() {
+                return Frame::new(vec![], vec![]).ok();
+            }
+            if rows.iter().all(|r| matches!(r, Value::Map(_))) {
+                return as_frame(v);
+            }
+            if let Some(cols) = rows.iter().map(items).collect::<Option<Vec<_>>>() {
+                let max_len = cols.iter().map(Vec::len).max().unwrap_or(0);
+                let names = (0..cols.len()).map(|i| format!("column_{i}")).collect();
+                let columns = cols.into_iter().map(|c| table_view_column(&pad_cells(c, max_len))).collect();
+                return Frame::new(names, columns).ok();
+            }
+            Frame::new(vec!["column_0".into()], vec![table_view_column(rows)]).ok()
+        }
+        Value::Map(m) => {
+            if m.is_empty() {
+                return Frame::new(vec![], vec![]).ok();
+            }
+            if let Some(cols) = m.values().map(items).collect::<Option<Vec<_>>>() {
+                let max_len = cols.iter().map(Vec::len).max().unwrap_or(0);
+                let names = m.keys().cloned().collect();
+                let columns = cols.into_iter().map(|c| table_view_column(&pad_cells(c, max_len))).collect();
+                return Frame::new(names, columns).ok();
+            }
+            let keys = m.keys().map(|k| Some(Arc::from(k.as_str()))).collect();
+            let vals: Vec<Value> = m.values().cloned().collect();
+            Frame::new(vec!["key".into(), "value".into()], vec![Column::Str(keys), table_view_column(&vals)])
+                .ok()
+        }
+        other => as_frame(other),
+    }
+}
+
+/// `TableView`: displays a table (DataFrame, dict of lists, dict of single
+/// values, list of dicts, list of lists, or flat list) or an array (0-D, 1-D,
+/// 2-D, N-D, complex) as a scrollable table, with its size under it.
 #[derive(Default)]
 pub struct TableView;
 
@@ -257,12 +365,41 @@ impl Kernel for TableView {
         if ctx.is_cancelled() {
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        let frame = match inputs.get("table") {
-            None | Some(Value::None) | Some(Value::Str(_)) | Some(Value::Bytes(_)) => None,
-            Some(v) => as_frame(v),
+        let (shape, data) = match inputs.get("table") {
+            None | Some(Value::None) => ("empty".into(), Value::None),
+            Some(Value::Array(a)) => (array_shape_text(a), Value::Array(a.clone())),
+            Some(v) => {
+                if let Some(f) = Frame::of(v) {
+                    (frame::shape_text(Some(f)), v.clone())
+                } else if let Some(a) = scalar_array(v) {
+                    (array_shape_text(&a), Value::Array(Arc::new(a)))
+                } else {
+                    let native = v.native();
+                    match &native {
+                        Value::Array(a) => (array_shape_text(a), Value::Array(a.clone())),
+                        other => {
+                            if let Some(a) = scalar_array(other) {
+                                (array_shape_text(&a), Value::Array(Arc::new(a)))
+                            } else if matches!(other, Value::Str(_) | Value::Bytes(_)) {
+                                return Err(KernelError::new(format!(
+                                    "Cannot show {} as a table.",
+                                    py::type_with_article(other)
+                                )));
+                            } else if let Some(f) = table_view_frame(other) {
+                                (frame::shape_text(Some(&f)), f.into_value())
+                            } else {
+                                return Err(KernelError::new(format!(
+                                    "Cannot show {} as a table.",
+                                    py::type_with_article(other)
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
         };
-        ctx.display("shape", Value::str(frame::shape_text(frame.as_ref())));
-        ctx.display("table_data", frame.map_or(Value::None, Frame::into_value));
+        ctx.display("shape", Value::str(shape));
+        ctx.display("table_data", data);
         Ok(KernelOutput::Map(ValueMap::new()))
     }
 }

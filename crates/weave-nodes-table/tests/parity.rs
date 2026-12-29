@@ -240,3 +240,148 @@ fn the_table_shows_a_frame_and_its_size() {
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
     assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 1 cols".into()));
 }
+
+#[test]
+fn the_table_shows_arrays_and_rejects_unreadable_values() {
+    use weave_core::array::{Array, Complex64};
+
+    // 0-D (scalar) array: one cell, g6 formatting.
+    let scalar = Array::from_vec(vec![1.0f64 / 3.0], vec![]).unwrap();
+    let (res, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(scalar)))]));
+    assert!(res.is_ok());
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("scalar (1 row × 1 col)".into()));
+    let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
+    assert_eq!((a.grid(), a.cell_text(0, 0).as_str()), ((1, 1), "0.333333"));
+
+    // 1-D array: one column.
+    let vec1 = Array::from_vec(vec![2.0f64, -3.5, 4.0], vec![3]).unwrap();
+    let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(vec1)))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
+    assert_eq!((a.cell_text(0, 0).as_str(), a.cell_text(1, 0).as_str()), ("2", "-3.5"));
+
+    // 2-D array.
+    let mat2 = Array::from_vec(vec![1i64, 2, 3, 4, 5, 6], vec![2, 3]).unwrap();
+    let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(mat2)))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 3 cols".into()));
+    let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
+    assert_eq!(a.cell_text(1, 2), "6");
+
+    // 3-D array: first axis as rows, trailing axes flattened into columns.
+    let t3 = Array::from_vec((0..24i64).collect(), vec![2, 3, 4]).unwrap();
+    let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(t3)))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 12 cols (shape 2×3×4)".into()));
+    let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
+    assert_eq!((a.grid(), a.cell_text(1, 11).as_str()), ((2, 12), "23"));
+
+    // Complex array.
+    let c = Array::from_vec(vec![Complex64 { re: 1.0, im: 2.0 }, Complex64 { re: 0.0, im: -3.0 }], vec![2])
+        .unwrap();
+    let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(c)))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
+    assert_eq!((a.cell_text(0, 0).as_str(), a.cell_text(1, 0).as_str()), ("(1+2j)", "-3j"));
+
+    // Direct scalar number/bool input (what ArrayTable accepted via scalar->array cast).
+    let (_, displays) = run("TableView", inputs(&[("table", Value::Float(2.5))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("scalar (1 row × 1 col)".into()));
+    let Value::Array(a) = &shown["table_data"] else { panic!("scalar shown as 0-d array") };
+    assert_eq!(a.cell_text(0, 0), "2.5");
+
+    // Text and bytes fail with a real error.
+    let (res, _) = run("TableView", inputs(&[("table", Value::str("not a table"))]));
+    assert_eq!(res.unwrap_err(), "Cannot show text as a table.");
+    let (res, _) = run("TableView", inputs(&[("table", Value::Bytes(Arc::from(b"abc".as_slice())))]));
+    assert_eq!(res.unwrap_err(), "Cannot show bytes as a table.");
+}
+
+#[test]
+fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
+    let big = (1_i64 << 53) + 1;
+
+    // Flat list of ints (including > 2^53) stays exact in one column.
+    let (_, displays) = run(
+        "TableView",
+        inputs(&[("table", Value::list(vec![Value::Int(1), Value::Int(big), Value::None]))]),
+    );
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
+    let t = o.as_table().expect("a table");
+    assert_eq!(t.columns(), vec!["column_0"]);
+    assert_eq!((0..3).map(|r| t.cell_text(r, 0)).collect::<Vec<_>>(), ["1", "9007199254740993", "null"]);
+
+    // Mixed flat list keeps ints > 2^53 exact.
+    let (_, displays) = run(
+        "TableView",
+        inputs(&[(
+            "table",
+            Value::list(vec![
+                Value::Int(big),
+                Value::Float(2.5),
+                Value::Bool(true),
+                Value::str("hi"),
+                Value::None,
+            ]),
+        )]),
+    );
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
+    let t = o.as_table().expect("a table");
+    assert_eq!(
+        (0..5).map(|r| t.cell_text(r, 0)).collect::<Vec<_>>(),
+        ["9007199254740993", "2.5", "True", "hi", "null"]
+    );
+
+    // Dictionary of single values becomes key/value columns.
+    let mut single = indexmap::IndexMap::new();
+    single.insert("a".to_string(), Value::Int(1));
+    single.insert("b".to_string(), Value::str("x"));
+    let (_, displays) = run("TableView", inputs(&[("table", Value::map(single))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 2 cols".into()));
+    let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
+    let t = o.as_table().expect("a table");
+    assert_eq!(t.columns(), vec!["key", "value"]);
+    assert_eq!(
+        [t.cell_text(0, 0), t.cell_text(0, 1), t.cell_text(1, 0), t.cell_text(1, 1)],
+        ["a", "1", "b", "x"]
+    );
+
+    // Ragged list of lists pads shorter columns with empty cells.
+    let (_, displays) = run(
+        "TableView",
+        inputs(&[(
+            "table",
+            Value::list(vec![
+                Value::list(vec![Value::Int(1), Value::Int(2), Value::Int(3)]),
+                Value::list(vec![Value::Int(10)]),
+            ]),
+        )]),
+    );
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 2 cols".into()));
+    let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
+    let t = o.as_table().expect("a table");
+    assert_eq!([t.cell_text(0, 1), t.cell_text(1, 1), t.cell_text(2, 1)], ["10", "null", "null"]);
+
+    // Ragged dictionary of lists pads shorter columns with empty cells.
+    let mut ragged = indexmap::IndexMap::new();
+    ragged.insert("a".to_string(), Value::list(vec![Value::Int(1), Value::Int(2)]));
+    ragged.insert("b".to_string(), Value::list(vec![Value::str("only")]));
+    let (_, displays) = run("TableView", inputs(&[("table", Value::map(ragged.clone()))]));
+    let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 2 cols".into()));
+    let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
+    let t = o.as_table().expect("a table");
+    assert_eq!([t.cell_text(0, 1), t.cell_text(1, 1)], ["only", "null"]);
+
+    // Writers keep using `as_frame`, which still refuses ragged dicts and flat lists.
+    assert!(weave_nodes_table::as_frame(&Value::map(ragged)).is_none());
+    assert!(weave_nodes_table::as_frame(&Value::list(vec![Value::Int(1), Value::Int(2)])).is_none());
+}

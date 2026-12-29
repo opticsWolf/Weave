@@ -34,7 +34,10 @@ fn bool_token(v: &Value) -> bool {
 pub struct IntInput;
 impl Kernel for IntInput {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        out([("value", Value::Int(py::int(&get_or(inputs, "internal_value", Value::Int(0))).map_err(err)?))])
+        out([(
+            "value",
+            Value::Int(py::int_for("Value", &get_or(inputs, "internal_value", Value::Int(0))).map_err(err)?),
+        )])
     }
 }
 
@@ -43,7 +46,7 @@ impl Kernel for IntInput {
 pub struct FloatInput;
 impl Kernel for FloatInput {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        let v = py::float(&get_or(inputs, "internal_value", Value::Float(0.0))).map_err(err)?;
+        let v = py::float_for("Value", &get_or(inputs, "internal_value", Value::Float(0.0))).map_err(err)?;
         out([("value", Value::Float(v))])
     }
 }
@@ -140,7 +143,7 @@ impl FloatToInt {
                 }
                 t.parse::<f64>().map_err(|_| format!("Not a number: '{s}'"))?
             }
-            other => return Err(format!("Expected a number, got {}", other.kind())),
+            other => return Err(format!("Value must be a number, got {}.", py::type_with_article(other))),
         };
         if x.is_nan() {
             return Err("Cannot convert NaN to an integer".into());
@@ -189,9 +192,9 @@ impl Kernel for FloatToInt {
 pub struct IntRange;
 impl IntRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
-        let start = py::int(&get_or(inputs, "start", Value::Int(0)))?;
-        let stop = py::int(&get_or(inputs, "stop", Value::Int(10)))?;
-        let step = py::int(&get_or(inputs, "step", Value::Int(1)))?;
+        let start = py::int_for("Start", &get_or(inputs, "start", Value::Int(0)))?;
+        let stop = py::int_for("Stop", &get_or(inputs, "stop", Value::Int(10)))?;
+        let step = py::int_for("Step", &get_or(inputs, "step", Value::Int(1)))?;
         if step == 0 {
             return Err("Step cannot be zero".into());
         }
@@ -241,9 +244,9 @@ pub(crate) fn arange(start: f64, stop: f64, step: f64) -> Result<Vec<f64>, Strin
 pub struct FloatRange;
 impl FloatRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
-        let start = py::float(&get_or(inputs, "start", Value::Float(0.0)))?;
-        let stop = py::float(&get_or(inputs, "stop", Value::Float(10.0)))?;
-        let step = py::float(&get_or(inputs, "step", Value::Float(1.0)))?;
+        let start = py::float_for("Start", &get_or(inputs, "start", Value::Float(0.0)))?;
+        let stop = py::float_for("Stop", &get_or(inputs, "stop", Value::Float(10.0)))?;
+        let step = py::float_for("Step", &get_or(inputs, "step", Value::Float(1.0)))?;
         Ok(arange(start, stop, step)?.into_iter().map(Value::Float).collect())
     }
 }
@@ -275,7 +278,7 @@ pub(crate) fn is_multi(kind: &str) -> bool {
 
 /// `_MultiOutputBase.clamp`: `int(count)`, 2 when that fails, held to 1..32.
 fn clamp(count: &Value) -> i64 {
-    py::int(count).unwrap_or(INITIAL_COUNT).clamp(1, MAX_OUTPUTS)
+    py::int_for("Count", count).unwrap_or(INITIAL_COUNT).clamp(1, MAX_OUTPUTS)
 }
 
 /// The value control V6 builds for output *i* of the multi node with
@@ -337,7 +340,7 @@ impl Hooks for MultiHooks {
 pub struct Multi<const N: usize>;
 impl<const N: usize> Kernel for Multi<N> {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        let (_, stem, _, _) = MULTI[N];
+        let (_, stem, label, _) = MULTI[N];
         let mut result = ValueMap::new();
         for i in 0..clamp(get(inputs, "count")) {
             let default = match stem {
@@ -347,9 +350,10 @@ impl<const N: usize> Kernel for Multi<N> {
                 _ => Value::str("false"),
             };
             let v = get_or(inputs, &format!("internal_{stem}_{i}"), default);
+            let field_label = format!("{label} {i}");
             let converted = match stem {
-                "float" => Value::Float(py::float(&v).map_err(err)?),
-                "int" => Value::Int(py::int(&v).map_err(err)?),
+                "float" => Value::Float(py::float_for(&field_label, &v).map_err(err)?),
+                "int" => Value::Int(py::int_for(&field_label, &v).map_err(err)?),
                 "text" => Value::str(py::str(&v)),
                 _ => Value::Bool(bool_token(&v)),
             };

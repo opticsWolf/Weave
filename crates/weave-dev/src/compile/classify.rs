@@ -51,19 +51,17 @@ const WC_PRUNED: &str = "WC_PRUNED";
 // --- the capability matrix (§3) ----------------------------------------------
 
 /// Row 3: a display with no downstream consumer is pruned.
-const DISPLAY_SINKS: &[&str] =
-    &["GenericDisplay", "MarkdownDisplay", "CodeDisplay", "TableView", "ArrayTable"];
+const DISPLAY_SINKS: &[&str] = &["GenericDisplay", "MarkdownDisplay", "CodeDisplay", "TableView"];
 
 /// Row 4: `Action`-gated savers, allowed only on `exe` with
 /// `--headless-actions`.
-const SAVERS: &[&str] = &["SimpleTextWriter", "TextFileWriter", "ExcelWriter", "CsvWriter"];
+const SAVERS: &[&str] = &["TextFileWriter", "ExcelWriter", "CsvWriter"];
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimer"];
 
 /// Row 2: in-process filesystem and table I/O.
 const FILESYSTEM_KINDS: &[&str] = &[
-    "SimpleTextReader",
     "TextFileReader",
     "FindInFiles",
     "FileTree",

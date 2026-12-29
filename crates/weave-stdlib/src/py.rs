@@ -1,62 +1,129 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Python's conversions, as the V6 nodes applied them to their inputs:
-//! `int(x)`, `float(x)`, `str(x)`, `bool(x)` and `repr(x)`, with
-//! CPython's results and error messages, so a native node shows the same
-//! status text its Python original did.
+//! Plain-English conversions for node inputs and settings, plus Python
+//! formatting helpers (`str`, `repr`, `float_repr`, `truthy`, `type_name`).
 //!
 //! Known difference: a Python `int` has no bound; here an integer beyond
-//! `i64` is an `OverflowError`-style error.
+//! `i64` is an error.
 
 use weave_core::value::Value;
 
-pub use weave_core::kernels::math::py_float as float;
+/// A plain-English name for a value's type, used in error messages.
+pub fn value_type_name(v: &Value) -> String {
+    match v {
+        Value::None => "empty value".into(),
+        Value::Bool(_) => "true/false value".into(),
+        Value::Int(_) | Value::Float(_) => "number".into(),
+        Value::Str(_) => "text".into(),
+        Value::List(_) => "list".into(),
+        Value::Map(_) => "dictionary".into(),
+        Value::Bytes(_) => "bytes".into(),
+        Value::Array(_) => "array".into(),
+        Value::Opaque(o) => o.type_name(),
+    }
+}
 
-/// Python's `int(x)`.
-pub fn int(v: &Value) -> Result<i64, String> {
+/// A plain-English type phrase with its article (`"a list"`, `"an array"`, `"text"`),
+/// used in user-facing error messages.
+pub fn type_with_article(v: &Value) -> String {
+    match v {
+        Value::None => "an empty value".into(),
+        Value::Bool(_) => "a true/false value".into(),
+        Value::Int(_) | Value::Float(_) => "a number".into(),
+        Value::Str(_) => "text".into(),
+        Value::List(_) => "a list".into(),
+        Value::Map(_) => "a dictionary".into(),
+        Value::Bytes(_) => "bytes".into(),
+        Value::Array(_) => "an array".into(),
+        Value::Opaque(o) => {
+            let name = o.type_name();
+            let article = match name.chars().next().map(|c| c.to_ascii_lowercase()) {
+                Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+                _ => "a",
+            };
+            format!("{article} {name}")
+        }
+    }
+}
+
+/// Convert *v* to a float, naming *label* in any error message.
+pub fn float_for(label: &str, v: &Value) -> Result<f64, String> {
+    match v {
+        Value::Float(f) => Ok(*f),
+        Value::Int(i) => Ok(*i as f64),
+        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        Value::Str(s) => {
+            let t = s.trim();
+            let clean = t.replace('_', "");
+            clean.parse::<f64>().map_err(|_| format!("{label} must be a number, got {}.", str_repr(s)))
+        }
+        Value::Opaque(_) => match v.native() {
+            Value::Opaque(o) => {
+                Err(format!("{label} must be a number, got {}.", type_with_article(&Value::Opaque(o))))
+            }
+            native => float_for(label, &native),
+        },
+        other => Err(format!("{label} must be a number, got {}.", type_with_article(other))),
+    }
+}
+
+/// Convert *v* to a float (`"Value"` in error messages).
+pub fn float(v: &Value) -> Result<f64, String> {
+    float_for("Value", v)
+}
+
+/// Convert *v* to a 64-bit integer, naming *label* in any error message.
+pub fn int_for(label: &str, v: &Value) -> Result<i64, String> {
     match v {
         Value::Int(i) => Ok(*i),
         Value::Bool(b) => Ok(i64::from(*b)),
-        Value::Float(f) => float_to_int(*f),
+        Value::Float(f) => float_to_int_for(label, *f),
         Value::Str(s) => {
             let t = s.trim();
             let clean = t.replace('_', "");
             let ok = !t.starts_with('_') && !t.ends_with('_') && !t.contains("__");
             match clean.parse::<i64>() {
                 Ok(i) if ok => Ok(i),
-                _ => Err(format!("invalid literal for int() with base 10: {}", repr(v))),
+                _ => Err(format!("{label} must be a 64-bit integer, got {}.", str_repr(s))),
             }
         }
         Value::Opaque(_) => match v.native() {
             Value::Opaque(o) => Err(format!(
-                "int() argument must be a string, a bytes-like object or a real number, not '{}'",
-                o.type_name()
+                "{label} must be a 64-bit integer, got {}.",
+                type_with_article(&Value::Opaque(o))
             )),
-            native => int(&native),
+            native => int_for(label, &native),
         },
-        other => Err(format!(
-            "int() argument must be a string, a bytes-like object or a real number, not '{}'",
-            type_name(other)
-        )),
+        other => Err(format!("{label} must be a 64-bit integer, got {}.", type_with_article(other))),
     }
 }
 
-/// `int(x)` of a float: truncation toward zero.
-pub fn float_to_int(x: f64) -> Result<i64, String> {
+/// Convert *v* to a 64-bit integer (`"Value"` in error messages).
+pub fn int(v: &Value) -> Result<i64, String> {
+    int_for("Value", v)
+}
+
+/// Truncate float *x* toward zero into an `i64`, naming *label* in any error message.
+pub fn float_to_int_for(label: &str, x: f64) -> Result<i64, String> {
     if x.is_nan() {
-        return Err("cannot convert float NaN to integer".into());
+        return Err(format!("{label} must be a 64-bit integer, got NaN."));
     }
     if x.is_infinite() {
-        return Err("cannot convert float infinity to integer".into());
+        return Err(format!("{label} must be a finite 64-bit integer, got infinity."));
     }
     let t = x.trunc();
     // i64's range is [-2^63, 2^63).
     const LIMIT: f64 = 9_223_372_036_854_775_808.0;
     if !(-LIMIT..LIMIT).contains(&t) {
-        return Err("Python int too large to convert to C long".into());
+        return Err(format!("{label} is too large to fit in a 64-bit integer."));
     }
     Ok(t as i64)
+}
+
+/// Truncate float *x* toward zero into an `i64` (`"Value"` in error messages).
+pub fn float_to_int(x: f64) -> Result<i64, String> {
+    float_to_int_for("Value", x)
 }
 
 /// Python's truthiness, `bool(x)`.
@@ -194,13 +261,32 @@ mod tests {
     }
 
     #[test]
-    fn int_follows_python() {
+    fn int_and_float_report_plain_english_errors() {
         assert_eq!(int(&Value::Float(-3.9)), Ok(-3));
         assert_eq!(int(&Value::str(" 1_000 ")), Ok(1000));
-        assert_eq!(int(&Value::str("3.5")).unwrap_err(), "invalid literal for int() with base 10: '3.5'");
-        assert!(int(&Value::None).unwrap_err().ends_with("not 'NoneType'"));
-        assert_eq!(int(&Value::Float(f64::NAN)).unwrap_err(), "cannot convert float NaN to integer");
+        assert_eq!(int(&Value::str("3.5")).unwrap_err(), "Value must be a 64-bit integer, got '3.5'.");
+        assert_eq!(
+            int_for("Count", &Value::None).unwrap_err(),
+            "Count must be a 64-bit integer, got an empty value."
+        );
+        assert_eq!(int(&Value::Float(f64::NAN)).unwrap_err(), "Value must be a 64-bit integer, got NaN.");
+        assert_eq!(
+            int_for("Limit", &Value::Float(f64::INFINITY)).unwrap_err(),
+            "Limit must be a finite 64-bit integer, got infinity."
+        );
         assert_eq!(int(&Value::Bool(true)), Ok(1));
+        assert_eq!(
+            float_for("Start", &Value::list(vec![Value::Int(1)])).unwrap_err(),
+            "Start must be a number, got a list."
+        );
+        assert_eq!(float_for("Stop", &Value::str("abc")).unwrap_err(), "Stop must be a number, got 'abc'.");
+        assert_eq!(float(&Value::str("2.5")), Ok(2.5));
+        assert_eq!(float(&Value::Bool(true)), Ok(1.0));
+        assert_eq!(value_type_name(&Value::None), "empty value");
+        assert_eq!(value_type_name(&Value::Bool(false)), "true/false value");
+        assert_eq!(value_type_name(&Value::Int(1)), "number");
+        assert_eq!(value_type_name(&Value::str("x")), "text");
+        assert_eq!(value_type_name(&Value::list(vec![])), "list");
     }
 
     #[test]

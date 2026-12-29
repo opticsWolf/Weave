@@ -13,9 +13,9 @@ use weave_core::value::{Value, ValueMap};
 
 use crate::{entry, get, out, py};
 
-/// Python's `float(v)`, failing the node as V6's `ValueError` does.
-fn float(v: &Value) -> Result<f64, KernelError> {
-    py::float(v).map_err(KernelError::new)
+/// Convert *v* to a float, failing the node in plain English.
+fn float(label: &str, v: &Value) -> Result<f64, KernelError> {
+    py::float_for(label, v).map_err(KernelError::new)
 }
 
 // --- CountdownTimer ---------------------------------------------------
@@ -115,7 +115,7 @@ pub struct CountdownTimer {
 impl Kernel for CountdownTimer {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         let duration = match inputs.get("duration") {
-            Some(v) => float(v)?,
+            Some(v) => float("Duration", v)?,
             None => 10.0,
         };
         let mut elapsed = 0.0;
@@ -172,7 +172,7 @@ pub struct LongRunningTask;
 impl Kernel for LongRunningTask {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         let raw = get(inputs, "duration_s");
-        let duration = if py::truthy(raw) { float(raw)? } else { 5.0 }.max(0.1);
+        let duration = if py::truthy(raw) { float("Duration", raw)? } else { 5.0 }.max(0.1);
         let respect_cancel = inputs.get("respect_cancel").is_none_or(py::truthy);
         let fail_at_end = inputs.get("fail_at_end").is_some_and(py::truthy);
         let payload = get(inputs, "in").clone();

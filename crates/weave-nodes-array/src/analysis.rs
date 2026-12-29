@@ -135,7 +135,7 @@ impl Kernel for BasicStatistics {
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let q = get_f64(inputs, "percentile", 50.0)?;
+            let q = get_f64(inputs, "percentile", "Percentile", 50.0)?;
             statistic(&a, &get_str(inputs, "op", "mean"), ignore_nan(inputs), q, None, false).map(Some)
         })();
         match result {
@@ -163,14 +163,14 @@ impl Kernel for AdvancedStatistics {
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let axis_val = get_i64(inputs, "axis", -1)?;
+            let axis_val = get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?;
             let keepdims = get_str(inputs, "keepdims", "false") == "true";
             let axis = if a.ndim() == 0 || axis_val == -1 {
                 None
             } else {
                 Some(check_axis(axis_val.min(a.ndim() as i64 - 1), a.ndim())?)
             };
-            let q = get_f64(inputs, "percentile", 50.0)?;
+            let q = get_f64(inputs, "percentile", "Percentile", 50.0)?;
             statistic(&a, &get_str(inputs, "op", "mean"), ignore_nan(inputs), q, axis, keepdims).map(Some)
         })();
         match result {
@@ -434,11 +434,11 @@ impl Histogram {
         let bins = if get_str(inputs, "bin_mode", "auto_rule") == "auto_rule" {
             Ok(rule.as_str())
         } else {
-            Err(get_i64(inputs, "bin_count", 10)?.max(1) as usize)
+            Err(get_i64(inputs, "bin_count", "Count", 10)?.max(1) as usize)
         };
         let range = if get_str(inputs, "use_range", "data_extents") == "custom_range" {
-            let lo = get_f64(inputs, "range_min", 0.0)?;
-            let mut hi = get_f64(inputs, "range_max", 1.0)?;
+            let lo = get_f64(inputs, "range_min", "Min", 0.0)?;
+            let mut hi = get_f64(inputs, "range_max", "Max", 1.0)?;
             if hi <= lo {
                 hi = lo + 1e-9;
             }
@@ -585,7 +585,7 @@ impl Kernel for Unique {
         }
         let result = (|| -> Result<Option<(Nd, Nd, Nd)>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let axis_val = get_i64(inputs, "axis", 0)?;
+            let axis_val = get_i64(inputs, "axis", "Axis", 0)?;
             let axis = if get_str(inputs, "axis_mode", "flattened") == "flattened" {
                 None
             } else {
@@ -665,11 +665,11 @@ pub struct OutlierFilter<const IQR: bool>;
 impl<const IQR: bool> OutlierFilter<IQR> {
     fn build(inputs: &ValueMap) -> Result<Option<(Nd, Nd, usize)>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(None) };
-        let axis = filter_axis(&a, get_i64(inputs, "axis", -1)?)?;
+        let axis = filter_axis(&a, get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?)?;
         let (lo, hi) = if IQR {
-            iqr_bounds(&a, axis, get_f64(inputs, "multiplier", 1.5)?)
+            iqr_bounds(&a, axis, get_f64(inputs, "multiplier", "IQR Multiplier", 1.5)?)
         } else {
-            zscore_bounds(&a, axis, get_f64(inputs, "threshold", 3.0)?)
+            zscore_bounds(&a, axis, get_f64(inputs, "threshold", "Z-Threshold", 3.0)?)
         };
         let shape = nd::broadcast_shapes(&[&a.shape, &lo.shape])?;
         let ia = nd::broadcast_index(&a.shape, &shape);
@@ -729,7 +729,7 @@ impl NaNHandler {
         let Some(a) = input(inputs, "A")? else { return Ok(None) };
         let target = get_str(inputs, "target", "nan_only");
         let strategy = get_str(inputs, "strategy", "mean");
-        let axis = filter_axis(&a, get_i64(inputs, "axis", -1)?)?;
+        let axis = filter_axis(&a, get_i64(inputs, "axis", "Compute Axis (-1 = flat)", -1)?)?;
         let mask: Vec<bool> = match target.as_str() {
             "nan_or_inf" => isnan(&a).into_iter().zip(isinf(&a)).map(|(n, i)| n || i).collect(),
             "inf_only" => isinf(&a),
@@ -741,7 +741,7 @@ impl NaNHandler {
         } else {
             let mut arr = as_float(&a);
             if strategy == "fixed_scalar" {
-                let fill = get_f64(inputs, "fill_value", 0.0)?;
+                let fill = get_f64(inputs, "fill_value", "Fill Value", 0.0)?;
                 set_where(&mut arr, &mask, |_| fill);
             } else {
                 // `np.where(mask, np.nan, A)`, then its NaN-skipping statistic.
@@ -877,7 +877,11 @@ fn ema(a: &Nd, axis: usize, alpha: f64) -> Nd {
 /// The rolling nodes' inputs: the array, its axis, the window, the padding.
 fn rolling_inputs(inputs: &ValueMap) -> Result<Option<(Nd, usize, usize, String)>, String> {
     let Some(a) = input(inputs, "A")? else { return Ok(None) };
-    let (a, axis, w) = prepare(a, get_i64(inputs, "axis", -1)?, get_i64(inputs, "window", 3)?)?;
+    let (a, axis, w) = prepare(
+        a,
+        get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?,
+        get_i64(inputs, "window", "Window Size", 3)?,
+    )?;
     Ok(Some((a, axis, w, get_str(inputs, "padding", "valid"))))
 }
 

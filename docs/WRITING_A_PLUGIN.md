@@ -106,6 +106,14 @@ A file that breaks a rule is left out with a `WL331` warning that names it and
 says why; the plugin still loads. `weave-dev check <folder>` reports the same.
 `plugins.reload` and loading the plugin again read the folder afresh.
 
+## Demo nodes in Browse Nodes and search
+
+Nodes whose class (`meta.class` / `node_class`) is `"Demo"` are left out of
+**Browse Nodes** and the canvas menu so everyday palettes stay tidy. Node
+search still finds them, with their `Demo` category shown beside the name.
+Agents calling `graph.kinds` still receive them, marked with `"demo": true` on
+compact index rows.
+
 ## Wiring
 
 Point the suite's `__init__.py` at the recursive scanner:

@@ -38,7 +38,7 @@ const MAX_DIMS: i64 = 8;
 
 /// `clamp_dims`: `int(value)` held to `1..=8`, 1 when that fails.
 pub fn clamp_dims(v: &Value) -> usize {
-    weave_stdlib::py::int(v).map(|n| n.clamp(1, MAX_DIMS)).unwrap_or(1) as usize
+    weave_stdlib::py::int_for("Dims", v).map(|n| n.clamp(1, MAX_DIMS)).unwrap_or(1) as usize
 }
 
 /// `np.ndim(A)` held to at least 1, 1 when it cannot be read.
@@ -239,9 +239,9 @@ fn index(a: &Nd, ix: &[Ix]) -> Result<Nd, String> {
     Ok(a.take(&flat, shape))
 }
 
-/// `int(v or default)`.
-fn int_or(v: &Value, default: i64) -> Result<i64, String> {
-    if weave_stdlib::py::truthy(v) { weave_stdlib::py::int(v) } else { Ok(default) }
+/// `int(v or default)` with the control's visible *label* in any error message.
+fn int_or(label: &str, v: &Value, default: i64) -> Result<i64, String> {
+    if weave_stdlib::py::truthy(v) { weave_stdlib::py::int_for(label, v) } else { Ok(default) }
 }
 
 /// `ArraySlice`: an index or a slice per dimension.
@@ -259,14 +259,16 @@ impl Kernel for Slicer {
             for (d, size) in a.shape.iter().enumerate() {
                 let mode = crate::get_str(inputs, &format!("mode_{d}"), "all");
                 ix.push(match mode.as_str() {
-                    "index" => Ix::At(int_or(get(inputs, &format!("idx_{d}")), 0)?),
+                    "index" => {
+                        Ix::At(int_or(&format!("Dim {d} Index"), get(inputs, &format!("idx_{d}")), 0)?)
+                    }
                     "slice" => {
-                        let start = int_or(get(inputs, &format!("start_{d}")), 0)?;
+                        let start = int_or(&format!("Dim {d} Start"), get(inputs, &format!("start_{d}")), 0)?;
                         let stop = match get(inputs, &format!("stop_{d}")) {
                             V::None => *size as i64,
-                            v => weave_stdlib::py::int(v)?,
+                            v => weave_stdlib::py::int_for(&format!("Dim {d} Stop"), v)?,
                         };
-                        let step = int_or(get(inputs, &format!("step_{d}")), 1)?;
+                        let step = int_or(&format!("Dim {d} Step"), get(inputs, &format!("step_{d}")), 1)?;
                         Ix::Range(start, stop, if step == 0 { 1 } else { step })
                     }
                     _ => Ix::Range(0, *size as i64, 1),
@@ -292,22 +294,6 @@ impl Kernel for Slicer {
     }
 }
 
-// --- table view -------------------------------------------------------------
-
-/// `ArrayTable`: shows `np.asarray(A)` on its table.
-#[derive(Default)]
-pub struct TableView;
-impl Kernel for TableView {
-    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        if !ctx.is_cancelled()
-            && let Some(a) = input(inputs, "A").map_err(KernelError::new)?
-        {
-            ctx.display("table_data", a.to_value());
-        }
-        Ok(KernelOutput::Map(ValueMap::new()))
-    }
-}
-
 pub fn entries() -> Vec<Entry> {
-    vec![entry::<Slicer>("ArraySlice"), entry::<TableView>("ArrayTable")]
+    vec![entry::<Slicer>("ArraySlice")]
 }

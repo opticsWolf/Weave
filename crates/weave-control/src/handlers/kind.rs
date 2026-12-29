@@ -35,16 +35,19 @@ pub(crate) fn index_row(decl: &J, availability: &str) -> J {
             })
             .unwrap_or_default()
     };
+    let class = meta["class"].as_str().unwrap_or("");
+    let demo = class.eq_ignore_ascii_case("Demo");
     json!({
         "kind": kind,
         "name": name,
-        "class": meta["class"].as_str().unwrap_or(""),
+        "class": class,
         "subclass": meta["subclass"].as_str().unwrap_or(""),
         "summary": summary,
         "ports": {"inputs": ports("inputs"), "outputs": ports("outputs")},
         "execution": decl["execution"].as_str().unwrap_or(""),
         "dynamic": decl["structure"]["dynamic"].as_bool().unwrap_or(false),
         "availability": availability,
+        "demo": demo,
     })
 }
 

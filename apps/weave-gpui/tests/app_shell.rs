@@ -12,7 +12,7 @@
 //!   only the app bar;
 //! * every mirrored surface is a panel of its own, drawn from the graph's
 //!   forms, so a parameter edited there commits, `Run` evaluates, a
-//!   `MarkdownDisplay`'s display updates and a `SimpleTextWriter`'s
+//!   `MarkdownDisplay`'s display updates and a `TextFileWriter`'s
 //!   `Action` button writes its file;
 //! * a two-section app (`--auto-surface`'s `inputs` + `outputs`) is a
 //!   two-pane horizontal split, each section stacked in `order`;
@@ -115,14 +115,14 @@ fn mirrored_compute_action_and_display_app(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let target = dir.join("saved.txt");
 
-    // A mirrored pure-compute graph: a TextInput, a SimpleTextWriter
+    // A mirrored pure-compute graph: a TextInput, a TextFileWriter
     // wired from it with a file to write, and a MarkdownDisplay of the
     // same text (M7.2's "inputs + Action saver + Display").
     let mut client = Local::native();
     let input = add(&mut client, "TextInput", [40.0, 40.0], json!({ "internal_text": "first" }));
     let save = add(
         &mut client,
-        "SimpleTextWriter",
+        "TextFileWriter",
         [40.0, 240.0],
         json!({ "filepath": target.display().to_string() }),
     );
