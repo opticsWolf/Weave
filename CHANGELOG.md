@@ -25,7 +25,6 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - Added tier 3 source warnings `WL553` (`byte as char` in messages), `WL554` (`let _ = name;` leftover variables), `WL555` (number before a fixed plural in messages), `WL556` (`allow(dead_code)` outside tests), `WL557` (a text naming a control differently from its label, also with other capitals), `WL558` (second table type outside `weave-core`), and `WL559` (duplicate type registrations across crates).
 - Fixed **Slice Array**'s slice stop minimum (`-(size + 1)` instead of `-size`) so users can reverse an entire axis using the control, and aligned bundled declaration labels (`WL159`, `WL161`, `WL162`: cleared 10 duplicate checkbox labels in `text.json`, set 45 status display labels to `"Status"`, and converted the Title Case control labels and checkbox texts to sentence case, with the error texts and descriptions that name them). Status texts say `1 item`, not `1 items`.
 
-
 ### Cleaning, describing, and reshaping table nodes
 
 - Added nine **Table / Transform** nodes:
