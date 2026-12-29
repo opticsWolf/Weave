@@ -88,6 +88,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL555", "warning", "a number placeholder sits in front of a fixed plural in a message"),
     ("WL556", "warning", "allow(dead_code) or cfg_attr(not(test), allow(dead_code)) hides unused code"),
     ("WL557", "warning", "an error text names a control differently from its label"),
+    ("WL558", "warning", "a second table type or TableSource implementation outside weave-core"),
     ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
@@ -995,6 +996,7 @@ fn lint_crate_report_inner(
     }
     let regs = type_check::collect_type_regs(crate_label, &parsed);
     let mut report = scan_parsed_files(&parsed, &file_sources, opts);
+    type_check::check_second_table_type(crate_label, &parsed, plugin, &mut report.findings);
     style::check_control_label_mismatches(Some(dir), &parsed, plugin, &mut report.findings);
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
@@ -2358,6 +2360,41 @@ impl Kernel for Slicer {
             lint_source(src, "slice.rs", "").into_iter().filter(|f| f.rule == "WL557").collect();
         assert_eq!(found.len(), 1, "{found:#?}");
         assert!(found[0].message.contains("Stop {d}") && found[0].message.contains("Dim {d} Stop"), "{found:?}");
+    }
+
+    #[test]
+    fn wl558_flags_second_table_type_outside_weave_core_only() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-wl558-{}", std::process::id()));
+        let bad_dir = base.join("my-nodes");
+        let core_dir = base.join("weave-core");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(bad_dir.join("src")).unwrap();
+        std::fs::create_dir_all(core_dir.join("src")).unwrap();
+        let src = r#"
+pub struct OwnTable;
+impl TableSource for OwnTable {
+    fn rows(&self) -> usize { 0 }
+}
+impl Opaque for OwnTable {
+    fn type_name(&self) -> String { "DataFrame".into() }
+}
+pub struct N;
+impl Kernel for N {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        std::fs::write(bad_dir.join("src/lib.rs"), src).unwrap();
+        std::fs::write(core_dir.join("src/lib.rs"), src).unwrap();
+
+        let bad_report = lint_crate_report(&bad_dir, "");
+        let core_report = lint_crate_report(&core_dir, "");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let bad_hits: Vec<_> = bad_report.findings.iter().filter(|f| f.rule == "WL558").collect();
+        assert_eq!(bad_hits.len(), 2, "{bad_report:#?}");
+        assert!(core_report.findings.iter().all(|f| f.rule != "WL558"), "{core_report:#?}");
     }
 
     #[test]

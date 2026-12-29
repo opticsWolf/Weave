@@ -173,3 +173,86 @@ pub(crate) fn check_duplicate_type_regs(regs: &[TypeReg], plugin: &str) -> Vec<F
 pub(crate) fn crate_label(dir: &Path) -> String {
     dir.file_name().and_then(|n| n.to_str()).unwrap_or("crate").to_string()
 }
+
+struct TableTypeVisitor<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    out: Vec<Finding>,
+}
+
+impl<'ast> Visit<'ast> for TableTypeVisitor<'_> {
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if is_cfg_test(&m.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, m);
+    }
+    fn visit_item_impl(&mut self, imp: &'ast syn::ItemImpl) {
+        if is_cfg_test(&imp.attrs) {
+            return;
+        }
+        if let Some((_, trait_path, _)) = &imp.trait_ {
+            let trait_name = path_text(trait_path);
+            let self_ty = match &*imp.self_ty {
+                syn::Type::Path(p) => path_text(&p.path),
+                _ => "?".into(),
+            };
+            if ends_with(&trait_name, "TableSource") {
+                let at = trait_path.segments.last().map(|s| s.ident.span().start()).unwrap_or_else(|| {
+                    imp.impl_token.span.start()
+                });
+                self.out.push(Finding {
+                    rule: "WL558".into(),
+                    severity: "warning".into(),
+                    plugin: self.plugin.into(),
+                    kind: None,
+                    location: format!("{}:{}:{}", self.file, at.line, at.column + 1),
+                    message: format!(
+                        "second `TableSource` implementation `{self_ty}` outside weave-core"
+                    ),
+                    fix: Some("reuse `weave_core::table::Table` instead of defining another table type".into()),
+                });
+            } else if ends_with(&trait_name, "Opaque") {
+                for item in &imp.items {
+                    if let syn::ImplItem::Fn(f) = item
+                        && f.sig.ident == "type_name"
+                        && let Some(name) = returned_string_lit(&f.block)
+                        && name.eq_ignore_ascii_case("dataframe")
+                    {
+                        let at = f.sig.ident.span().start();
+                        self.out.push(Finding {
+                            rule: "WL558".into(),
+                            severity: "warning".into(),
+                            plugin: self.plugin.into(),
+                            kind: None,
+                            location: format!("{}:{}:{}", self.file, at.line, at.column + 1),
+                            message: format!(
+                                "second `DataFrame` opaque table type `{self_ty}` outside weave-core"
+                            ),
+                            fix: Some("reuse `weave_core::table::Table` instead of defining another table type".into()),
+                        });
+                    }
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, imp);
+    }
+}
+
+/// WL558: flag a second table type (`impl TableSource` or `impl Opaque` with
+/// type name `"DataFrame"`) outside `weave-core`.
+pub(crate) fn check_second_table_type(
+    crate_label: &str,
+    files: &[(String, Vec<String>, syn::File)],
+    plugin: &str,
+    out: &mut Vec<Finding>,
+) {
+    if crate_label == "weave-core" {
+        return;
+    }
+    for (path, _, file) in files {
+        let mut v = TableTypeVisitor { plugin, file: path, out: Vec::new() };
+        v.visit_file(file);
+        out.extend(v.out);
+    }
+}
