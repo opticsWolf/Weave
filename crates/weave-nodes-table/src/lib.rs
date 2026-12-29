@@ -245,10 +245,33 @@ pub fn columns_map(f: &Frame) -> IndexMap<String, Value> {
     }
 }
 
-// --- the Polars Table ---------------------------------------------------------
+// --- the Table View ---------------------------------------------------------
 
-/// `TableView`: an incoming DataFrame as a scrollable table, and
-/// its size under it.
+fn array_shape_text(a: &weave_core::array::Array) -> String {
+    let (rows, cols) = a.grid();
+    match a.shape() {
+        [] => "scalar (1 row × 1 col)".into(),
+        [_] | [_, _] => format!("{rows} rows × {cols} cols"),
+        shape => {
+            let dims = shape.iter().map(usize::to_string).collect::<Vec<_>>().join("×");
+            format!("{rows} rows × {cols} cols (shape {dims})")
+        }
+    }
+}
+
+fn scalar_array(v: &Value) -> Option<weave_core::array::Array> {
+    use weave_core::array::Array;
+    match v {
+        Value::Int(i) => Array::from_vec(vec![*i], vec![]).ok(),
+        Value::Float(f) => Array::from_vec(vec![*f], vec![]).ok(),
+        Value::Bool(b) => Array::from_vec(vec![*b], vec![]).ok(),
+        _ => None,
+    }
+}
+
+/// `TableView`: displays a table (DataFrame, dict of lists, list of dicts,
+/// list of lists) or an array (0-D, 1-D, 2-D, N-D, complex) as a scrollable
+/// table, with its size under it.
 #[derive(Default)]
 pub struct TableView;
 
@@ -257,12 +280,41 @@ impl Kernel for TableView {
         if ctx.is_cancelled() {
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
-        let frame = match inputs.get("table") {
-            None | Some(Value::None) | Some(Value::Str(_)) | Some(Value::Bytes(_)) => None,
-            Some(v) => as_frame(v),
+        let (shape, data) = match inputs.get("table") {
+            None | Some(Value::None) => ("empty".into(), Value::None),
+            Some(Value::Array(a)) => (array_shape_text(a), Value::Array(a.clone())),
+            Some(v) => {
+                if let Some(f) = Frame::of(v) {
+                    (frame::shape_text(Some(f)), v.clone())
+                } else if let Some(a) = scalar_array(v) {
+                    (array_shape_text(&a), Value::Array(Arc::new(a)))
+                } else {
+                    let native = v.native();
+                    match &native {
+                        Value::Array(a) => (array_shape_text(a), Value::Array(a.clone())),
+                        other => {
+                            if let Some(a) = scalar_array(other) {
+                                (array_shape_text(&a), Value::Array(Arc::new(a)))
+                            } else if matches!(other, Value::Str(_) | Value::Bytes(_)) {
+                                return Err(KernelError::new(format!(
+                                    "Cannot show {} as a table.",
+                                    py::value_type_name(other)
+                                )));
+                            } else if let Some(f) = as_frame(other) {
+                                (frame::shape_text(Some(&f)), f.into_value())
+                            } else {
+                                return Err(KernelError::new(format!(
+                                    "Cannot show {} as a table.",
+                                    py::value_type_name(other)
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
         };
-        ctx.display("shape", Value::str(frame::shape_text(frame.as_ref())));
-        ctx.display("table_data", frame.map_or(Value::None, Frame::into_value));
+        ctx.display("shape", Value::str(shape));
+        ctx.display("table_data", data);
         Ok(KernelOutput::Map(ValueMap::new()))
     }
 }

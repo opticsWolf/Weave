@@ -378,10 +378,6 @@ def _cases():
     add("ArraySlice", A=F2, mode_0="Index", idx_0=5)
     add("ArraySlice", A=SCALAR)
     add("ArraySlice")
-    add("ArrayTable", A=F2)
-    add("ArrayTable", A=T3)
-    add("ArrayTable", A=SCALAR)
-    add("ArrayTable")
     return rows
 
 

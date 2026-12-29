@@ -264,7 +264,7 @@ impl Kernel for Slicer {
                         let start = int_or(get(inputs, &format!("start_{d}")), 0)?;
                         let stop = match get(inputs, &format!("stop_{d}")) {
                             V::None => *size as i64,
-                            v => weave_stdlib::py::int(v)?,
+                            v => weave_stdlib::py::int_for(&format!("Stop {d}"), v)?,
                         };
                         let step = int_or(get(inputs, &format!("step_{d}")), 1)?;
                         Ix::Range(start, stop, if step == 0 { 1 } else { step })
@@ -292,22 +292,6 @@ impl Kernel for Slicer {
     }
 }
 
-// --- table view -------------------------------------------------------------
-
-/// `ArrayTable`: shows `np.asarray(A)` on its table.
-#[derive(Default)]
-pub struct TableView;
-impl Kernel for TableView {
-    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        if !ctx.is_cancelled()
-            && let Some(a) = input(inputs, "A").map_err(KernelError::new)?
-        {
-            ctx.display("table_data", a.to_value());
-        }
-        Ok(KernelOutput::Map(ValueMap::new()))
-    }
-}
-
 pub fn entries() -> Vec<Entry> {
-    vec![entry::<Slicer>("ArraySlice"), entry::<TableView>("ArrayTable")]
+    vec![entry::<Slicer>("ArraySlice")]
 }

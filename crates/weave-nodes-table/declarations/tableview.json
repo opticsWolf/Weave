@@ -6,7 +6,7 @@
     "columns": [],
     "datatype": "string",
     "default": [],
-    "description": "Rendered table cells for the DataFrame.",
+    "description": "Rendered table cells for the table or array.",
     "format": "table",
     "kind": "display",
     "label": null,
@@ -18,7 +18,7 @@
    {
     "datatype": "string",
     "default": "empty",
-    "description": "Shape summary of the displayed DataFrame (rows and columns).",
+    "description": "Shape summary of the displayed table or array (rows, columns, and full array shape when 3-D or higher).",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -49,6 +49,50 @@
    },
    {
     "facts": {},
+    "inputs": {
+     "table": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {},
+    "params": {},
+    "title": "Show a scalar array",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {},
+    "params": {},
+    "title": "Show a 2-D array",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
     "inputs": {},
     "outputs": {},
     "params": {},
@@ -63,27 +107,30 @@
   "meta": {
    "aliases": [
     "table view",
+    "array table",
     "dataframe view",
-    "polars table",
     "spreadsheet",
     "grid",
     "display",
-    "polars"
+    "viewer"
    ],
    "class": "Table",
-   "description": "Displays a DataFrame through lazily read table cells without materializing it upfront. Dict, List, JSON, or NdArray values from upstream are converted for display.",
+   "description": "Displays a table (DataFrame, dict of lists, list of dicts, or list of lists) or an array (scalar, 1-D, 2-D, 3-D+, or complex) through lazily read table cells without materializing it upfront. For 3-D and higher arrays, the first axis forms rows and trailing axes are flattened into columns.",
    "icon": "table",
    "name": "Table View",
    "subclass": "Show",
-   "summary": "Show a DataFrame in a spreadsheet-style table.",
+   "summary": "Show a table or array in a spreadsheet-style grid.",
    "supersedes": [],
    "tags": [
     "display",
     "table",
     "view",
     "dataframe",
+    "array",
+    "matrix",
     "data",
-    "grid"
+    "grid",
+    "spreadsheet"
    ],
    "title": "Table View",
    "version": null
@@ -93,10 +140,10 @@
   "ports": {
    "inputs": [
     {
-     "description": "DataFrame to display in the table control.",
+     "description": "Table or array to display in the table control.",
      "name": "table",
      "required": true,
-     "type": "dataframe"
+     "type": "any"
     }
    ],
    "outputs": []
@@ -104,7 +151,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b"
+   "signature": "sha256:9f299c4cc82b6f3af720c87d8512f0acc74a343170fc958690fd0c79ff31b751"
   },
   "structure": {
    "dynamic": false,
