@@ -479,6 +479,18 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 format!("{name}! in compute writes to standard output"),
                 self.print_fix(),
             );
+        } else if !["eprint", "eprintln", "format", "write", "writeln", "panic", "assert", "assert_eq", "assert_ne", "debug_assert"]
+            .iter()
+            .any(|t| ends_with(&name, t))
+        {
+            let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+            if let Ok(exprs) = syn::parse::Parser::parse2(parser, m.tokens.clone()) {
+                for elem in &exprs {
+                    if matches!(pattern::unwrap_expr(elem), syn::Expr::Closure(_)) {
+                        self.visit_expr(elem);
+                    }
+                }
+            }
         }
         syn::visit::visit_macro(self, m);
     }
@@ -749,10 +761,22 @@ fn scan_parsed_files(
                 out: Vec::new(),
             };
             v.visit_block(&ms.compute_fn.block);
+            for cl in &ms.closures {
+                v.visit_expr(&cl.body);
+            }
             out.extend(v.out);
 
             if !ms.hook {
-                let ctx_names = context_param_names(&ms.compute_fn.sig, true);
+                let mut ctx_names = context_param_names(&ms.compute_fn.sig, true);
+                for cl in &ms.closures {
+                    for input in &cl.inputs {
+                        if let Some(name) = index::simple_pat_ident(input)
+                            && (name == "ctx" || name == "cx" || name.ends_with("_ctx"))
+                        {
+                            ctx_names.insert(name);
+                        }
+                    }
+                }
                 let mut m_walker = Walker::new(&index);
                 let scope = Scope {
                     file: &ms.file,
@@ -780,6 +804,10 @@ fn scan_parsed_files(
                             m_walker.walk_helper_fn(target, None, &env, &scope);
                         }
                     }
+                }
+                for cl in &ms.closures {
+                    wl519::check_owned_expr(&mut m_walker, &cl.body, &scope);
+                    wl551::check_owned_expr(&mut m_walker, &cl.body, &scope);
                 }
                 for f in &m_walker.out {
                     if f.rule == "WL551" {
@@ -2087,6 +2115,56 @@ my_kind!(BetaNode, "my.beta", run_bad);
             report.findings.iter().any(|f| f.rule == "WL519" && f.message.contains("run_bad")),
             "{report:#?}"
         );
+    }
+
+    #[test]
+    fn closures_inside_macro_arguments_are_followed() {
+        let src = r#"
+macro_rules! def_node {
+    ($ty:ident, $kind:literal, $run:expr) => {
+        pub struct $ty;
+        impl Compute for $ty {
+            fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
+                $run(ctx)
+            }
+        }
+    };
+}
+def_node!(InlineNode, "my.inline", |ctx: &mut Ctx| {
+    if let Ok(t) = std::fs::read_to_string("a") {
+        ctx.status(t);
+    }
+    println!("from macro closure");
+    Ok(())
+});
+pub struct CallsMacro;
+impl Kernel for CallsMacro {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        run_it!(|x: &str| {
+            let _ = std::fs::write(x, "hi");
+            println!("inner macro closure");
+        });
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let report = lint_source_report(src, "mac_cl.rs", "");
+        let inline_rules: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.kind.as_deref() == Some("def_node!"))
+            .map(|f| f.rule.as_str())
+            .collect();
+        assert!(inline_rules.contains(&"WL511"), "{report:#?}");
+        assert!(inline_rules.contains(&"WL519"), "{report:#?}");
+        let call_rules: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.kind.as_deref() == Some("CallsMacro"))
+            .map(|f| f.rule.as_str())
+            .collect();
+        assert!(call_rules.contains(&"WL511"), "{report:#?}");
+        assert!(call_rules.contains(&"WL519"), "{report:#?}");
     }
 
     #[test]

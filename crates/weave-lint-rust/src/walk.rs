@@ -443,6 +443,9 @@ impl<'a> Walker<'a> {
                     summary.assigned_vars.extend(sub.assigned_vars);
                     summary.checked_err_vars.extend(sub.checked_err_vars);
                 }
+                syn::Stmt::Macro(sm) => {
+                    self.walk_macro(&sm.mac, scope);
+                }
                 _ => {}
             }
         }
@@ -731,20 +734,44 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
-            syn::Expr::Macro(m) if ends_with(&path_text(&m.mac.path), "vec") => {
-                let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
-                if let Ok(exprs) = syn::parse::Parser::parse2(parser, m.mac.tokens.clone()) {
-                    for elem in &exprs {
-                        // Expressions parsed from macro tokens don't live for `'a`;
-                        // check WL519/WL551 direct patterns cleanly via helper.
-                        wl519::check_owned_expr(self, elem, scope);
-                        wl551::check_owned_expr(self, elem, scope);
-                    }
-                }
+            syn::Expr::Macro(m) => {
+                self.walk_macro(&m.mac, scope);
             }
             _ => {}
         }
 
         summary
+    }
+
+    fn walk_macro(&mut self, mac: &syn::Macro, scope: &Scope<'a>) {
+        let mac_path = path_text(&mac.path);
+        let is_fmt = [
+            "print",
+            "println",
+            "eprint",
+            "eprintln",
+            "format",
+            "write",
+            "writeln",
+            "panic",
+            "assert",
+            "assert_eq",
+            "assert_ne",
+            "debug_assert",
+        ]
+        .iter()
+        .any(|t| ends_with(&mac_path, t));
+        if is_fmt {
+            return;
+        }
+        let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(exprs) = syn::parse::Parser::parse2(parser, mac.tokens.clone()) {
+            for elem in &exprs {
+                if ends_with(&mac_path, "vec") || matches!(elem, syn::Expr::Closure(_)) {
+                    wl519::check_owned_expr(self, elem, scope);
+                    wl551::check_owned_expr(self, elem, scope);
+                }
+            }
+        }
     }
 }

@@ -444,9 +444,45 @@ pub(crate) fn check_unwrap_or_default<'a>(
     }
 }
 
-/// Check an expression parsed from a macro token stream (such as `vec![]`).
+/// Check an expression parsed from a macro token stream (such as `vec![]`
+/// or a closure written directly in macro arguments).
 pub(crate) fn check_owned_expr<'a>(walker: &mut Walker<'a>, expr: &syn::Expr, scope: &Scope<'a>) {
-    if let syn::Expr::MethodCall(m) = expr {
-        check_unwrap_or_default(walker, m, scope);
+    let empty_env = Env::default();
+    struct OwnedWl519<'w, 'a> {
+        walker: &'w mut Walker<'a>,
+        scope: &'w Scope<'a>,
+        env: &'w Env<'a>,
     }
+    impl<'ast> syn::visit::Visit<'ast> for OwnedWl519<'_, '_> {
+        fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+            match stmt {
+                syn::Stmt::Local(l) => {
+                    if matches!(&l.pat, syn::Pat::Wild(_))
+                        && let Some(init) = &l.init
+                    {
+                        check_discarded_let(self.walker, &init.expr, self.scope);
+                    }
+                }
+                syn::Stmt::Expr(e, Some(_)) => {
+                    check_discarded_ok_stmt(self.walker, e, self.scope);
+                }
+                _ => {}
+            }
+            syn::visit::visit_stmt(self, stmt);
+        }
+        fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
+            check_if_ok_chain(self.walker, e, self.env, self.scope);
+            syn::visit::visit_expr_if(self, e);
+        }
+        fn visit_expr_match(&mut self, m: &'ast syn::ExprMatch) {
+            check_match_empty_err_arm(self.walker, m, self.scope);
+            syn::visit::visit_expr_match(self, m);
+        }
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            check_unwrap_or_default(self.walker, m, self.scope);
+            syn::visit::visit_expr_method_call(self, m);
+        }
+    }
+    let mut visitor = OwnedWl519 { walker, scope, env: &empty_env };
+    syn::visit::visit_expr(&mut visitor, expr);
 }

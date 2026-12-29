@@ -24,6 +24,8 @@ pub(crate) struct MacroNodeSite {
     pub(crate) kind_label: String,
     /// Functions passed directly as macro arguments (e.g., `run_project`).
     pub(crate) called_fns: Vec<Vec<String>>,
+    /// Closures written directly as macro arguments (e.g., `|ctx| { ... }`).
+    pub(crate) closures: Vec<syn::ExprClosure>,
     /// Parsed `impl` block with `$vars` replaced by placeholder idents.
     pub(crate) flavor: TraitFlavor,
     pub(crate) hook: bool,
@@ -220,6 +222,18 @@ fn arg_as_fn_path(ts: &TokenStream) -> Option<Vec<String>> {
     Some(segs)
 }
 
+fn collect_closures_in_ts(ts: &TokenStream, out: &mut Vec<syn::ExprClosure>) {
+    let Ok(expr) = syn::parse2::<syn::Expr>(ts.clone()) else { return };
+    struct Finder<'a>(&'a mut Vec<syn::ExprClosure>);
+    impl<'ast> Visit<'ast> for Finder<'_> {
+        fn visit_expr_closure(&mut self, cl: &'ast syn::ExprClosure) {
+            self.0.push(cl.clone());
+            syn::visit::visit_expr_closure(self, cl);
+        }
+    }
+    Finder(out).visit_expr(&expr);
+}
+
 /// Find node impls inside `macro_rules!` bodies and pair them with their
 /// macro invocations across *files*.
 pub(crate) fn collect_macro_nodes(
@@ -309,6 +323,7 @@ pub(crate) fn collect_macro_nodes(
         let invs = calls.get(&def.macro_name);
         let mut kinds = Vec::new();
         let mut called_fns = Vec::new();
+        let mut closures = Vec::new();
         if let Some(invs) = invs {
             for inv in invs {
                 let args = split_top_level_args(inv.clone());
@@ -343,6 +358,7 @@ pub(crate) fn collect_macro_nodes(
                     {
                         called_fns.push(path);
                     }
+                    collect_closures_in_ts(arg, &mut closures);
                 }
             }
         }
@@ -355,6 +371,7 @@ pub(crate) fn collect_macro_nodes(
                 mod_path: def.mod_path.clone(),
                 kind_label: kind_label.clone(),
                 called_fns: called_fns.clone(),
+                closures: closures.clone(),
                 flavor,
                 hook: fn_name != "compute",
                 compute_fn,
