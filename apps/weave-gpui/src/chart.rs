@@ -21,6 +21,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -688,7 +689,10 @@ impl ChartShot {
     /// Save it at *path*, as the kind of file its ending names.
     pub(crate) fn save(&self, path: &Path) -> Result<(), String> {
         let format = Format::of(path).ok_or("The file name must end in .png or .svg.")?;
-        crate::file::write_whole(path, self.draw(format)?)
+        let bytes = self.draw(format)?;
+        weave_stdlib::text_files::write_atomic(path, "chart", |file| {
+            file.write_all(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+        })
     }
 }
 

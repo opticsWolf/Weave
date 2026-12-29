@@ -203,6 +203,7 @@ crates/
 ├── weave-host/             the host composition root: the full catalog and the `weave-control` binary
 ├── weave-provider/         out-of-process and out-of-build providers: WASM, native, child process
 ├── weave-view/             what the canvas needs from a session, local or over TCP
+├── weave-chart/            charts: view, layout, drawing, and saving as PNG or SVG
 ├── weave-component/        controls a plugin describes: reading, checking, drawing as shapes
 ├── weave-dev/              the node developer CLI and the graph compiler
 ├── weave-agent-ui/         native agent surfaces (`weave-agent-ui/1`) over plugin RPCs
