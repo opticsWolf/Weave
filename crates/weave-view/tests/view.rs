@@ -760,13 +760,17 @@ fn a_group_hidden_by_show_when_takes_its_separator_and_gives_it_back() {
 
 #[test]
 fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
+    use weave_view::form::STATUS_LINE;
+
     let rows = vec![
         json!({"kind": "float", "name": "a", "default": 1.0}),
         json!({"kind": "display", "name": "status", "role": "DISPLAY", "default": "ok"}),
     ];
     let form = Form::from_rows(&rows);
     let at = form.fields.iter().position(|f| f.name.as_deref() == Some("status")).unwrap();
-    assert!(form.fields[at - 1].synthetic && matches!(form.fields[at - 1].widget, Widget::Separator));
+    assert!(
+        form.fields[at - 1].kind == STATUS_LINE && matches!(form.fields[at - 1].widget, Widget::Separator)
+    );
     assert!(form.fields[at - 1].has_row());
     let record = form.render_json();
     assert_eq!(record.as_array().unwrap().len(), 2, "the added line is not recorded");
@@ -775,7 +779,7 @@ fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
     // A status alone has no room to be separated from anything.
     let only = Form::from_rows(&[json!({"kind": "display", "name": "status", "role": "DISPLAY"})]);
     assert_eq!(only.fields.len(), 2);
-    let sep = only.fields.iter().find(|f| f.synthetic).unwrap();
+    let sep = only.fields.iter().find(|f| f.kind == STATUS_LINE).unwrap();
     assert!(!sep.visible && !sep.has_row(), "hidden when the status is the only row");
     assert_eq!(only.render_json().as_array().unwrap().len(), 1);
 
@@ -786,7 +790,7 @@ fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
         json!({"kind": "display", "name": "status", "role": "DISPLAY"}),
     ]);
     assert_eq!(declared.fields.len(), 3);
-    assert!(declared.fields.iter().all(|f| !f.synthetic));
+    assert!(declared.fields.iter().all(|f| f.kind != STATUS_LINE));
     assert!(declared.fields[1].visible);
 
     // The added line goes when its status is hidden by a rule.
@@ -800,9 +804,12 @@ fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
                "option_pairs": [true, true]}),
     ]);
     assert!(!hidden.get("status").unwrap().visible);
-    assert!(!hidden.fields.iter().find(|f| f.synthetic).unwrap().visible, "no line for a hidden status");
+    assert!(
+        !hidden.fields.iter().find(|f| f.kind == STATUS_LINE).unwrap().visible,
+        "no line for a hidden status"
+    );
     assert_eq!(hidden.edit("mode", json!(0)), Some(json!("a")));
-    assert!(hidden.fields.iter().find(|f| f.synthetic).unwrap().visible, "back with its status");
+    assert!(hidden.fields.iter().find(|f| f.kind == STATUS_LINE).unwrap().visible, "back with its status");
 
     // A dynamic node's rows, which arrive later than the declaration's.
     let mut v = view();
@@ -816,7 +823,7 @@ fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
     ]);
     let form = v.form(&m).unwrap();
     let at = form.fields.iter().position(|f| f.name.as_deref() == Some("status")).unwrap();
-    assert!(form.fields[at - 1].synthetic, "the dynamic form gets the line too");
+    assert!(form.fields[at - 1].kind == STATUS_LINE, "the dynamic form gets the line too");
     assert!(form.fields[at - 1].has_row());
     let record = form.render_json();
     assert_eq!(record.as_array().unwrap().len(), 5, "rows without the added line");

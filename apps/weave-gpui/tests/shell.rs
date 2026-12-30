@@ -5046,7 +5046,7 @@ fn a_two_line_status_keeps_its_height_when_its_text_wraps_one_line_to_two(cx: &m
     let bounds =
         |s: &mut Shell, id: String| s.vcx.debug_bounds(leak(id.clone())).unwrap_or_else(|| panic!("{id}"));
     let field = bounds(&mut s, format!("node-field:{uid}:n"));
-    let separator = bounds(&mut s, format!("node-field:{uid}:separator"));
+    let separator = bounds(&mut s, format!("node-field:{uid}:status-line"));
     let status = bounds(&mut s, format!("node-field:{uid}:status"));
     assert!((f32::from(field.size.height) - 34.0).abs() < 0.5, "field row: {field:?}");
     assert!((f32::from(separator.size.height) - 10.0).abs() < 0.5, "separator row: {separator:?}");

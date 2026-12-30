@@ -321,9 +321,6 @@ pub struct Field {
     pub component: Option<std::sync::Arc<weave_component::View>>,
     /// A component shows it: it has no row of its own.
     pub owned: bool,
-    /// A layout row the renderer added (the line above a plain status): it
-    /// is drawn and measured, but never saved or recorded.
-    pub synthetic: bool,
 }
 
 impl Field {
@@ -748,6 +745,10 @@ fn list_widget(row: &J) -> Widget {
     }
 }
 
+/// The kind of the separator the renderer adds above a plain status: it is
+/// drawn and measured, but never saved or recorded.
+pub const STATUS_LINE: &str = "status-line";
+
 /// Whether *f* is more than a separator or a heading.
 fn is_row(f: &Field) -> bool {
     !matches!(f.widget, Widget::Separator | Widget::Heading { .. })
@@ -882,7 +883,6 @@ pub fn field(row: &J) -> Field {
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
-        synthetic: false,
     };
     f.value = f.widget_value(&default_value(&f.widget, row));
     f
@@ -915,7 +915,7 @@ impl Form {
             return;
         }
         let mut separator = field(&json!({"kind": "separator"}));
-        separator.synthetic = true;
+        separator.kind = STATUS_LINE.into();
         self.fields.insert(at, separator);
     }
 
@@ -1110,7 +1110,7 @@ impl Form {
                         };
                         // The line the renderer added for status goes when
                         // status does.
-                        let tied = !f.synthetic
+                        let tied = f.kind != STATUS_LINE
                             || self.fields.get(i + 1).is_some_and(|next| next.visible && !next.owned);
                         let titled = kind == Kind::Separator
                             && self.fields[i + 1..]
@@ -1172,7 +1172,7 @@ impl Form {
         J::Array(
             self.fields
                 .iter()
-                .filter(|f| !f.synthetic)
+                .filter(|f| f.kind != STATUS_LINE)
                 .map(|f| {
                     let mut out = json!({"kind": f.kind, "name": f.name, "caption": f.caption,
                                          "tooltip": f.tooltip});
