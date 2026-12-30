@@ -101,10 +101,11 @@ pub enum Widget {
         scope: Scope,
     },
     /// A read-only readout, shown as its `format` says (only a plain one
-    /// can be muted).
+    /// can be muted). A plain one shows `lines` lines (1 to 4).
     Display {
         muted: bool,
         format: DisplayFormat,
+        lines: u32,
     },
     Progress,
     Action {
@@ -320,6 +321,9 @@ pub struct Field {
     pub component: Option<std::sync::Arc<weave_component::View>>,
     /// A component shows it: it has no row of its own.
     pub owned: bool,
+    /// A layout row the renderer added (the line above a plain status): it
+    /// is drawn and measured, but never saved or recorded.
+    pub synthetic: bool,
 }
 
 impl Field {
@@ -376,6 +380,7 @@ impl Field {
     pub fn row_size(&self) -> RowSize {
         match &self.widget {
             Widget::Separator => RowSize::Separator,
+            Widget::Heading { .. } => RowSize::Heading,
             Widget::Markdown
             | Widget::Code { .. }
             | Widget::Tree { .. }
@@ -384,7 +389,8 @@ impl Field {
             | Widget::PermissionTree { .. }
             | Widget::Text { multiline: true, .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
-            Widget::Display { .. } | Widget::Bool { .. } | Widget::Heading { .. } => RowSize::Text,
+            Widget::Display { lines, .. } if *lines > 1 => RowSize::Lines(*lines),
+            Widget::Display { .. } | Widget::Bool { .. } => RowSize::Text,
             Widget::Opaque { .. } if is_extension_control_kind(&self.kind) => {
                 let tall = self.schema.as_ref().is_some_and(|s| {
                     s.get("tall").and_then(J::as_bool) == Some(true)
@@ -754,7 +760,8 @@ fn display_widget(row: &J) -> Widget {
         _ => DisplayFormat::Plain,
     };
     let plain = format == DisplayFormat::Plain;
-    Widget::Display { muted: plain && flag(row, "muted", true), format }
+    let lines = if plain { row.get("lines").and_then(J::as_i64).unwrap_or(1).clamp(1, 4) as u32 } else { 1 };
+    Widget::Display { muted: plain && flag(row, "muted", true), format, lines }
 }
 
 fn action_widget(row: &J) -> Widget {
@@ -864,6 +871,7 @@ pub fn field(row: &J) -> Field {
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
+        synthetic: false,
     };
     f.value = f.widget_value(&default_value(&f.widget, row));
     f
@@ -878,8 +886,26 @@ pub struct Form {
 impl Form {
     pub fn from_rows(rows: &[J]) -> Form {
         let mut form = Form { fields: rows.iter().map(field).collect() };
+        form.add_status_line();
         form.apply_visibility();
         form
+    }
+
+    /// Give a plain display named `status` a separator above it, unless one
+    /// is there already. The renderer adds it itself, never a declaration.
+    fn add_status_line(&mut self) {
+        let Some(at) = self.fields.iter().position(|f| {
+            f.name.as_deref() == Some("status")
+                && matches!(f.widget, Widget::Display { format: DisplayFormat::Plain, .. })
+        }) else {
+            return;
+        };
+        if at > 0 && matches!(self.fields[at - 1].widget, Widget::Separator) {
+            return;
+        }
+        let mut separator = field(&json!({"kind": "separator"}));
+        separator.synthetic = true;
+        self.fields.insert(at, separator);
     }
 
     /// The form of a declaration (its `controls`).
@@ -1032,6 +1058,83 @@ impl Form {
                 }
             }
         }
+        self.tidy_rows();
+    }
+
+    /// Hide the separators and headings that do not separate or introduce
+    /// anything shown now: the first or last row, a second separator in a
+    /// row, one directly above a heading, and a heading with no shown row
+    /// before the next heading, separator or the end. Computed from the
+    /// rows each time, so one hidden only because its group is hidden comes
+    /// back with the group. A layout row's own `show_when` still applies.
+    pub(crate) fn tidy_rows(&mut self) {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            Other,
+            Separator,
+            Heading,
+        }
+        let kind = |f: &Field| match f.widget {
+            Widget::Separator => Kind::Separator,
+            Widget::Heading { .. } => Kind::Heading,
+            _ => Kind::Other,
+        };
+        // Layout rows derive their visibility from their own rule and from
+        // this pass; other rows keep what `show_when` gave them.
+        let candidates: Vec<(usize, Kind)> = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let kind = kind(f);
+                let shown = match kind {
+                    Kind::Other => f.visible && !f.owned,
+                    Kind::Separator | Kind::Heading => {
+                        let rule = match &f.show_when {
+                            Some((trigger, values)) => {
+                                self.get(trigger).is_some_and(|t| values.contains(&t.param_value(&t.value)))
+                            }
+                            None => true,
+                        };
+                        // The line the renderer added for status goes when
+                        // status does.
+                        let tied = !f.synthetic
+                            || self.fields.get(i + 1).is_some_and(|next| next.visible && !next.owned);
+                        rule && !f.owned && tied
+                    }
+                };
+                shown.then_some((i, kind))
+            })
+            .collect();
+        let mut keep = vec![false; candidates.len()];
+        let mut last_kept: Option<Kind> = None;
+        for (pos, &(_, row_kind)) in candidates.iter().enumerate() {
+            let kept = match row_kind {
+                Kind::Other => true,
+                Kind::Heading => matches!(candidates.get(pos + 1).map(|c| c.1), Some(Kind::Other)),
+                Kind::Separator => {
+                    // Between two shown rows, not above a heading and not
+                    // the second in a row.
+                    let after = candidates[pos + 1..].iter().find(|c| c.1 != Kind::Separator).map(|c| c.1);
+                    last_kept == Some(Kind::Other) && after == Some(Kind::Other)
+                }
+            };
+            keep[pos] = kept;
+            if kept {
+                last_kept = Some(row_kind);
+            }
+        }
+        let mut kept = std::collections::HashSet::new();
+        for (pos, &(i, _)) in candidates.iter().enumerate() {
+            if keep[pos] {
+                kept.insert(i);
+            }
+        }
+        for (i, f) in self.fields.iter_mut().enumerate() {
+            if kind(f) != Kind::Other {
+                f.visible = kept.contains(&i);
+            }
+        }
     }
 
     /// Set a widget value (an edit in the shell); returns the parameter
@@ -1052,6 +1155,7 @@ impl Form {
         J::Array(
             self.fields
                 .iter()
+                .filter(|f| !f.synthetic)
                 .map(|f| {
                     let mut out = json!({"kind": f.kind, "name": f.name, "caption": f.caption,
                                          "tooltip": f.tooltip});
@@ -1155,12 +1259,15 @@ impl Form {
                             }
                             o.insert("enabled".into(), json!(f.enabled));
                         }
-                        Widget::Display { format, .. } => {
+                        Widget::Display { format, lines, .. } => {
                             if *format != DisplayFormat::Plain {
                                 o.insert("format".into(), json!(format.name()));
                             }
                             if let DisplayFormat::Code { language } = format {
                                 o.insert("language".into(), json!(language));
+                            }
+                            if *lines > 1 {
+                                o.insert("lines".into(), json!(lines));
                             }
                             o.insert("value".into(), f.value.clone());
                             o.insert("enabled".into(), json!(f.enabled));

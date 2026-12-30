@@ -4974,6 +4974,89 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
     assert!((f32::from(node.size.height) - weave_gpui::TEXT_ROW as f32).abs() < 1.5);
 }
 
+/// A node whose two-line status goes from one line to two keeps its height,
+/// and its field row and separator are 34 and 10 high at zoom 1.
+#[gpui_kit::test]
+fn a_two_line_status_keeps_its_height_when_its_text_wraps_one_line_to_two(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use weave_control::{Control, native::NativeSession};
+    use weave_core::declaration::Declaration;
+    use weave_core::kernels::{Catalog, Entry};
+    use weave_core::node::{Kernel, KernelError, KernelOutput};
+    use weave_core::value::ValueMap;
+
+    struct Quiet;
+    impl Kernel for Quiet {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Nothing)
+        }
+    }
+
+    let decl: Declaration = serde_json::from_value(json!({
+        "format": weave_core::declaration::FORMAT,
+        "kind": "acme.lines",
+        "execution": "native",
+        "meta": {"name": "Lines", "class": "Lines", "description": "Two-line status"},
+        "ports": {"inputs": []},
+        "controls": [
+            {"kind": "int", "name": "n", "label": "N", "role": "INTERNAL", "datatype": "int", "default": 1},
+            {"kind": "display", "name": "status", "label": "Status", "role": "DISPLAY",
+             "datatype": "string", "lines": 2, "default": "one"}
+        ]
+    }))
+    .unwrap();
+    let mut catalog = Catalog::builtin();
+    catalog.add(Entry::new("acme.lines", decl, || Box::new(Quiet)));
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    let client = Local {
+        control: Control::new().with_drafts(true),
+        session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
+    };
+    let mut s = open(cx, Box::new(client));
+    let uid = add(&mut s, "acme.lines", [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| {
+        w.canvas.viewport.zoom = 1.0;
+        w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+    });
+    refresh(&mut s);
+
+    let bounds =
+        |s: &mut Shell, id: String| s.vcx.debug_bounds(leak(id.clone())).unwrap_or_else(|| panic!("{id}"));
+    let field = bounds(&mut s, format!("node-field:{uid}:n"));
+    let separator = bounds(&mut s, format!("node-field:{uid}:separator"));
+    let status = bounds(&mut s, format!("node-field:{uid}:status"));
+    assert!((f32::from(field.size.height) - 34.0).abs() < 0.5, "field row: {field:?}");
+    assert!((f32::from(separator.size.height) - 10.0).abs() < 0.5, "separator row: {separator:?}");
+    assert!(
+        (f32::from(status.size.height) - (weave_gpui::TEXT_ROW as f32 + weave_gpui::TEXT_LINE as f32)).abs()
+            < 0.5,
+        "two-line status row: {status:?}"
+    );
+    let node = bounds(&mut s, format!("node:{uid}"));
+    let form_h = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].form_height);
+
+    // The display now holds two lines instead of one.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&uid).unwrap().displays.insert("status".into(), json!("one\ntwo"));
+        let m = w.canvas.metrics;
+        w.canvas.set_metrics(m);
+        cx.notify();
+    });
+    refresh(&mut s);
+
+    let status2 = bounds(&mut s, format!("node-field:{uid}:status"));
+    let node2 = bounds(&mut s, format!("node:{uid}"));
+    let form_h2 = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].form_height);
+    assert_eq!(node2.size.height, node.size.height, "the node keeps its height");
+    assert_eq!(form_h2, form_h, "its form keeps its height");
+    assert_eq!(status2.size.height, status.size.height, "the status row keeps its two lines");
+}
+
 /// A node whose kind describes itself, its ports and its controls.
 fn described_client() -> Local {
     use std::sync::Arc;

@@ -729,10 +729,16 @@ fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str, 
 /// The most of a panel's width its caption column takes.
 const PANEL_CAPTION: f32 = 0.45;
 
+/// The height of one line of text in a panel's row.
+fn panel_line_height(cx: &App) -> f32 {
+    let style = cx.global::<lace_widgets::LaceStyle>();
+    (style.font_size * 1.5).min(style.control_height)
+}
+
 /// Text in a panel's row, its first line level with a control's text.
 fn panel_line(cx: &App) -> gpui_kit::Div {
     let style = cx.global::<lace_widgets::LaceStyle>();
-    let line = (style.font_size * 1.5).min(style.control_height);
+    let line = panel_line_height(cx);
     div().line_height(px(line)).py(px((style.control_height - line) / 2.0))
 }
 
@@ -2029,6 +2035,12 @@ impl InspectorPanel {
         // Qt's `QFormLayout` rows: each at least a control high, so a spin
         // box's row is as far from the next as a label's or a radio's.
         let control = px(paint.cx.global::<lace_widgets::LaceStyle>().control_height);
+        let heading = px(HEADING_ROW as f32 * paint.ctx.font_scale).max(control);
+        let min_h = match &f.widget {
+            Widget::Separator => None,
+            Widget::Heading { .. } => Some(heading),
+            _ => Some(control),
+        };
         // As wide as the panel and no wider, so a wide table scrolls in it.
         let row = div()
             .flex()
@@ -2036,7 +2048,7 @@ impl InspectorPanel {
             .min_w_0()
             .gap(px(6.0))
             .items_center()
-            .when(!matches!(f.widget, Widget::Separator), |d| d.min_h(control))
+            .when_some(min_h, |d, h| d.min_h(h))
             .debug_selector(sel(panel_field_id(f, target.prefix)));
         let key = format!("{}:{}", target.uid, panel_field_id(f, target.prefix));
         let captioned = f.caption.as_deref().is_some_and(|c| !c.is_empty());
@@ -2213,8 +2225,10 @@ impl InspectorPanel {
                 .child(div().flex_none().child(SharedString::from(format!("{pct:.0}%"))))
             }
             Widget::Heading { text } => row
-                .child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
-            Widget::Separator => row.w_full().child(Separator::horizontal()),
+                .font_weight(gpui_kit::FontWeight::BOLD)
+                .child(div().flex_none().child(SharedString::from(text.clone())))
+                .child(div().flex_1().min_w_0().child(Separator::horizontal())),
+            Widget::Separator => row.w_full().py(px(paint.ctx.font_scale)).child(Separator::horizontal()),
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => {
                 let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
@@ -2223,16 +2237,25 @@ impl InspectorPanel {
                 )
             }
             // A read-only value: its text, muted as in a node, in as many
-            // lines as it takes beside its caption.
-            _ => row.items_start().child(
-                panel_line(paint.cx)
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .text_color(paint.cx.theme().muted_foreground)
-                    .debug_selector(sel(format!("{id}:value")))
-                    .child(SharedString::from(input_text(f))),
-            ),
+            // lines as it takes beside its caption; a plain display keeps
+            // room for the lines it declares.
+            _ => {
+                let lines = match &f.widget {
+                    Widget::Display { format: DisplayFormat::Plain, lines, .. } => *lines,
+                    _ => 1,
+                };
+                let min_h = panel_line_height(paint.cx) * lines as f32;
+                row.items_start().child(
+                    panel_line(paint.cx)
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(min_h))
+                        .whitespace_normal()
+                        .text_color(paint.cx.theme().muted_foreground)
+                        .debug_selector(sel(format!("{id}:value")))
+                        .child(SharedString::from(input_text(f))),
+                )
+            }
         }
     }
 
@@ -2856,9 +2879,14 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
     let ext_h = ext.map(|r| r.preferred_height(f));
     let base_h = match ext_h.filter(|h| *h > 0.0) {
         Some(h) => h as f32,
-        None if row_sz == RowSize::Tall => TALL_ROW as f32,
-        None if row_sz == RowSize::Text => TEXT_ROW as f32,
-        None => FIELD_ROW as f32,
+        None => match row_sz {
+            RowSize::Tall => TALL_ROW as f32,
+            RowSize::Text => TEXT_ROW as f32,
+            RowSize::Heading => HEADING_ROW as f32,
+            RowSize::Lines(n) => TEXT_ROW as f32 + TEXT_LINE as f32 * n.saturating_sub(1) as f32,
+            RowSize::Separator => SEPARATOR_ROW as f32,
+            RowSize::Field => FIELD_ROW as f32,
+        },
     };
     let row_h = px((base_h * fs + if row_sz == RowSize::Tall { extra } else { 0.0 }) * z);
     let row = div()
@@ -2876,6 +2904,23 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
 /// The most characters of a read-only value every node has room for.
 const SHORT_VALUE: usize = 16;
 
+/// The lines a node shows for display *text* in at most *lines* rows: each
+/// row is cut to one line, and the lines past the last join it with ` · `.
+/// The flag says whether any were joined.
+fn node_display_lines(text: &str, lines: u32) -> (Vec<String>, bool) {
+    let all: Vec<&str> = text.lines().collect();
+    if all.is_empty() {
+        return (vec![String::new()], false);
+    }
+    let n = lines.max(1) as usize;
+    if all.len() <= n {
+        return (all.into_iter().map(str::to_string).collect(), false);
+    }
+    let mut out: Vec<String> = all[..n - 1].iter().map(|s| (*s).to_string()).collect();
+    out.push(all[n - 1..].join(" \u{b7} "));
+    (out, true)
+}
+
 /// The other node fields: a separator, choice, check box, button, progress
 /// bar or heading, a read-only value, or a control nothing here draws.
 fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: FieldRow) -> AnyElement {
@@ -2883,13 +2928,7 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
     let f = target.f;
     let muted = hsla(mix_rgb(paint.ctx.theme.body_text, paint.ctx.theme.body_bg, 0.55, 255));
     match &f.widget {
-        Widget::Separator => div()
-            .h(px((SEPARATOR_ROW as f32) * fs * z))
-            .w_full()
-            .flex()
-            .items_center()
-            .child(Separator::horizontal())
-            .into_any_element(),
+        Widget::Separator => row.child(Separator::horizontal()).into_any_element(),
         Widget::Choice { items } => {
             // It fills a row sized in rems, so it zooms with the node, as
             // the spin box does.
@@ -2922,9 +2961,11 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
             )
             .into_any_element()
         }
-        Widget::Heading { text } => {
-            row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
-        }
+        Widget::Heading { text } => row
+            .font_weight(FontWeight::BOLD)
+            .child(div().flex_none().child(SharedString::from(text.clone())))
+            .child(div().flex_1().min_w_0().child(Separator::horizontal()))
+            .into_any_element(),
         Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
         Widget::Opaque { class } => {
             let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
@@ -2933,31 +2974,57 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                 .into_any_element()
         }
         // Read-only values (a disabled spin box, a display): the caption in
-        // its column, the value muted in the field's.
-        // A long one is cut short, and shown in full on hover; several lines
-        // read as one, as the row has room for one.
+        // its column, the value muted in the field's. A plain display keeps
+        // the lines it declares: each cut short with an ellipsis, further
+        // lines joined onto the last, and the whole text on hover whenever
+        // anything was cut or joined.
         _ => {
             let text = input_text(f);
-            let line = SharedString::from(text.lines().collect::<Vec<_>>().join(" \u{b7} "));
+            let lines = match &f.widget {
+                Widget::Display { format: DisplayFormat::Plain, lines, .. } => *lines,
+                _ => 1,
+            };
+            let (shown, joined) = node_display_lines(&text, lines);
             let long = text.chars().count() > SHORT_VALUE;
+            let cut = joined || long;
             // Without a caption, the value says the description too.
             let said = f.caption.as_deref().is_none_or(str::is_empty).then_some(f.tooltip.as_str());
-            let tip = match (said.filter(|s| !s.is_empty()), long) {
+            let tip = match (said.filter(|s| !s.is_empty()), cut) {
                 (Some(said), true) => format!("{said}\n\n{text}"),
                 (Some(said), false) => said.to_string(),
                 (None, true) => text.to_string(),
                 (None, false) => String::new(),
             };
-            with_caption(row, f, column, &id)
+            let styled = if lines > 1 { row.items_start() } else { row };
+            let content: AnyElement = if lines > 1 {
+                let line_h = TEXT_LINE as f32 * z * fs;
+                let row_h = TEXT_ROW as f32 * z * fs;
+                let mut column = div().flex_1().min_w_0().flex().flex_col();
+                for (i, line) in shown.into_iter().enumerate() {
+                    let h = if i == 0 { row_h } else { line_h };
+                    column = column.child(
+                        div()
+                            .h(px(h))
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .child(div().min_w_0().truncate().child(SharedString::from(line))),
+                    );
+                }
+                column.into_any_element()
+            } else {
+                SharedString::from(shown.into_iter().next().unwrap_or_default()).into_any_element()
+            };
+            with_caption(styled, f, column, &id)
                 .child(
                     div()
                         .id(SharedString::from(format!("{id}:value")))
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .when(lines <= 1, |d| d.truncate())
                         .text_color(muted)
                         .hint(tip)
-                        .child(line),
+                        .child(content),
                 )
                 .into_any_element()
         }
@@ -2967,6 +3034,23 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_display_shows_at_most_its_lines_and_joins_the_rest() {
+        assert_eq!(node_display_lines("", 2), (vec![String::new()], false));
+        assert_eq!(
+            node_display_lines("one", 2),
+            (vec!["one".to_string()], false),
+            "fewer lines stay at the top"
+        );
+        assert_eq!(node_display_lines("one\ntwo", 2), (vec!["one".to_string(), "two".to_string()], false));
+        assert_eq!(
+            node_display_lines("one\ntwo\nthree\nfour", 2),
+            (vec!["one".to_string(), "two \u{b7} three \u{b7} four".to_string()], true),
+            "the rest joins the last line"
+        );
+        assert_eq!(node_display_lines("one\ntwo", 1), (vec!["one \u{b7} two".to_string()], true));
+    }
 
     #[test]
     fn a_path_field_filters_by_the_extensions_its_filters_name() {

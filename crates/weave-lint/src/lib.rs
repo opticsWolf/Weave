@@ -97,7 +97,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL126", Severity::Warning, "a default whose type does not fit the control kind"),
     ("WL127", Severity::Info, "a control kind no front end but Qt can render yet"),
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
-    ("WL129", Severity::Error, "a display with an unknown format"),
+    ("WL129", Severity::Error, "a display with an unknown format or an invalid `lines`"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
     ("WL139", Severity::Warning, "a port type name is registered by two different owners or crates"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
@@ -376,6 +376,23 @@ fn controls(cx: &mut Ctx<'_>) {
             cx.add("WL120", Severity::Error, &loc, format!("unknown control kind {:?}", c.kind));
             cx.fix(format!("one of {} (or x-<vendor>.<kind>)", CONTROL_KINDS.join(", ")));
             continue;
+        }
+        if let Some(n) = c.lines {
+            let plain_display = c.kind == "display" && c.format.as_deref().unwrap_or("plain") == "plain";
+            if !plain_display {
+                let message = if c.kind == "display" {
+                    format!(
+                        "lines applies only to a plain display, not {:?}",
+                        c.format.as_deref().unwrap_or("plain")
+                    )
+                } else {
+                    format!("only a plain display takes lines, not a {}", c.kind)
+                };
+                cx.add("WL129", Severity::Error, &loc, message);
+            }
+            if !(1..=4).contains(&n) {
+                cx.add("WL129", Severity::Error, &loc, format!("a display's lines is 1 to 4, not {n}"));
+            }
         }
         if c.is_layout() {
             if c.name.is_some() {
@@ -1949,6 +1966,43 @@ mod tests {
         {
             assert!(got.iter().any(|r| r == rule), "{rule} in {got:?}");
         }
+    }
+
+    #[test]
+    fn lines_are_a_plain_displays_1_to_4() {
+        let with = |kind: &str, format: Option<&str>, lines: Option<i64>| {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: kind.into(),
+                name: Some("shown".into()),
+                role: Some("DISPLAY".into()),
+                datatype: Some("any".into()),
+                format: format.map(Into::into),
+                lines,
+                ..Default::default()
+            });
+            let got = lint(&d, &Options::default());
+            let hits: Vec<Finding> = got.into_iter().filter(|f| f.rule == "WL129").collect();
+            for f in &hits {
+                assert_eq!(f.severity, Severity::Error, "{}", f.message);
+            }
+            hits.into_iter().map(|f| f.message).collect::<Vec<_>>()
+        };
+        let display = "display";
+        assert!(with(display, None, None).is_empty());
+        assert!(with(display, Some("plain"), Some(1)).is_empty());
+        assert!(with(display, Some("plain"), Some(4)).is_empty());
+        for n in [0, 5, -1] {
+            let msgs = with(display, Some("plain"), Some(n));
+            assert_eq!(msgs.len(), 1, "{n}: {msgs:?}");
+            assert!(msgs[0].contains("1 to 4"), "{msgs:?}");
+        }
+        let msgs = with(display, Some("markdown"), Some(2));
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(msgs[0].contains("plain display"), "{msgs:?}");
+        let msgs = with("float", None, Some(2));
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(msgs[0].contains("plain display"), "{msgs:?}");
     }
 
     #[test]
