@@ -193,6 +193,9 @@
     "role": "BIDIRECTIONAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,

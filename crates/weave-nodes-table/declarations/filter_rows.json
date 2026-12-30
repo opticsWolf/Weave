@@ -41,6 +41,9 @@
     "kind": "dynamic"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "bool",
     "default": false,
     "description": "Ignore upper and lower case when comparing text columns.",

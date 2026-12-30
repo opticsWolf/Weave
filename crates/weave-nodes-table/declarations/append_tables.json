@@ -16,6 +16,9 @@
     "step": 1
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "fill",
     "description": "How to handle columns that do not appear in every connected table.",

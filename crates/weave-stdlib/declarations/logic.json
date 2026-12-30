@@ -79,9 +79,6 @@
     "text": "Match case"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Waiting for a and b",
     "description": "Current comparison status.",
@@ -302,9 +299,6 @@
     ],
     "persisted": true,
     "role": "INTERNAL"
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",
@@ -598,9 +592,6 @@
   "capabilities": [],
   "controls": [
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Waiting for condition",
     "description": "Current selection status.",
@@ -780,9 +771,6 @@
     "persisted": true,
     "placeholder": "low, medium, high",
     "role": "INTERNAL"
-   },
-   {
-    "kind": "separator"
    },
    {
     "kind": "dynamic"
@@ -971,9 +959,6 @@
     "text": "Blank text counts as empty"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Empty",
     "description": "Current emptiness status.",
@@ -1129,9 +1114,6 @@
      ]
     },
     "text": "Blank text counts as empty"
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",

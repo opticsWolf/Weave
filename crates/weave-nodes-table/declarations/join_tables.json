@@ -19,6 +19,9 @@
     "kind": "dynamic"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "inner",
     "description": "Which rows from the left and right tables appear in the result.",

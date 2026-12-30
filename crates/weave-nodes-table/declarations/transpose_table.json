@@ -26,6 +26,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "debounce_ms": 0,
     "default": "text",

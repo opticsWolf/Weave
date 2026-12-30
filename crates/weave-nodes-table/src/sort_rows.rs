@@ -29,13 +29,11 @@ pub(crate) fn sort_structure(facts: &Json) -> Json {
     let mut controls = Vec::new();
     for i in 0..n {
         let num = i + 1;
-        if i > 0 {
-            controls.push(json!({"kind": "separator"}));
-        }
+        controls.push(json!({"kind": "heading", "text": format!("Sort {num}")}));
         controls.push(json!({
             "kind": "text",
             "name": format!("col_{i}"),
-            "label": format!("Column {num}"),
+            "label": "Column",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
@@ -46,7 +44,7 @@ pub(crate) fn sort_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "choice",
             "name": format!("dir_{i}"),
-            "label": format!("Order {num}"),
+            "label": "Order",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "asc",

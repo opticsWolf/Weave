@@ -26,6 +26,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "name",
     "description": "Name of the column holding the original column names.",

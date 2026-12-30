@@ -36,6 +36,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "none",
     "description": "Calculation used when several rows fall into the same cell.",
@@ -148,6 +151,9 @@
     "persisted": true,
     "role": "INTERNAL",
     "step": 100000
+   },
+   {
+    "kind": "separator"
    },
    {
     "datatype": "any",
