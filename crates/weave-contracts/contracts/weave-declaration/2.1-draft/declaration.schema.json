@@ -143,6 +143,7 @@
         "debounce_ms": { "type": "integer", "minimum": 0 },
         "muted": { "type": "boolean" },
         "format": { "description": "A display's format; absent is plain.", "enum": ["plain", "markdown", "code", "diff", "table", "plot", "chart"] },
+        "lines": { "description": "A plain display's number of lines (1 to 4); absent is one.", "type": "integer", "minimum": 1, "maximum": 4 },
         "language": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" } },
         "editable": { "type": "boolean" },

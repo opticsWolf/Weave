@@ -388,21 +388,22 @@ fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     assert_eq!((notes.caption.as_deref(), &notes.value), (Some("Notes:"), &json!("# Title")));
     // A Markdown readout is never greyed out; a plain one still is.
     let report = form.get("report").unwrap();
-    assert_eq!(report.widget, Widget::Display { muted: false, format: DisplayFormat::Markdown });
+    assert_eq!(report.widget, Widget::Display { muted: false, format: DisplayFormat::Markdown, lines: 1 });
     assert!(report.enabled && !report.is_value());
     assert_eq!(report.value, json!(""), "no text: empty, as Qt's str(value or \"\")");
     assert!(!form.get("status").unwrap().enabled);
     let sizes: Vec<RowSize> = form.fields.iter().map(|f| f.row_size()).collect();
-    assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Text]);
     let m = Metrics {
-        field_row: 30.0,
+        field_row: 34.0,
         text_row: 22.0,
-        separator_row: 8.0,
+        separator_row: 10.0,
         tall_row: 156.0,
         form_gap: 24.0,
         ..Default::default()
     };
-    assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 22.0 + 24.0);
+    // A plain status gets the line above it from the renderer.
+    assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Separator, RowSize::Text]);
+    assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 10.0 + 22.0 + 24.0);
 
     assert_eq!(form.edit("notes", json!("*new*")), Some(json!("*new*")));
     let record = form.render_json();
@@ -431,13 +432,13 @@ fn code_rows_are_a_text_value_and_code_or_diff_readouts() {
     let listing = form.get("listing").unwrap();
     assert_eq!(
         listing.widget,
-        Widget::Display { muted: false, format: DisplayFormat::Code { language: "json".into() } }
+        Widget::Display { muted: false, format: DisplayFormat::Code { language: "json".into() }, lines: 1 }
     );
     assert!(listing.enabled, "a listing is never greyed out");
     let changes = form.get("changes").unwrap();
     assert_eq!(
         (&changes.widget, &changes.value),
-        (&Widget::Display { muted: false, format: DisplayFormat::Diff }, &json!(""))
+        (&Widget::Display { muted: false, format: DisplayFormat::Diff, lines: 1 }, &json!(""))
     );
     assert!(form.fields.iter().all(|f| f.row_size() == RowSize::Tall));
 
@@ -527,7 +528,7 @@ fn chart_rows_keep_their_value_and_format() {
                            "default": {"type": "line", "series": [{"y": [1, 2, null]}]}})];
     let form = Form::from_rows(&rows);
     let field = form.get("c").unwrap();
-    assert_eq!(field.widget, Widget::Display { muted: false, format: DisplayFormat::Chart });
+    assert_eq!(field.widget, Widget::Display { muted: false, format: DisplayFormat::Chart, lines: 1 });
     assert_eq!(field.row_size(), weave_view::geometry::RowSize::Tall);
     let record = form.render_json();
     assert_eq!(record[0]["format"], json!("chart"));
@@ -681,6 +682,180 @@ fn a_list_with_a_mode_adds_through_that_dialog() {
     let roots = form.get("roots").unwrap();
     assert!(matches!(&roots.widget, Widget::List { browse, .. } if browse == "folder"));
     assert_eq!(form.render_json()[0]["mode"], json!("folder"));
+}
+
+#[test]
+fn separators_separate_only_between_two_shown_rows() {
+    let rows = vec![
+        json!({"kind": "separator"}),
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "separator"}),
+        json!({"kind": "separator"}),
+        json!({"kind": "float", "name": "b", "default": 2.0}),
+        json!({"kind": "separator"}),
+        json!({"kind": "heading", "text": "C"}),
+        json!({"kind": "float", "name": "c", "default": 3.0}),
+        json!({"kind": "separator"}),
+    ];
+    let form = Form::from_rows(&rows);
+    let shown: Vec<(String, bool)> = form
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| matches!(f.widget, Widget::Separator | Widget::Heading { .. }))
+        .map(|(i, f)| (format!("{i}"), f.visible))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("0".into(), false),
+            ("2".into(), true),
+            ("3".into(), false),
+            ("5".into(), false),
+            ("6".into(), true),
+            ("8".into(), false),
+        ],
+        "first, last, the second of two and the one above a heading are hidden"
+    );
+    assert!(form.fields[6].has_row(), "the heading has a shown row under it");
+}
+
+#[test]
+fn a_heading_with_nothing_below_it_is_not_drawn() {
+    let rows = vec![
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "heading", "text": "Empty"}),
+    ];
+    let form = Form::from_rows(&rows);
+    assert!(!form.fields[1].visible && !form.fields[1].has_row());
+
+    let rows = vec![
+        json!({"kind": "heading", "text": "First"}),
+        json!({"kind": "heading", "text": "Second"}),
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+    ];
+    let form = Form::from_rows(&rows);
+    assert!(!form.fields[0].visible, "the next heading comes before any row");
+    assert!(form.fields[1].visible && form.fields[1].has_row());
+}
+
+#[test]
+fn a_group_hidden_by_show_when_takes_its_separator_and_gives_it_back() {
+    let rows = vec![
+        json!({"kind": "float", "name": "x", "default": 1.0,
+               "show_when": {"control": "mode", "values": ["a"]}}),
+        json!({"kind": "separator"}),
+        json!({"kind": "float", "name": "z", "default": 2.0}),
+        json!({"kind": "choice", "name": "mode", "role": "INTERNAL", "default": "a",
+               "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}],
+               "option_pairs": [true, true]}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    assert!(form.fields[0].visible && form.fields[1].visible, "x shown, its line separates x from z");
+    assert_eq!(form.edit("mode", json!(1)), Some(json!("b")));
+    assert!(!form.fields[0].visible && !form.fields[1].visible, "x hidden: the line is first");
+    assert_eq!(form.edit("mode", json!(0)), Some(json!("a")));
+    assert!(form.fields[0].visible && form.fields[1].visible, "the line comes back with x");
+}
+
+#[test]
+fn a_plain_status_gets_a_separator_above_it_that_is_not_in_the_record() {
+    let rows = vec![
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "display", "name": "status", "role": "DISPLAY", "default": "ok"}),
+    ];
+    let form = Form::from_rows(&rows);
+    let at = form.fields.iter().position(|f| f.name.as_deref() == Some("status")).unwrap();
+    assert!(form.fields[at - 1].synthetic && matches!(form.fields[at - 1].widget, Widget::Separator));
+    assert!(form.fields[at - 1].has_row());
+    let record = form.render_json();
+    assert_eq!(record.as_array().unwrap().len(), 2, "the added line is not recorded");
+    assert_eq!((&record[0]["name"], &record[1]["name"]), (&json!("a"), &json!("status")));
+
+    // A status alone has no room to be separated from anything.
+    let only = Form::from_rows(&[json!({"kind": "display", "name": "status", "role": "DISPLAY"})]);
+    assert_eq!(only.fields.len(), 2);
+    let sep = only.fields.iter().find(|f| f.synthetic).unwrap();
+    assert!(!sep.visible && !sep.has_row(), "hidden when the status is the only row");
+    assert_eq!(only.render_json().as_array().unwrap().len(), 1);
+
+    // A declared separator is the one the status gets.
+    let declared = Form::from_rows(&[
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "separator"}),
+        json!({"kind": "display", "name": "status", "role": "DISPLAY"}),
+    ]);
+    assert_eq!(declared.fields.len(), 3);
+    assert!(declared.fields.iter().all(|f| !f.synthetic));
+    assert!(declared.fields[1].visible);
+
+    // The added line goes when its status is hidden by a rule.
+    let mut hidden = Form::from_rows(&[
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "display", "name": "status", "role": "DISPLAY",
+               "show_when": {"control": "mode", "values": ["a"]}}),
+        json!({"kind": "float", "name": "b", "default": 2.0}),
+        json!({"kind": "choice", "name": "mode", "role": "INTERNAL", "default": "b",
+               "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}],
+               "option_pairs": [true, true]}),
+    ]);
+    assert!(!hidden.get("status").unwrap().visible);
+    assert!(!hidden.fields.iter().find(|f| f.synthetic).unwrap().visible, "no line for a hidden status");
+    assert_eq!(hidden.edit("mode", json!(0)), Some(json!("a")));
+    assert!(hidden.fields.iter().find(|f| f.synthetic).unwrap().visible, "back with its status");
+
+    // A dynamic node's rows, which arrive later than the declaration's.
+    let mut v = view();
+    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    v.graph.nodes.get_mut(&m).unwrap().controls = Some(vec![
+        json!({"kind": "int", "name": "count", "role": "INTERNAL", "default": 2}),
+        json!({"kind": "separator"}),
+        json!({"kind": "text", "name": "col_0", "role": "INTERNAL", "default": ""}),
+        json!({"kind": "text", "name": "col_1", "role": "INTERNAL", "default": ""}),
+        json!({"kind": "display", "name": "status", "role": "DISPLAY", "default": "waiting"}),
+    ]);
+    let form = v.form(&m).unwrap();
+    let at = form.fields.iter().position(|f| f.name.as_deref() == Some("status")).unwrap();
+    assert!(form.fields[at - 1].synthetic, "the dynamic form gets the line too");
+    assert!(form.fields[at - 1].has_row());
+    let record = form.render_json();
+    assert_eq!(record.as_array().unwrap().len(), 5, "rows without the added line");
+}
+
+#[test]
+fn a_plain_display_keeps_the_room_its_lines_declare() {
+    use weave_view::geometry::{Metrics, RowSize};
+
+    let m = Metrics {
+        field_row: 34.0,
+        text_row: 22.0,
+        text_line: 16.0,
+        heading_row: 26.0,
+        separator_row: 10.0,
+        form_gap: 12.0,
+        ..Default::default()
+    };
+    let height = |lines: J| {
+        let form = Form::from_rows(&[
+            json!({"kind": "display", "name": "status", "role": "DISPLAY", "default": "", "lines": lines}),
+        ]);
+        let sizes: Vec<RowSize> = form.fields.iter().filter(|f| f.has_row()).map(|f| f.row_size()).collect();
+        (form.get("status").unwrap().widget.clone(), m.form_height(sizes))
+    };
+    assert_eq!(height(json!(1)).1, 22.0 + 12.0);
+    assert_eq!(height(json!(2)).1, 22.0 + 16.0 + 12.0);
+    assert_eq!(height(json!(3)).1, 22.0 + 32.0 + 12.0);
+    // Out of range: held to the declared 1 to 4 lines.
+    assert_eq!(height(json!(0)).1, 22.0 + 12.0);
+    assert_eq!(height(json!(9)).1, 22.0 + 3.0 * 16.0 + 12.0);
+    assert_eq!(height(json!(5)).0, Widget::Display { muted: true, format: DisplayFormat::Plain, lines: 4 });
+    assert_eq!(
+        Form::from_rows(&[json!({"kind": "display", "name": "status", "role": "DISPLAY", "lines": 2})])
+            .get("status")
+            .unwrap()
+            .row_size(),
+        RowSize::Lines(2)
+    );
 }
 
 #[test]

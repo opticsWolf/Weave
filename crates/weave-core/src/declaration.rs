@@ -430,6 +430,9 @@ pub struct ControlDecl {
     /// A `display`'s format ([`DISPLAY_FORMATS`]); none is `plain`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// A plain `display`'s lines (1 to 4); none is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<i64>,
     /// The source language of a `code` control or a `code` or `diff`
     /// display (`python`, `rust`, ...); none is `python`.
     #[serde(skip_serializing_if = "Option::is_none")]

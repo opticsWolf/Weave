@@ -61,11 +61,16 @@ impl Rect {
 /// place of its own.
 pub const GROUP_MARGIN: f64 = 12.0;
 /// A field row of a node: a control, 24 high, and the room round it, so two
-/// controls are 6 apart. The other rows are measured beside it.
-pub const FIELD_ROW: f64 = 30.0;
+/// controls are 10 apart. The other rows are measured beside it.
+pub const FIELD_ROW: f64 = 34.0;
 /// A row of text alone (a status, a check box): a line has room of its own,
 /// so it needs less round it to look as far from its neighbours.
 pub const TEXT_ROW: f64 = 22.0;
+/// The height each further line adds to a multi-line [`TEXT_ROW`].
+pub const TEXT_LINE: f64 = 16.0;
+/// A heading row: bold text followed by a line, taking the place of a
+/// separator.
+pub const HEADING_ROW: f64 = 26.0;
 
 /// Sizes a node is drawn with when the document holds no size for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,10 +83,13 @@ pub struct Metrics {
     /// How near (in screen pixels) a point must be to hit a wire.
     pub wire_slop: f64,
     /// Below the ports, room for a node's form drawn in its body: a field
-    /// row, a row of text, a separator row, a tall row (a Markdown box), and the gap above
+    /// row, a row of text, each further line of a multi-line display, a
+    /// heading row, a separator row, a tall row (a Markdown box), and the gap above
     /// the first field (all 0: the form is drawn elsewhere, as an inspector).
     pub field_row: f64,
     pub text_row: f64,
+    pub text_line: f64,
+    pub heading_row: f64,
     pub separator_row: f64,
     pub tall_row: f64,
     pub form_gap: f64,
@@ -156,6 +164,8 @@ impl Default for Metrics {
             wire_slop: 5.0,
             field_row: 0.0,
             text_row: 0.0,
+            text_line: 0.0,
+            heading_row: 0.0,
             separator_row: 0.0,
             tall_row: 0.0,
             form_gap: 0.0,
@@ -542,6 +552,11 @@ pub enum RowSize {
     Field,
     /// A line of text without a control's box: [`Metrics::text_row`].
     Text,
+    /// A heading: bold text followed by a line; [`Metrics::heading_row`].
+    Heading,
+    /// A plain display of *n* lines (1 to 4): [`Metrics::text_row`] plus
+    /// [`Metrics::text_line`] for each line after the first.
+    Lines(u32),
     Separator,
     /// A Markdown editor or view: [`Metrics::tall_row`].
     Tall,
@@ -553,6 +568,8 @@ impl Metrics {
         match size {
             RowSize::Field => self.field_row,
             RowSize::Text => self.text_row,
+            RowSize::Heading => self.heading_row,
+            RowSize::Lines(n) => self.text_row + self.text_line * f64::from(n.saturating_sub(1)),
             RowSize::Separator => self.separator_row,
             RowSize::Tall => self.tall_row.max(self.field_row),
         }

@@ -102,7 +102,7 @@ pub fn leaf_height(kind: &PartKind) -> Option<f64> {
         PartKind::Tag { .. } => 22.0,
         PartKind::Progress { ring: false, .. } => 20.0,
         PartKind::Progress { ring: true, .. } => 48.0,
-        PartKind::Separator => 9.0,
+        PartKind::Separator => 10.0,
         PartKind::Edit { edit: Edit::Dial, .. } => 52.0,
         PartKind::Edit { edit: Edit::Slider, .. } => 24.0,
         PartKind::Edit { .. } | PartKind::Button { .. } => 26.0,
@@ -314,5 +314,7 @@ impl Views {
                 f.component = Some(read);
             }
         }
+        // Ownership can take the row a separator sat between.
+        form.tidy_rows();
     }
 }
