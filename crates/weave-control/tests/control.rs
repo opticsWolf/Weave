@@ -1716,7 +1716,7 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let kinds: Vec<&str> =
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_nodes_array::entries().len();
-    assert_eq!(numpy, 46);
+    assert_eq!(numpy, 48);
     for kind in
         ["ArrayMath", "CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"]
     {
@@ -3583,7 +3583,7 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
     assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
     let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "arRay"}));
-    assert_eq!(classed["total"].as_u64().unwrap(), 16);
+    assert_eq!(classed["total"].as_u64().unwrap(), 18);
     assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "Array"));
     assert_eq!(row["demo"], json!(false));
     let demos = ok(&mut c, &mut s, "graph.kinds", json!({"class": "Demo"}));
