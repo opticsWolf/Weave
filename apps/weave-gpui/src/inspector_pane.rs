@@ -737,7 +737,7 @@ const PANEL_CAPTION: f32 = 0.45;
 /// is a frame's colour, which nearly vanishes on a node's body; this one is a
 /// share of the text's colour, so it shows in every theme.
 fn form_line(ink: Hsla) -> gpui_kit::Div {
-    div().h(px(1.0)).w_full().flex_none().bg(ink.opacity(0.16))
+    div().h(px(1.0)).w_full().flex_none().bg(ink.opacity(0.10))
 }
 
 /// The height of one line of text in a panel's row.
