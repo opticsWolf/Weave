@@ -107,6 +107,7 @@ fn full() -> Declaration {
             debounce_ms: Some(10),
             muted: Some(false),
             format: Some("plain".into()),
+            lines: Some(2),
             language: Some("rust".into()),
             columns: Some(vec!["a".into()]),
             columns_of: Some("t".into()),
