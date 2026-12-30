@@ -451,7 +451,7 @@ fn section_head(
         .debug_selector(sel(id))
         .child(chevron.flex_none().size(box_k))
         .child(div().flex_initial().min_w_0().truncate().child(SharedString::from(text)))
-        .when(!open, |d| d.child(div().flex_1().h(px(1.0)).bg(c.inks.border)));
+        .child(div().flex_1().min_w_0().child(form_line(c.inks.text)));
     ix.bind(head, false).on_click(move |_, _, cx| toggle(cx)).into_any_element()
 }
 
@@ -518,7 +518,7 @@ fn component_leaf(
                 div().w_full().child(ProgressBar::new(share * 100.0).disabled(!on)).into_any_element()
             }
         }
-        PartKind::Separator => div().w_full().child(Separator::horizontal()).into_any_element(),
+        PartKind::Separator => form_line(c.inks.text).into_any_element(),
         PartKind::Edit { edit, bind } => return component_edit(paint, c, part, (*edit, bind), on),
         PartKind::Button { press } => {
             let Bound { field, id } = c.bound(press, "press", on)?;

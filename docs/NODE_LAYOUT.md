@@ -11,7 +11,7 @@ Nobody declares these. They hold for the standard nodes and for plugins alike.
 |---|---|---|
 | Field | 34 | a control with a box: drop-down, number, text, path, button |
 | Text | 22 | a check box, or a line of read-only text |
-| Heading | 26 | a title followed by a line |
+| Heading | 30 | a title followed by a line, with more room above than below |
 | Separator | 10 | a line, 4 to 5 free above and below it |
 | Tall | 156 and up | a list, table, tree, chart, code or Markdown |
 
@@ -19,8 +19,8 @@ Nobody declares these. They hold for the standard nodes and for plugins alike.
    another row is shown above. A declaration does not have to ask for it. One that does still gets a
    single line.
 2. **Separators only separate.** A separator is drawn only between two shown rows. The first or last
-   one of a form, the second of two in a row, and one directly above a heading are not drawn. This
-   follows what is shown now, so hiding a whole group with `show_when` hides its line too.
+   one of a form, the second of two in a row, and one directly above a heading or a collapsible
+   section are not drawn, as those have a line of their own. This follows what is shown now, so hiding a whole group with `show_when` hides its line too.
 3. **A heading is text followed by a line**, the look of a section's title without its arrow. It takes the place of a
    separator. One with no shown row below it, before the next heading, separator or the end, is not
    drawn.

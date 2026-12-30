@@ -726,8 +726,19 @@ fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str, 
     })
 }
 
+/// The room above a heading's text, so that it stands nearer the rows it
+/// names than the ones before it.
+const HEADING_ROOM: f32 = 6.0;
+
 /// The most of a panel's width its caption column takes.
 const PANEL_CAPTION: f32 = 0.45;
+
+/// The line between a form's groups and behind a title. Lace's own separator
+/// is a frame's colour, which nearly vanishes on a node's body; this one is a
+/// share of the text's colour, so it shows in every theme.
+fn form_line(ink: Hsla) -> gpui_kit::Div {
+    div().h(px(1.0)).w_full().flex_none().bg(ink.opacity(0.16))
+}
 
 /// The height of one line of text in a panel's row.
 fn panel_line_height(cx: &App) -> f32 {
@@ -2226,9 +2237,12 @@ impl InspectorPanel {
             }
             Widget::Heading { text } => row
                 .font_weight(gpui_kit::FontWeight::BOLD)
+                .pt(px(HEADING_ROOM * paint.ctx.font_scale))
                 .child(div().flex_none().child(SharedString::from(text.clone())))
-                .child(div().flex_1().min_w_0().child(Separator::horizontal())),
-            Widget::Separator => row.w_full().py(px(paint.ctx.font_scale)).child(Separator::horizontal()),
+                .child(div().flex_1().min_w_0().child(form_line(paint.cx.theme().foreground))),
+            Widget::Separator => {
+                row.w_full().py(px(paint.ctx.font_scale)).child(form_line(paint.cx.theme().foreground))
+            }
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => {
                 let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
@@ -2930,7 +2944,7 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
     let f = target.f;
     let muted = hsla(mix_rgb(paint.ctx.theme.body_text, paint.ctx.theme.body_bg, 0.55, 255));
     match &f.widget {
-        Widget::Separator => row.child(Separator::horizontal()).into_any_element(),
+        Widget::Separator => row.child(form_line(hsla(paint.ctx.theme.body_text))).into_any_element(),
         Widget::Choice { items } => {
             // It fills a row sized in rems, so it zooms with the node, as
             // the spin box does.
@@ -2965,8 +2979,9 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
         }
         Widget::Heading { text } => row
             .font_weight(FontWeight::BOLD)
+            .pt(px(HEADING_ROOM * fs * z))
             .child(div().flex_none().child(SharedString::from(text.clone())))
-            .child(div().flex_1().min_w_0().child(Separator::horizontal()))
+            .child(div().flex_1().min_w_0().child(form_line(hsla(paint.ctx.theme.body_text))))
             .into_any_element(),
         Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
         Widget::Opaque { class } => {

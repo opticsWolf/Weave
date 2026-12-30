@@ -748,6 +748,17 @@ fn list_widget(row: &J) -> Widget {
     }
 }
 
+/// Whether *f* is more than a separator or a heading.
+fn is_row(f: &Field) -> bool {
+    !matches!(f.widget, Widget::Separator | Widget::Heading { .. })
+}
+
+/// Whether a collapsible section stands in *f*'s row.
+fn is_section(f: &Field) -> bool {
+    let root = f.component.as_ref().map(|view| &view.root.kind);
+    matches!(root, Some(weave_component::PartKind::Section { .. }))
+}
+
 /// A display row: its format, and whether a plain one is muted.
 fn display_widget(row: &J) -> Widget {
     let format = match row.get("format").and_then(J::as_str) {
@@ -1063,7 +1074,8 @@ impl Form {
 
     /// Hide the separators and headings that do not separate or introduce
     /// anything shown now: the first or last row, a second separator in a
-    /// row, one directly above a heading, and a heading with no shown row
+    /// row, one directly above a heading or a section's title (which have a
+    /// line of their own), and a heading with no shown row
     /// before the next heading, separator or the end. Computed from the
     /// rows each time, so one hidden only because its group is hidden comes
     /// back with the group. A layout row's own `show_when` still applies.
@@ -1100,7 +1112,12 @@ impl Form {
                         // status does.
                         let tied = !f.synthetic
                             || self.fields.get(i + 1).is_some_and(|next| next.visible && !next.owned);
-                        rule && !f.owned && tied
+                        let titled = kind == Kind::Separator
+                            && self.fields[i + 1..]
+                                .iter()
+                                .find(|next| next.visible && !next.owned && is_row(next))
+                                .is_some_and(is_section);
+                        rule && !f.owned && tied && !titled
                     }
                 };
                 shown.then_some((i, kind))

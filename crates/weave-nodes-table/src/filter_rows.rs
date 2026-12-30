@@ -47,7 +47,7 @@ pub(crate) fn filter_structure(facts: &Json) -> Json {
     ]);
     for i in 0..n {
         let num = i + 1;
-        controls.push(json!({"kind": "heading", "text": format!("Rule {num}")}));
+        controls.push(json!({"kind": "heading", "text": format!("Test {num}")}));
         controls.push(json!({
             "kind": "text",
             "name": format!("col_{i}"),
@@ -62,7 +62,7 @@ pub(crate) fn filter_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "choice",
             "name": format!("op_{i}"),
-            "label": format!("Test {num}"),
+            "label": "Test",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "eq",

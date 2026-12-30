@@ -33,7 +33,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - Every node has a line above its status, in the node and in its panels. A separator that would stand
   first, last or beside another one is not drawn.
 - Longer forms are grouped with separators and headings, and a heading is a title followed by a line.
-  Numbered rows, such as the rules of **Filter Rows**, have a heading each ("Rule 1").
+  Numbered rows, such as the tests of **Filter Rows**, have a heading each ("Test 1"). The lines are
+  easier to see, and a collapsible section keeps its line while it is open.
 - A status can have up to four lines (`lines` on a plain `display`), and the node keeps room for them.
   Array nodes show the shape and the dtype on a line each again. `docs/NODE_LAYOUT.md` has the rules.
 - The glow of a computing node is again one soft comet that breathes as it goes round, as in the

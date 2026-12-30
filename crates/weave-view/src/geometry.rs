@@ -69,8 +69,8 @@ pub const TEXT_ROW: f64 = 22.0;
 /// The height each further line adds to a multi-line [`TEXT_ROW`].
 pub const TEXT_LINE: f64 = 16.0;
 /// A heading row: bold text followed by a line, taking the place of a
-/// separator.
-pub const HEADING_ROW: f64 = 26.0;
+/// separator. It has more room above the text than below.
+pub const HEADING_ROW: f64 = 30.0;
 
 /// Sizes a node is drawn with when the document holds no size for it.
 #[derive(Clone, Copy, Debug, PartialEq)]

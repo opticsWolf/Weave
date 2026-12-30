@@ -75,8 +75,7 @@ use gpui_kit::{
 };
 use hint::Hinted;
 use lace_widgets::controls::{
-    CheckBox, CheckState, ComboBox, LineEdit, ProgressBar, PushButton, Separator, SpinBox, TextEdit,
-    ToolButton,
+    CheckBox, CheckState, ComboBox, LineEdit, ProgressBar, PushButton, SpinBox, TextEdit, ToolButton,
 };
 use lace_widgets::views::{ItemModel, ItemView, Mode, ModelEvent, NodeId, Value as ItemValue, ViewEvent};
 use serde_json::{Value as J, json};

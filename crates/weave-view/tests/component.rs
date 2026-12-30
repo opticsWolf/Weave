@@ -278,3 +278,24 @@ fn a_component_stack_aligns_field_widths_like_a_form() {
     let expected = max_cap + 140.0;
     assert_eq!(w, expected, "stack width must reserve max caption + max widget");
 }
+
+#[test]
+fn a_separator_above_a_section_is_not_drawn_and_one_below_it_is() {
+    let mut form = weave_view::Form::from_rows(&[
+        json!({"kind": "float", "name": "a", "default": 1.0}),
+        json!({"kind": "separator"}),
+        json!({"kind": "float", "name": "limits", "default": 1.0}),
+        json!({"kind": "separator"}),
+        json!({"kind": "float", "name": "b", "default": 1.0}),
+    ]);
+    let lines = |form: &weave_view::Form| (form.fields[1].visible, form.fields[3].visible);
+    assert_eq!(lines(&form), (true, true));
+    let view = json!({
+        "format": "weave-control-view-1",
+        "ui": { "open": false },
+        "root": { "section": { "title": "Limits", "open": "ui:open", "children": [{ "field": "b" }] } }
+    });
+    form.fields[2].component = Some(Arc::new(weave_component::read(&view).0.unwrap()));
+    form.edit("a", json!(2.0));
+    assert_eq!(lines(&form), (false, true), "a section's title has a line of its own");
+}
