@@ -611,13 +611,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -627,7 +627,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -724,13 +724,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -740,7 +740,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -802,13 +802,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 1",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 1",
       "persisted": true,
       "role": "INTERNAL",
@@ -818,7 +818,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -935,13 +935,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -951,7 +951,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1013,13 +1013,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 1",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 1",
       "persisted": true,
       "role": "INTERNAL",
@@ -1029,7 +1029,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1091,13 +1091,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 2",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 2",
       "persisted": true,
       "role": "INTERNAL",
@@ -1107,7 +1107,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1169,13 +1169,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 3",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 3",
       "persisted": true,
       "role": "INTERNAL",
@@ -1185,7 +1185,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1247,13 +1247,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 4",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 4",
       "persisted": true,
       "role": "INTERNAL",
@@ -1263,7 +1263,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1325,13 +1325,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 5",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 5",
       "persisted": true,
       "role": "INTERNAL",
@@ -1341,7 +1341,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1403,13 +1403,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 6",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 6",
       "persisted": true,
       "role": "INTERNAL",
@@ -1419,7 +1419,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1481,13 +1481,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 7",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 7",
       "persisted": true,
       "role": "INTERNAL",
@@ -1497,7 +1497,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1734,13 +1734,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -1750,7 +1750,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1812,13 +1812,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 1",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 1",
       "persisted": true,
       "role": "INTERNAL",
@@ -1828,7 +1828,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1890,13 +1890,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 2",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 2",
       "persisted": true,
       "role": "INTERNAL",
@@ -1906,7 +1906,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -1968,13 +1968,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 3",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 3",
       "persisted": true,
       "role": "INTERNAL",
@@ -1984,7 +1984,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2046,13 +2046,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 4",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 4",
       "persisted": true,
       "role": "INTERNAL",
@@ -2062,7 +2062,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2124,13 +2124,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 5",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 5",
       "persisted": true,
       "role": "INTERNAL",
@@ -2140,7 +2140,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2202,13 +2202,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 6",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 6",
       "persisted": true,
       "role": "INTERNAL",
@@ -2218,7 +2218,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2280,13 +2280,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 7",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 7",
       "persisted": true,
       "role": "INTERNAL",
@@ -2296,7 +2296,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2533,13 +2533,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -2549,7 +2549,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {
@@ -2646,13 +2646,13 @@
      {
       "datatype": "float",
       "debounce_ms": 0,
-      "decimals": 2,
+      "decimals": 4,
       "default": 1.0,
       "description": "",
       "kind": "float",
       "label": "Step 0",
       "maximum": 1000000000.0,
-      "minimum": 1e-09,
+      "minimum": 0.0001,
       "name": "Step 0",
       "persisted": true,
       "role": "INTERNAL",
@@ -2662,7 +2662,7 @@
         "arange"
        ]
       },
-      "step": 1.0,
+      "step": 0.1,
       "suffix": ""
      },
      {

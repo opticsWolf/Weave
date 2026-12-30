@@ -9,7 +9,8 @@
 //!
 //! `np.arange` and `np.linspace` are NumPy's: an arange takes its length
 //! from the float arguments, then fills from its first two elements cast to
-//! the dtype (so `arange(0, 5, 1.5, int64)` is `0, 1, 2, 3`); a linspace
+//! the dtype (so `arange(0, 5, 1.5, int64)` is `0, 1, 2, 3`). Unlike NumPy's it
+//! refuses a step that the dtype rounds to nothing. A linspace
 //! is `i * step + start` with the last element set to `stop`. Random fills
 //! and noise draw from Rust's generator, not NumPy's.
 
@@ -37,6 +38,23 @@ fn dtype_of(name: &str) -> Result<DType, String> {
 /// An array of *dtype* from float elements (`astype`, NumPy's casts).
 fn floats_as(dtype: DType, shape: Vec<usize>, v: Vec<f64>) -> Nd {
     Nd::new(dtype, shape, Data::Float(v))
+}
+
+/// The most elements a node here makes, as the list ranges allow. A failed
+/// allocation ends the whole program, so a size is checked before it is asked
+/// for.
+const MAX_ELEMENTS: usize = 100_000_000;
+
+/// How many elements an array of *shape* has, up to [`MAX_ELEMENTS`].
+fn elements(shape: &[usize]) -> Result<usize, String> {
+    if shape.contains(&0) {
+        return Ok(0);
+    }
+    shape
+        .iter()
+        .try_fold(1usize, |n, d| n.checked_mul(*d))
+        .filter(|n| *n <= MAX_ELEMENTS)
+        .ok_or_else(|| "The array would have more than 100,000,000 elements. Make it smaller.".to_string())
 }
 
 fn random_uniform(n: usize, low: f64, high: f64) -> Vec<f64> {
@@ -88,6 +106,7 @@ impl ArrayNode {
         }
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64"))?;
         let fill = get_f64(inputs, "fill_value", "Value", 0.0)?;
+        elements(&shape)?;
         Ok(build_array(&shape, &get_str(inputs, "fill_type", "zeros"), dtype, fill))
     }
 }
@@ -179,8 +198,8 @@ impl<const SCI: bool> Kernel for Constant<SCI> {
 
 // --- ranges -----------------------------------------------------------------
 
-/// `np.arange(start, stop, step, dtype=dtype)`.
-pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, String> {
+/// How many elements `np.arange(start, stop, step)` has.
+fn arange_len(start: f64, stop: f64, step: f64) -> Result<usize, String> {
     if step == 0.0 {
         return Err("Step cannot be zero.".into());
     }
@@ -188,8 +207,33 @@ pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, Stri
     if len.is_nan() {
         return Err("Cannot compute range length from start, stop and step.".into());
     }
-    let n = if len <= 0.0 { 0 } else { len as usize };
+    if len > MAX_ELEMENTS as f64 {
+        return Err(format!(
+            "A step of {step} from {start} to {stop} makes more than 100,000,000 elements. \
+             Use a larger step or a shorter range."
+        ));
+    }
+    Ok(if len <= 0.0 { 0 } else { len as usize })
+}
+
+/// `np.arange(start, stop, step, dtype=dtype)`, but an error where every
+/// element would be the same.
+pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, String> {
+    let n = arange_len(start, stop, step)?;
     let first = Nd::new(dtype, vec![2], Data::Float(vec![start, start + step]));
+    let stuck = match &first.data {
+        Data::Int(v) => v[0] == v[1],
+        Data::Float(v) => v[0] == v[1],
+        Data::Complex(v) => v[0] == v[1],
+        Data::Bool(_) => false,
+    };
+    if stuck && n > 1 {
+        return Err(format!(
+            "A step of {step} is too small for {}: every element would be the same. \
+             Use a larger step or another dtype.",
+            dtype.name()
+        ));
+    }
     let data = match &first.data {
         Data::Int(v) => {
             let (s, delta) = (v[0], v[1].wrapping_sub(v[0]));
@@ -224,7 +268,7 @@ pub fn linspace_f64(start: f64, stop: f64, num: i64) -> Result<Vec<f64>, String>
     if num < 0 {
         return Err(format!("Number of samples must be zero or greater (got {num})."));
     }
-    let num = num as usize;
+    let num = elements(&[num as usize])?;
     let div = num.saturating_sub(1) as f64;
     let delta = stop - start;
     let mut y: Vec<f64> = if num > 1 {
@@ -255,11 +299,7 @@ pub fn linspace(start: f64, stop: f64, num: i64, dtype: DType) -> Result<Nd, Str
 
 /// `_build_1d`.
 fn build_1d(start: f64, stop: f64, step: f64, num: i64, mode: &str, dtype: DType) -> Result<Nd, String> {
-    if mode == "arange" {
-        arange(start, stop, if step == 0.0 { 1.0 } else { step }, dtype)
-    } else {
-        linspace(start, stop, num.max(2), dtype)
-    }
+    if mode == "arange" { arange(start, stop, step, dtype) } else { linspace(start, stop, num.max(2), dtype) }
 }
 
 /// `np.meshgrid(*arrays, indexing="ij")`, one array per range.
@@ -356,6 +396,12 @@ impl Range2D {
             let (start, stop, step, num) = range_inputs(inputs, ax)?;
             axes.push(build_1d(start, stop, step, num, &mode, dtype)?);
         }
+        let (n0, n1) = (axes[0].size(), axes[1].size());
+        elements(&match result_mode.as_str() {
+            "meshgrid_stack" => vec![2, n0, n1],
+            "column_stack" => vec![2, n0.min(n1)],
+            _ => vec![n0, n1],
+        })?;
         Ok(match result_mode.as_str() {
             "meshgrid_x" => meshgrid(&axes).swap_remove(0),
             "meshgrid_y" => meshgrid(&axes).swap_remove(1),
@@ -390,23 +436,33 @@ impl RangeND {
         let fill_type =
             get_str(inputs, "fill_type", "zeros").to_lowercase().replace(' ', "_").trim().to_string();
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64"))?;
+        let fills = result_mode == "shape_fill";
         let mut arrays = Vec::new();
         let mut sizes = Vec::new();
         for d in 0..dims {
             let start = get_f64(inputs, &format!("Start {d}"), &format!("Start {d}"), 0.0)?;
             let stop = get_f64(inputs, &format!("Stop {d}"), &format!("Stop {d}"), 10.0)?;
             if gen_mode == "arange" {
-                let step = get_f64(inputs, &format!("Step {d}"), &format!("Step {d}"), 1.0)?.max(1e-9);
-                let size = if stop > start { ((stop - start) / step).ceil() as i64 } else { 1 };
-                arrays.push(arange(start, stop, step, dtype)?);
-                sizes.push(size.max(1) as usize);
+                let step = get_f64(inputs, &format!("Step {d}"), &format!("Step {d}"), 1.0)?;
+                let on_axis = |e: String| format!("Dimension {d}: {e}");
+                sizes.push(arange_len(start, stop, step).map_err(on_axis)?.max(1));
+                if !fills {
+                    arrays.push(arange(start, stop, step, dtype).map_err(on_axis)?);
+                }
             } else {
                 let num = get_i64(inputs, &format!("Num {d}"), &format!("Num {d}"), 10)?.max(2);
-                arrays.push(linspace(start, stop, num, dtype)?);
                 sizes.push(num as usize);
+                if !fills {
+                    arrays.push(linspace(start, stop, num, dtype)?);
+                }
             }
         }
-        if result_mode != "shape_fill" {
+        let n = elements(&match result_mode.as_str() {
+            "column_stack" => vec![dims, sizes.iter().copied().min().unwrap_or(0)],
+            "meshgrid_stack" => [&[dims], &sizes[..]].concat(),
+            _ => sizes.clone(),
+        })?;
+        if !fills {
             if arrays.len() == 1 {
                 return Ok(arrays.remove(0));
             }
@@ -427,7 +483,6 @@ impl RangeND {
                 _ => {}
             }
         }
-        let n: usize = sizes.iter().product();
         let fill = get_f64(inputs, "fill_value", "Value", 0.0)?;
         let v = match fill_type.as_str() {
             "ones" => vec![1.0; n],
@@ -850,7 +905,8 @@ impl<const TWO_D: bool> SignalGenerator<TWO_D> {
         let n_label = if TWO_D { "N samples (cols)" } else { "N samples" };
         let n = get_i64(inputs, "n_samples", n_label, 1000)?;
         let sr = get_f64(inputs, "sample_rate", "Sample rate", 1000.0)?;
-        let t = linspace_f64(0.0, (n - 1) as f64 / sr, n)?;
+        elements(&[rows.max(0) as usize, n.max(0) as usize])?;
+        let t = linspace_f64(0.0, n.saturating_sub(1) as f64 / sr, n)?;
         let phase_label = if TWO_D { "Base phase (rad)" } else { "Phase (rad)" };
         let phase = get_f64(inputs, "phase", phase_label, 0.0)?;
         let phases: Vec<f64> = if TWO_D {

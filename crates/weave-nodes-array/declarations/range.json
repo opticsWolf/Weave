@@ -101,13 +101,13 @@
    {
     "datatype": "float",
     "debounce_ms": 0,
-    "decimals": 2,
+    "decimals": 4,
     "default": 1.0,
     "description": "Positive step for arange when no input is wired.",
     "kind": "float",
     "label": "Step",
     "maximum": 1000000000.0,
-    "minimum": 1e-09,
+    "minimum": 0.0001,
     "name": "step",
     "persisted": true,
     "role": "BIDIRECTIONAL",
@@ -117,7 +117,7 @@
       "arange"
      ]
     },
-    "step": 1.0,
+    "step": 0.1,
     "suffix": ""
    },
    {
@@ -470,13 +470,13 @@
    {
     "datatype": "float",
     "debounce_ms": 0,
-    "decimals": 2,
+    "decimals": 4,
     "default": 1.0,
     "description": "Positive step for axis 0 in arange mode.",
     "kind": "float",
     "label": "Step 0",
     "maximum": 1000000000.0,
-    "minimum": 1e-09,
+    "minimum": 0.0001,
     "name": "step_0",
     "persisted": true,
     "role": "BIDIRECTIONAL",
@@ -486,7 +486,7 @@
       "arange"
      ]
     },
-    "step": 1.0,
+    "step": 0.1,
     "suffix": ""
    },
    {
@@ -552,13 +552,13 @@
    {
     "datatype": "float",
     "debounce_ms": 0,
-    "decimals": 2,
+    "decimals": 4,
     "default": 1.0,
     "description": "Positive step for axis 1 in arange mode.",
     "kind": "float",
     "label": "Step 1",
     "maximum": 1000000000.0,
-    "minimum": 1e-09,
+    "minimum": 0.0001,
     "name": "step_1",
     "persisted": true,
     "role": "BIDIRECTIONAL",
@@ -568,7 +568,7 @@
       "arange"
      ]
     },
-    "step": 1.0,
+    "step": 0.1,
     "suffix": ""
    },
    {

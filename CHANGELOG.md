@@ -5,6 +5,17 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Ranges with a step of 0, and arrays that are too large
+
+- A step of 0 in **Array Range 1D**, **2D**, **ND** or **Slice Array** is an error. The 1D, 2D and slice
+  nodes used 1 instead, while showing 0; the ND node asked for billions of elements, which could end
+  the program.
+- A step that the element type rounds to nothing (0.5 for int64) is an error instead of an array of
+  one repeated number.
+- Array Range ND counts down with a negative step, as the 1D and 2D nodes do.
+- The nodes that make arrays stop at 100,000,000 elements with an error, as the list ranges do.
+- The Step fields show four decimals and go no lower than 0.0001. Frequency fields no longer reach 0.
+
 ### Charts as files, transposed tables, and tidier nodes
 
 - A chart's right-click menu has **Copy as PNG** and **Save as PNG or SVG**, in the node, its mirror

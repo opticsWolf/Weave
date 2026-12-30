@@ -109,6 +109,15 @@ fn float_control(name: &str, default: f64, min: f64, max: f64, when: Option<(&st
     c
 }
 
+/// The control for a range's step. Its lowest value is one it can show, so it
+/// never reads 0.
+fn step_control(name: &str, when: Option<(&str, &str)>) -> Json {
+    let mut c = float_control(name, 1.0, 0.0001, 1e9, when);
+    c["decimals"] = json!(4);
+    c["step"] = json!(0.1);
+    c
+}
+
 fn port(name: &str, datatype: &str) -> Json {
     json!({"type": datatype, "description": "", "name": name})
 }
@@ -157,7 +166,7 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                     json!({"kind": "separator"}),
                     float_control(&start, 0.0, -1e9, 1e9, None),
                     float_control(&stop, 10.0, -1e9, 1e9, None),
-                    float_control(&step, 1.0, 1e-9, 1e9, Some(("gen_mode", "arange"))),
+                    step_control(&step, Some(("gen_mode", "arange"))),
                     int_control(&num, &num, 10, 2, 9999, Some(("gen_mode", "linspace"))),
                 ]);
             }
@@ -222,13 +231,13 @@ fn slice_positions(start: i64, stop: i64, step: i64, n: i64) -> Vec<usize> {
         let (mut i, stop) = (clamp(start, 0, n), clamp(stop, 0, n));
         while i < stop {
             out.push(i as usize);
-            i += step;
+            i = i.saturating_add(step);
         }
     } else {
         let (mut i, stop) = (clamp(start, -1, n - 1), clamp(stop, -1, n - 1));
         while i > stop {
             out.push(i as usize);
-            i += step;
+            i = i.saturating_add(step);
         }
     }
     out
@@ -293,8 +302,14 @@ impl Kernel for Slicer {
                             V::None => *size as i64,
                             v => weave_stdlib::py::int_for(&format!("Dim {d} Stop"), v)?,
                         };
-                        let step = int_or(&format!("Dim {d} Step"), get(inputs, &format!("step_{d}")), 1)?;
-                        Ix::Range(start, stop, if step == 0 { 1 } else { step })
+                        let step = match get(inputs, &format!("step_{d}")) {
+                            V::None => 1,
+                            v => weave_stdlib::py::int_for(&format!("Dim {d} Step"), v)?,
+                        };
+                        if step == 0 {
+                            return Err(format!("Dim {d} Step cannot be zero."));
+                        }
+                        Ix::Range(start, stop, step)
                     }
                     _ => Ix::Range(0, *size as i64, 1),
                 });
