@@ -19,6 +19,9 @@
     "kind": "dynamic"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "bool",
     "default": false,
     "description": "Ignore upper and lower case when sorting text columns.",

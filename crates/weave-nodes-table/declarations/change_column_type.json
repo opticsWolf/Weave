@@ -61,6 +61,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "error",
     "description": "What to do when a cell does not fit the target type.",

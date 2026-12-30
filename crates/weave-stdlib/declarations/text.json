@@ -41,9 +41,6 @@
     "text": "Skip empty"
    },
    {
-    "kind": "separator"
-   },
-   {
     "kind": "dynamic"
    },
    {
@@ -287,6 +284,9 @@
     "suffix": ""
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "bool",
     "default": false,
     "description": "Trim leading and trailing blank space from each part after splitting.",
@@ -487,6 +487,9 @@
     "persisted": true,
     "placeholder": "Replace with...",
     "role": "BIDIRECTIONAL"
+   },
+   {
+    "kind": "separator"
    },
    {
     "datatype": "bool",
@@ -705,6 +708,9 @@
     "persisted": true,
     "placeholder": "Pattern...",
     "role": "BIDIRECTIONAL"
+   },
+   {
+    "kind": "separator"
    },
    {
     "datatype": "bool",
@@ -941,9 +947,6 @@
     "persisted": true,
     "placeholder": "Hello, {name}!",
     "role": "BIDIRECTIONAL"
-   },
-   {
-    "kind": "separator"
    },
    {
     "kind": "dynamic"
@@ -1341,6 +1344,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "debounce_ms": 0,
     "default": "whitespace",
@@ -1705,6 +1711,9 @@
     "role": "INTERNAL",
     "step": 1,
     "suffix": ""
+   },
+   {
+    "kind": "separator"
    },
    {
     "datatype": "string",

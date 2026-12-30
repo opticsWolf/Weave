@@ -36,9 +36,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Waiting for input",
     "description": "Current conversion status.",

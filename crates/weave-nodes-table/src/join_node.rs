@@ -38,13 +38,11 @@ pub(crate) fn join_structure(facts: &Json) -> Json {
     let mut controls = Vec::new();
     for i in 0..n {
         let num = i + 1;
-        if i > 0 {
-            controls.push(json!({"kind": "separator"}));
-        }
+        controls.push(json!({"kind": "heading", "text": format!("Key {num}")}));
         controls.push(json!({
             "kind": "text",
             "name": format!("left_{i}"),
-            "label": format!("Left column {num}"),
+            "label": "Left column",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
@@ -55,7 +53,7 @@ pub(crate) fn join_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "text",
             "name": format!("right_{i}"),
-            "label": format!("Right column {num}"),
+            "label": "Right column",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",

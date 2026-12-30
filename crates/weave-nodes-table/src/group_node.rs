@@ -44,13 +44,11 @@ pub(crate) fn group_structure(facts: &Json) -> Json {
     let mut controls = Vec::new();
     for i in 0..n {
         let num = i + 1;
-        if i > 0 {
-            controls.push(json!({"kind": "separator"}));
-        }
+        controls.push(json!({"kind": "heading", "text": format!("Result {num}")}));
         controls.push(json!({
             "kind": "choice",
             "name": format!("agg_{i}"),
-            "label": format!("Calculation {num}"),
+            "label": "Calculation",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "count",
@@ -73,7 +71,7 @@ pub(crate) fn group_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "text",
             "name": format!("col_{i}"),
-            "label": format!("Column {num}"),
+            "label": "Column",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
@@ -85,7 +83,7 @@ pub(crate) fn group_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "text",
             "name": format!("sep_{i}"),
-            "label": format!("Separator {num}"),
+            "label": "Separator",
             "role": "INTERNAL",
             "datatype": "string",
             "default": ", ",
@@ -97,7 +95,7 @@ pub(crate) fn group_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "text",
             "name": format!("name_{i}"),
-            "label": format!("Result name {num}"),
+            "label": "Result name",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",

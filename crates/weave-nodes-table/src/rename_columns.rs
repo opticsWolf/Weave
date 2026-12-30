@@ -25,13 +25,11 @@ pub(crate) fn rename_structure(facts: &Json) -> Json {
     let mut controls = Vec::new();
     for i in 0..n {
         let num = i + 1;
-        if i > 0 {
-            controls.push(json!({"kind": "separator"}));
-        }
+        controls.push(json!({"kind": "heading", "text": format!("Rename {num}")}));
         controls.push(json!({
             "kind": "text",
             "name": format!("col_{i}"),
-            "label": format!("Column {num}"),
+            "label": "Column",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
@@ -42,7 +40,7 @@ pub(crate) fn rename_structure(facts: &Json) -> Json {
         controls.push(json!({
             "kind": "text",
             "name": format!("new_{i}"),
-            "label": format!("New name {num}"),
+            "label": "New name",
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",

@@ -57,6 +57,9 @@
     "role": "INTERNAL"
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "default": "",
     "description": "Value to write into missing cells (parsed by each column's type).",
