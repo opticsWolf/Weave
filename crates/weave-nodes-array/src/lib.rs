@@ -26,6 +26,7 @@ use weave_core::node::{Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Value, ValueMap};
 
 pub mod analysis;
+pub mod arrange;
 pub mod charts;
 pub mod create;
 pub mod math;
@@ -41,6 +42,7 @@ pub mod write_chart;
 /// The V6 declarations, by file (one per `weave.plugins.numpy.nodes` module).
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/arithmetic.json"),
+    include_str!("../declarations/arrange.json"),
     include_str!("../declarations/array.json"),
     include_str!("../declarations/array_ops.json"),
     include_str!("../declarations/charts.json"),
@@ -153,6 +155,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(stats::entries());
     out.extend(tests_nodes::entries());
     out.extend(views::entries());
+    out.extend(arrange::entries());
     out.extend(science::entries());
     out
 }

@@ -19,6 +19,8 @@
 //!   non-emptiness. Entries that cannot be compared go to `rejected`, not to
 //!   an error.
 //! - [`ReverseList`] returns a reversed copy of a list.
+//! - [`SliceList`] keeps the entries from a start to a stop position, every
+//!   *step*-th of them, as a Python slice does.
 //! - [`JoinLists`] concatenates `list_0` to `list_{count - 1}` (2 to 16).
 //! - [`UniqueItems`] keeps the first occurrence of each distinct item in
 //!   order and outputs its occurrence count. `1` and `1.0` match; `true` and
@@ -1223,6 +1225,61 @@ impl Kernel for ReverseList {
         }
         ctx.display("status", format!("Reversed {}", counted(rev.len(), "item")));
         out([("list", Value::list(rev))])
+    }
+}
+
+// --- SliceList ------------------------------------------------------------
+
+/// The positions `list[start:stop:step]` takes from *len* entries; no *stop*
+/// goes on to the end that *step* leads to. *step* is not 0.
+fn slice_positions(len: usize, start: i64, stop: Option<i64>, step: i64) -> impl Iterator<Item = usize> {
+    let n = len as i64;
+    // Going down, the last entry is the highest start and -1 the lowest stop.
+    let (low, high) = if step > 0 { (0, n) } else { (-1, n - 1) };
+    let at = |v: i64| if v < 0 { v.saturating_add(n) } else { v }.clamp(low, high);
+    let (first, end) = (at(start), stop.map_or(if step > 0 { high } else { low }, at));
+    std::iter::successors(Some(first), move |i| i.checked_add(step))
+        .take_while(move |i| if step > 0 { *i < end } else { *i > end })
+        .map(|i| i as usize)
+}
+
+/// `SliceList` ("Slice List"): the entries from `start` up to `stop`.
+#[derive(Default)]
+pub struct SliceList;
+impl Kernel for SliceList {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if ctx.is_cancelled() {
+            return Err(cancelled());
+        }
+        if is_missing(inputs, "list") {
+            ctx.display("status", "Waiting for list");
+            return out([("list", Value::None)]);
+        }
+        let raw = unwrap_native(get(inputs, "list"));
+        let Value::List(items) = raw else {
+            return Err(err(format!("List must be a list, got {}.", type_with_article_for_error(&raw))));
+        };
+        let whole = |name: &str, label: &str, default: i64| match get(inputs, name) {
+            Value::None => Ok(default),
+            v => list_index(label, v).map_err(err),
+        };
+        // A connected stop counts whatever the check box says.
+        let to_end = bool_setting(inputs, "to_end", "To the end", true)?
+            && !(ctx.is_input_wired("stop") && !is_missing(inputs, "stop"));
+        let (start, step) = (whole("start", "Start", 0)?, whole("step", "Step", 1)?);
+        let stop = if to_end { None } else { Some(whole("stop", "Stop", 0)?) };
+        if step == 0 {
+            return Err(err("Step cannot be zero."));
+        }
+        let mut kept = Vec::new();
+        for (i, at) in slice_positions(items.len(), start, stop, step).enumerate() {
+            if i.is_multiple_of(CANCEL_STEP) && ctx.is_cancelled() {
+                return Err(cancelled());
+            }
+            kept.push(items[at].clone());
+        }
+        ctx.display("status", format!("{} of {}", thousands(kept.len()), counted(items.len(), "item")));
+        out([("list", Value::list(kept))])
     }
 }
 
@@ -2700,6 +2757,7 @@ pub(crate) fn entries() -> Vec<Entry> {
         entry::<SortList>("SortList"),
         entry::<FilterList>("FilterList"),
         entry::<ReverseList>("ReverseList"),
+        entry::<SliceList>("SliceList"),
         dynamic_entry::<JoinLists>("JoinLists", json!({"count": JOIN_INITIAL})),
         entry::<UniqueItems>("UniqueItems"),
         dynamic_entry::<MakeDictionary>("MakeDictionary", json!({"count": DICT_INITIAL})),

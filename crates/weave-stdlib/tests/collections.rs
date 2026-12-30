@@ -125,6 +125,7 @@ fn waiting_when_required_inputs_missing() {
         ("SortList", &["list"]),
         ("FilterList", &["list", "rejected"]),
         ("ReverseList", &["list"]),
+        ("SliceList", &["list"]),
         ("JoinLists", &["list"]),
         ("UniqueItems", &["list", "counts"]),
         ("DictionaryKeys", &["keys", "values"]),
@@ -448,6 +449,49 @@ fn filter_list_handles_all_ops_and_rejects_incomparable() {
 }
 
 #[test]
+fn slice_list_takes_what_a_python_slice_takes() {
+    let list = |v: &[i64]| Value::list(v.iter().map(|i| Value::Int(*i)).collect());
+    let slice = |start: i64, stop: Option<i64>, step: i64| {
+        let mut inputs = vec![
+            ("list", list(&[0, 1, 2, 3, 4])),
+            ("start", Value::Int(start)),
+            ("to_end", Value::Bool(stop.is_none())),
+            ("step", Value::Int(step)),
+        ];
+        inputs.extend(stop.map(|s| ("stop", Value::Int(s))));
+        run("SliceList", &inputs).0["list"].clone()
+    };
+    assert_eq!(slice(0, None, 1), list(&[0, 1, 2, 3, 4]));
+    assert_eq!(slice(1, Some(3), 1), list(&[1, 2]));
+    assert_eq!(slice(-2, None, 1), list(&[3, 4]));
+    assert_eq!(slice(0, Some(-1), 2), list(&[0, 2]));
+    assert_eq!(slice(-1, None, -1), list(&[4, 3, 2, 1, 0]));
+    assert_eq!(slice(3, Some(0), -2), list(&[3, 1]));
+    // Beyond the list, nothing left, and numbers at the end of their range.
+    assert_eq!(slice(-99, Some(99), 1), list(&[0, 1, 2, 3, 4]));
+    assert_eq!(slice(99, None, -4), list(&[4, 0]));
+    assert_eq!(slice(4, Some(2), 1), list(&[]));
+    assert_eq!(slice(9, None, 1), list(&[]));
+    assert_eq!(slice(i64::MIN, Some(i64::MAX), i64::MAX), list(&[0]));
+    assert_eq!(slice(i64::MAX, Some(i64::MIN), i64::MIN), list(&[4]));
+    assert_eq!(run("SliceList", &[("list", list(&[])), ("step", Value::Int(-1))]).0["list"], list(&[]));
+
+    // The default keeps everything, and says how much; a connected stop counts anyway.
+    let (o, d) = run_with("SliceList", &[("list", list(&[7, 8, 9]))], &["list"], false).unwrap();
+    assert_eq!((&o["list"], status(&d)), (&list(&[7, 8, 9]), "3 of 3 items"));
+    let inputs = [("list", list(&[7, 8, 9])), ("to_end", Value::Bool(true)), ("stop", Value::Int(1))];
+    assert_eq!(run_with("SliceList", &inputs, &["list"], false).unwrap().0["list"], list(&[7, 8, 9]));
+    assert_eq!(run_with("SliceList", &inputs, &["list", "stop"], false).unwrap().0["list"], list(&[7]));
+
+    let err = run_err("SliceList", &[("list", list(&[1])), ("step", Value::Int(0))]);
+    assert_eq!(err, "Step cannot be zero.");
+    let err = run_err("SliceList", &[("list", list(&[1])), ("start", Value::Float(0.5))]);
+    assert!(err.starts_with("Start must be a whole number"), "{err}");
+    let err = run_err("SliceList", &[("list", Value::str("abc"))]);
+    assert!(err.starts_with("List must be a list"), "{err}");
+}
+
+#[test]
 fn reverse_join_unique_make_dict_and_keys() {
     // Reverse.
     let orig = Value::list(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
@@ -703,6 +747,7 @@ fn all_collection_nodes_stop_when_cancelled() {
         ("SortList", &[("list", list.clone())]),
         ("FilterList", &[("list", list.clone()), ("value", Value::Int(1))]),
         ("ReverseList", &[("list", list.clone())]),
+        ("SliceList", &[("list", list.clone())]),
         ("JoinLists", &[("list_0", list.clone()), ("list_1", list.clone())]),
         ("UniqueItems", &[("list", list.clone())]),
         (

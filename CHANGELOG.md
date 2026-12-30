@@ -17,6 +17,15 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - The Step fields show four decimals and take negative numbers, to count down. Those of **Integer
   Range** and **Float Range** do too. Frequency fields no longer reach 0.
 
+### Splitting, joining and slicing
+
+- Added **Split Array** (**Array / Select**): cuts an array into 2 to 16 parts along an axis, evenly or
+  at the positions one types ("3, 7"). Each part has an output of its own.
+- Added **Join Arrays** (**Array / Create**): puts 2 to 16 arrays end to end along an axis, or stacks
+  them along a new one.
+- Added **Slice List** (**List / Access**): the entries from a start to a stop position, every n-th of
+  them, also backwards. Negative positions count from the end.
+
 ### Charts as files, transposed tables, and tidier nodes
 
 - A chart's right-click menu has **Copy as PNG** and **Save as PNG or SVG**, in the node, its mirror

@@ -1170,6 +1170,261 @@
    {
     "datatype": "int",
     "debounce_ms": 0,
+    "default": 0,
+    "description": "Position of the first entry to keep. A negative number counts from the end.",
+    "kind": "int",
+    "label": "Start",
+    "maximum": 1000000000,
+    "minimum": -1000000000,
+    "name": "start",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "Keep everything after Start, without a stop position.",
+    "kind": "bool",
+    "label": "To the end",
+    "name": "to_end",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "Position to stop in front of. A negative number counts from the end.",
+    "kind": "int",
+    "label": "Stop",
+    "maximum": 1000000000,
+    "minimum": -1000000000,
+    "name": "stop",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "to_end",
+     "values": [
+      false
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1,
+    "description": "Keep every entry (1), every second one (2), and so on. A negative step goes backwards.",
+    "kind": "int",
+    "label": "Step",
+    "maximum": 1000000000,
+    "minimum": -1000000000,
+    "name": "step",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "How many entries were kept.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e"
+     ]
+    },
+    "outputs": {
+     "list": [
+      "b",
+      "c",
+      "d"
+     ]
+    },
+    "params": {
+     "start": 1,
+     "step": 1,
+     "stop": 4,
+     "to_end": false
+    },
+    "title": "Entries 1 to 3",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    "outputs": {
+     "list": [
+      4,
+      5
+     ]
+    },
+    "params": {
+     "start": -2,
+     "step": 1,
+     "to_end": true
+    },
+    "title": "The last two entries",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    "outputs": {
+     "list": [
+      5,
+      3,
+      1
+     ]
+    },
+    "params": {
+     "start": -1,
+     "step": -2,
+     "to_end": true
+    },
+    "title": "Every second entry, backwards",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "Step cannot be zero.",
+    "facts": {},
+    "inputs": {
+     "list": [
+      1,
+      2,
+      3
+     ]
+    },
+    "outputs": {},
+    "params": {
+     "start": 0,
+     "step": 0,
+     "to_end": true
+    },
+    "title": "A step of zero",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SliceList",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "slice",
+    "sublist",
+    "range of items",
+    "first items",
+    "last items",
+    "crop list",
+    "every nth"
+   ],
+   "class": "List",
+   "description": "Keeps the entries from Start up to, but not including, Stop. Positions start at 0, and a negative one counts from the end, so Start -3 keeps the last three. Step 2 keeps every second entry. A negative step goes backwards: Start -1 with step -1 gives the whole list in reverse. Positions beyond the list are not an error; there is just less to keep. A connected stop input is used even when To the end is on.",
+   "icon": "slice",
+   "name": "Slice List",
+   "subclass": "Access",
+   "summary": "Take a run of entries from a list.",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "slice",
+    "sublist",
+    "select",
+    "range"
+   ],
+   "title": "Slice List",
+   "version": 1
+  },
+  "module": "weave.library.collections",
+  "native_kernel": "SliceList",
+  "ports": {
+   "inputs": [
+    {
+     "description": "List to take entries from. It is not changed.",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    },
+    {
+     "description": "Position of the first entry, in place of Start.",
+     "name": "start",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "Position to stop in front of, in place of Stop.",
+     "name": "stop",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "Distance between the entries, in place of Step.",
+     "name": "step",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "The kept entries, in the order they were taken.",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:410684ee26a49e07fe5e6fbd5cb91108b74290243f0bc4143da66c84d096af3f"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
     "default": 2,
     "description": "Number of list input ports (2 to 16).",
     "kind": "int",
