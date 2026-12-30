@@ -31,9 +31,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "kind": "dynamic"
    },
    {
@@ -51,9 +48,6 @@
     "role": "INTERNAL",
     "step": 0.5,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",
@@ -417,9 +411,6 @@
     "kind": "dynamic"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
@@ -601,9 +592,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "kind": "dynamic"
    },
    {
@@ -621,9 +609,6 @@
     "role": "INTERNAL",
     "step": 0.5,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",

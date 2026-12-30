@@ -124,9 +124,6 @@
     "suffix": ""
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "--",
     "description": "Last-run shape or error text shown on the node.",
@@ -383,9 +380,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "bool",
     "debounce_ms": 0,
     "default": true,
@@ -418,9 +412,6 @@
     },
     "step": 1.0,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",

@@ -142,9 +142,6 @@
     "suffix": ""
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
@@ -429,9 +426,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "kind": "heading",
     "text": "Axis 0"
    },
@@ -511,9 +505,6 @@
     "suffix": ""
    },
    {
-    "kind": "separator"
-   },
-   {
     "kind": "heading",
     "text": "Axis 1"
    },
@@ -591,9 +582,6 @@
     },
     "step": 1,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",
