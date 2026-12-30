@@ -5,6 +5,12 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Settings are kept on Windows
+
+- Weave remembers the theme, modern look, accent colour in panels, text size, grid and trace style, grid
+  snapping, auto-align, and the minimap's corner and pin. Started from the Windows desktop it kept none
+  of them, nor the recent files: it looked for its settings folder only where a Unix shell names it.
+
 ### Ranges with a step of 0, and arrays that are too large
 
 - A step of 0 in **Array Range 1D**, **2D**, **ND** or **Slice Array** is an error. The 1D, 2D and slice

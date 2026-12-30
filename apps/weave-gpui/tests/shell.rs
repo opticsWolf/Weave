@@ -2643,6 +2643,71 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Started from the desktop, a Windows program has no `HOME`: the settings
+/// were neither read nor kept there.
+#[test]
+fn the_settings_file_is_found_without_a_home_variable() {
+    use std::path::Path;
+    use weave_gpui::map::settings_path_from;
+    let var = |v: &str| Some(std::ffi::OsString::from(v));
+    let under = |base: &str| Some(Path::new(base).join("weave").join("gpui.json"));
+    let config = |base: &str| Path::new(base).join(".config").display().to_string();
+    assert_eq!(settings_path_from(None, None, var("profile")), under(&config("profile")));
+    assert_eq!(settings_path_from(None, var(""), var("profile")), under(&config("profile")));
+    assert_eq!(settings_path_from(None, var("home"), var("profile")), under(&config("home")));
+    assert_eq!(settings_path_from(var("config"), var("home"), var("profile")), under("config"));
+    assert_eq!(settings_path_from(None, None, None), None);
+}
+
+#[gpui_kit::test]
+fn the_next_window_looks_as_the_last_one_was_left(cx: &mut TestAppContext) {
+    use weave_gpui::map::MapCommand;
+    use weave_view::WireStyle;
+    use weave_view::grid::GridType;
+    use weave_view::minimap::{Corner, MapButton};
+    let dir = std::env::temp_dir().join(format!("weave-gpui-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = dir.join("gpui.json");
+
+    // Everything away from what a first window has, each by its own command.
+    let mut s = open(cx, Box::new(Local::native()));
+    let first = s.view.update(&mut s.vcx, |w, _| {
+        w.minimap_command(MapCommand::UseSettings(settings.clone()));
+        (w.canvas.grid_snap, w.canvas.snap, w.minimap.state.auto_hide)
+    });
+    for command in [
+        StyleCommand::Theme("cream_neo".into()),
+        StyleCommand::Grid(GridType::LinesAccent),
+        StyleCommand::Wires(WireStyle::Orthogonal),
+        StyleCommand::ModernLook,
+        StyleCommand::PanelAccent,
+        StyleCommand::FontScale(1.2),
+    ] {
+        assert!(menu_command(&mut s, MenuCommand::Style(command)));
+    }
+    s.view.update(&mut s.vcx, |w, _| {
+        w.minimap.state.corner = Corner::BottomLeft;
+        for button in [MapButton::Snap, MapButton::Align, MapButton::Pin] {
+            let command = w.minimap.button(button);
+            w.minimap_command(command);
+        }
+    });
+
+    let mut s = open(cx, Box::new(Local::native()));
+    s.view.update(&mut s.vcx, |w, _| {
+        w.minimap_command(MapCommand::UseSettings(settings.clone()));
+        assert_eq!(w.style.saved_theme.as_deref(), Some("cream_neo"));
+        assert_eq!(w.canvas.grid_type, GridType::LinesAccent);
+        assert_eq!(w.canvas.wire_style, WireStyle::Orthogonal);
+        assert!(w.style.modern_look && w.style.panel_accent);
+        assert_eq!(w.style.font_scale, 1.2);
+        assert_eq!(w.minimap.state.corner, Corner::BottomLeft);
+        let now = (w.canvas.grid_snap, w.canvas.snap, w.minimap.state.auto_hide);
+        assert_eq!(now, (!first.0, !first.1, !first.2), "snapping, aligning and the pin");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[gpui_kit::test]
 fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut TestAppContext) {
     use weave_gpui::dock::FIRST_INSPECTOR;

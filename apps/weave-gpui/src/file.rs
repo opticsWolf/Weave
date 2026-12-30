@@ -147,7 +147,7 @@ impl SessionFile {
 
 /// Write *text* to *path* through a file beside it, so a failed write
 /// leaves the old file whole.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".saving");
     let tmp = PathBuf::from(tmp);

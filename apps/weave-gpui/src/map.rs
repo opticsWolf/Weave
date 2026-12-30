@@ -14,6 +14,7 @@
 //! snap, align, reset, fit, save the settings) that the window runs on
 //! itself.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -49,9 +50,20 @@ const LABEL_INSET: f32 = 10.0;
 /// Where the window keeps its settings: `$XDG_CONFIG_HOME/weave/gpui.json`
 /// (or under `~/.config`).
 pub fn default_settings_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    use std::env::var_os;
+    settings_path_from(var_os("XDG_CONFIG_HOME"), var_os("HOME"), var_os("USERPROFILE"))
+}
+
+/// The settings file for these values of `XDG_CONFIG_HOME`, `HOME` and
+/// `USERPROFILE`. Windows sets only the last of them for a program started
+/// from the desktop.
+pub fn settings_path_from(
+    config: Option<OsString>,
+    home: Option<OsString>,
+    profile: Option<OsString>,
+) -> Option<PathBuf> {
+    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = set(config).or_else(|| set(home).or_else(|| set(profile)).map(|h| h.join(".config")))?;
     Some(base.join("weave").join("gpui.json"))
 }
 
@@ -160,7 +172,10 @@ impl Minimap {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&saved).unwrap_or_default());
+        let text = serde_json::to_string_pretty(&saved).unwrap_or_default();
+        if let Err(e) = crate::file::write_whole(path, &text) {
+            eprintln!("weave-gpui: settings {e}");
+        }
     }
 
     /// A press at canvas point *p* (*control*: Ctrl held, to move the map):
