@@ -124,6 +124,27 @@ pub enum Widget {
     },
 }
 
+impl Widget {
+    /// How tall this widget's row is; an extension's says so itself.
+    fn row_size(&self) -> RowSize {
+        match self {
+            Widget::Separator => RowSize::Separator,
+            Widget::Heading { .. } => RowSize::Heading,
+            Widget::Markdown
+            | Widget::Code { .. }
+            | Widget::Tree { .. }
+            | Widget::Table { .. }
+            | Widget::List { .. }
+            | Widget::PermissionTree { .. }
+            | Widget::Text { multiline: true, .. } => RowSize::Tall,
+            Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
+            Widget::Display { lines, .. } if *lines > 1 => RowSize::Lines(*lines),
+            Widget::Display { .. } | Widget::Bool { .. } => RowSize::Text,
+            _ => RowSize::Field,
+        }
+    }
+}
+
 /// How a [`Widget::Display`] shows its text (`DISPLAY_FORMATS`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisplayFormat {
@@ -376,18 +397,6 @@ impl Field {
     /// view is a tall box, as Qt's `MarkdownWidget` and `CodeWidget` are.
     pub fn row_size(&self) -> RowSize {
         match &self.widget {
-            Widget::Separator => RowSize::Separator,
-            Widget::Heading { .. } => RowSize::Heading,
-            Widget::Markdown
-            | Widget::Code { .. }
-            | Widget::Tree { .. }
-            | Widget::Table { .. }
-            | Widget::List { .. }
-            | Widget::PermissionTree { .. }
-            | Widget::Text { multiline: true, .. } => RowSize::Tall,
-            Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
-            Widget::Display { lines, .. } if *lines > 1 => RowSize::Lines(*lines),
-            Widget::Display { .. } | Widget::Bool { .. } => RowSize::Text,
             Widget::Opaque { .. } if is_extension_control_kind(&self.kind) => {
                 let tall = self.schema.as_ref().is_some_and(|s| {
                     s.get("tall").and_then(J::as_bool) == Some(true)
@@ -395,7 +404,7 @@ impl Field {
                 });
                 if tall { RowSize::Tall } else { RowSize::Field }
             }
-            _ => RowSize::Field,
+            widget => widget.row_size(),
         }
     }
 
