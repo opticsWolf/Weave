@@ -415,6 +415,9 @@ fn placed(
     }
 }
 
+/// How wide a section's chevron is when it points down.
+const CHEVRON: f32 = 8.0;
+
 /// A section's title with the chevron that opens it, as Lace's group boxes
 /// have.
 fn section_head(
@@ -432,15 +435,24 @@ fn section_head(
     let ink = if s.hovered || s.pressed || s.has_focus() { c.inks.text } else { c.inks.muted };
     let ring = if s.has_focus() { c.inks.accent } else { gpui_kit::transparent_black() };
     let dir = if open { glyph::Dir::Down } else { glyph::Dir::Right };
-    let (k, box_k) = (c.k, px(14.0 * c.k));
+    let k = c.k;
     let toggle = c.set_state(&paint.ctx.emit, bind, json!(!open));
-    let chevron =
-        canvas(|_, _, _| (), move |b, (), window, _| glyph::paint_chevron_at(window, b, dir, ink, 0.0, k));
+    // Its left edge stands where the captions of the other rows start, open
+    // or closed. The glyph is centred in its box and half as wide as high
+    // when it points right; the ring's border takes one pixel.
+    let inset = if open { 0.0 } else { CHEVRON / 4.0 };
+    let chevron = canvas(
+        |_, _, _| (),
+        move |mut b, (), window, _| {
+            b.origin.x -= px(inset * k + 1.0);
+            glyph::paint_chevron_at(window, b, dir, ink, CHEVRON, k);
+        },
+    );
     let head = div()
         .id(element)
         .flex()
         .items_center()
-        .gap(px(4.0 * k))
+        .gap(px(6.0 * k))
         .h(px(TITLE as f32 * k))
         .w_full()
         .min_w_0()
@@ -449,7 +461,7 @@ fn section_head(
         .border_color(ring)
         .cursor_pointer()
         .debug_selector(sel(id))
-        .child(chevron.flex_none().size(box_k))
+        .child(chevron.flex_none().w(px(CHEVRON * k)).h(px(14.0 * k)))
         .child(div().flex_initial().min_w_0().truncate().child(SharedString::from(text)))
         .child(div().flex_1().min_w_0().child(form_line(c.inks.text)));
     ix.bind(head, false).on_click(move |_, _, cx| toggle(cx)).into_any_element()

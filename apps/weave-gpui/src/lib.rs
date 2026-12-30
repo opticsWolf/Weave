@@ -150,7 +150,7 @@ pub const HEADER: f64 = 32.0;
 /// row (Qt's `MarkdownWidget` is at least 150 high), the gap above the first
 /// field and the room below the last. The gaps are small, as the rows have
 /// room of their own above and below.
-pub use weave_view::geometry::{FIELD_ROW, HEADING_ROW, TEXT_LINE, TEXT_ROW};
+pub use weave_view::geometry::{FIELD_ROW, HEADING_ROW, NUMBER_ROW, TEXT_LINE, TEXT_ROW};
 pub const SEPARATOR_ROW: f64 = 10.0;
 pub const TALL_ROW: f64 = 156.0;
 pub const FORM_TOP: f64 = 6.0;

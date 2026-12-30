@@ -9,7 +9,8 @@ Nobody declares these. They hold for the standard nodes and for plugins alike.
 
 | Row | Height at 100 % | Holds |
 |---|---|---|
-| Field | 34 | a control with a box: drop-down, number, text, path, button |
+| Field | 34 | a control with a box: drop-down, text, path, button |
+| Number | 33 | a number with its arrows; its pale box makes the same gap look wider |
 | Text | 22 | a check box, or a line of read-only text |
 | Heading | 30 | a title followed by a line, with more room above than below |
 | Separator | 10 | a line, 4 to 5 free above and below it |

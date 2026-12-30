@@ -130,6 +130,7 @@ impl Widget {
         match self {
             Widget::Separator => RowSize::Separator,
             Widget::Heading { .. } => RowSize::Heading,
+            Widget::Float { .. } | Widget::Int { .. } => RowSize::Number,
             Widget::Markdown
             | Widget::Code { .. }
             | Widget::Tree { .. }
