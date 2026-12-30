@@ -176,9 +176,6 @@
     "suffix": ""
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Idle",
     "description": "Last-run bin count or error text shown on the node.",
@@ -468,9 +465,6 @@
    },
    {
     "kind": "dynamic"
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",

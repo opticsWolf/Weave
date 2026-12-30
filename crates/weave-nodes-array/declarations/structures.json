@@ -574,7 +574,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -687,7 +688,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -765,7 +767,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "float",
@@ -898,7 +901,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -976,7 +980,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "float",
@@ -1054,7 +1059,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 2"
      },
      {
       "datatype": "float",
@@ -1132,7 +1138,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 3"
      },
      {
       "datatype": "float",
@@ -1210,7 +1217,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 4"
      },
      {
       "datatype": "float",
@@ -1288,7 +1296,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 5"
      },
      {
       "datatype": "float",
@@ -1366,7 +1375,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 6"
      },
      {
       "datatype": "float",
@@ -1444,7 +1454,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 7"
      },
      {
       "datatype": "float",
@@ -1697,7 +1708,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -1775,7 +1787,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "float",
@@ -1853,7 +1866,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 2"
      },
      {
       "datatype": "float",
@@ -1931,7 +1945,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 3"
      },
      {
       "datatype": "float",
@@ -2009,7 +2024,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 4"
      },
      {
       "datatype": "float",
@@ -2087,7 +2103,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 5"
      },
      {
       "datatype": "float",
@@ -2165,7 +2182,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 6"
      },
      {
       "datatype": "float",
@@ -2243,7 +2261,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 7"
      },
      {
       "datatype": "float",
@@ -2496,7 +2515,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -2609,7 +2629,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "float",
@@ -2760,7 +2781,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "string",
@@ -2901,7 +2923,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "string",
@@ -3013,7 +3036,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "string",
@@ -3159,7 +3183,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "string",
@@ -3271,7 +3296,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "string",
@@ -3383,7 +3409,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 2"
      },
      {
       "datatype": "string",
@@ -3547,7 +3574,8 @@
    "structure": {
     "controls": [
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 0"
      },
      {
       "datatype": "string",
@@ -3659,7 +3687,8 @@
       "suffix": ""
      },
      {
-      "kind": "separator"
+      "kind": "heading",
+      "text": "Dimension 1"
      },
      {
       "datatype": "string",

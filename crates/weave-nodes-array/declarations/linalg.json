@@ -84,9 +84,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Idle",
     "description": "Last-run shape or error text shown on the node.",

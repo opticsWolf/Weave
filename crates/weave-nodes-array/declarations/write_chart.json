@@ -51,6 +51,9 @@
     "step": 20
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "string",
     "debounce_ms": 0,
     "default": "light",

@@ -70,9 +70,6 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
-   },
-   {
     "datatype": "string",
     "default": "Idle",
     "description": "Last-run shape or status text shown on the node.",
@@ -347,9 +344,6 @@
     ],
     "persisted": true,
     "role": "INTERNAL"
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",

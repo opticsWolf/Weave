@@ -163,7 +163,7 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                     port(&num, "int"),
                 ]);
                 controls.extend([
-                    json!({"kind": "separator"}),
+                    json!({"kind": "heading", "text": format!("Dimension {d}")}),
                     float_control(&start, 0.0, -1e9, 1e9, None),
                     float_control(&stop, 10.0, -1e9, 1e9, None),
                     step_control(&step, Some(("gen_mode", "arange"))),
@@ -184,7 +184,7 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                 let when = Some((mode.as_str(), "index"));
                 let slice = Some((mode.as_str(), "slice"));
                 controls.extend([
-                    json!({"kind": "separator"}),
+                    json!({"kind": "heading", "text": format!("Dimension {d}")}),
                     json!({
                         "datatype": "string", "debounce_ms": 0, "default": SLICE_MODES[0].0, "description": "",
                         "kind": "choice", "label": format!("Dim {d} Mode"), "name": mode,

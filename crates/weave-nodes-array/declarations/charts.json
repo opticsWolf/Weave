@@ -149,6 +149,9 @@
          "field": "series_count"
         },
         {
+         "separator": {}
+        },
+        {
          "field": "title"
         },
         {
@@ -158,10 +161,16 @@
          "field": "y_label"
         },
         {
+         "separator": {}
+        },
+        {
          "field": "x_scale"
         },
         {
          "field": "y_scale"
+        },
+        {
+         "separator": {}
         },
         {
          "field": "series_names"
@@ -547,6 +556,9 @@
          "field": "y_label"
         },
         {
+         "separator": {}
+        },
+        {
          "field": "x_scale"
         },
         {
@@ -885,6 +897,9 @@
         },
         {
          "field": "y_scale"
+        },
+        {
+         "separator": {}
         },
         {
          "field": "series_names"
@@ -1249,6 +1264,9 @@
         },
         {
          "field": "y_label"
+        },
+        {
+         "separator": {}
         },
         {
          "field": "bin_mode"

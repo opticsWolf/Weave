@@ -216,6 +216,9 @@
     "suffix": ""
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "float",
     "debounce_ms": 0,
     "decimals": 4,
@@ -382,9 +385,6 @@
     },
     "step": 1.0,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",
@@ -1136,6 +1136,9 @@
     "suffix": ""
    },
    {
+    "kind": "separator"
+   },
+   {
     "datatype": "float",
     "debounce_ms": 0,
     "decimals": 4,
@@ -1302,9 +1305,6 @@
     },
     "step": 1.0,
     "suffix": ""
-   },
-   {
-    "kind": "separator"
    },
    {
     "datatype": "string",
