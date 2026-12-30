@@ -168,6 +168,12 @@ def guide_notes(report: dict, guide_methods: int, guide_coupled: int) -> list[st
     return notes
 
 
+# What is above the guide now, kept for a later clean-up. Change it with the count.
+KNOWN = (
+    "Known: `canvas_focused` in lib.rs (26 December 2026) is the one that took the count to 76. "
+    "Left for a later clean-up; it needs only the canvas's focus, not the whole window."
+)
+
 HINT = """\
 Nothing is blocked: this is a reminder to look and decide what to do next.
   1. Keep it, if the feature really works on the whole window, and raise the
@@ -182,7 +188,7 @@ def follow_up(report: dict, notes: list[str]) -> str:
     coupled = {n: c["method"] + c["param"] + c["carrier"] for n, c in report["counts"].items()}
     most = sorted((n for n in coupled if coupled[n]), key=lambda n: (-coupled[n], n))[:5]
     where = ", ".join(f"{name} {coupled[name]}" for name in most)
-    return "\n".join([*notes, f"Most are in: {where}.", HINT])
+    return "\n".join([*notes, f"Most are in: {where}.", KNOWN, HINT])
 
 
 def print_warning(text: str) -> None:

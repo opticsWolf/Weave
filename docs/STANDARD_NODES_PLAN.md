@@ -201,7 +201,7 @@ Kinds have no `Node` suffix. A class is what you look for; a group is what you d
 | AdvancedTextLoaderNode | TextFileReader | Text File Reader | File / Text |
 | AdvancedTextSaverNode | TextFileWriter | Text File Writer | File / Text |
 | FileKeywordSearchNode | FindInFiles | Find in Files | Search / Files |
-| GenericDisplayNode | GenericDisplay | Generic Display | Display / Value |
+| GenericDisplayNode | GenericDisplay | Value Display | Display / Value |
 | TypeAdapterNode | DetectType | Detect Type | Utility / Type |
 | WasmFunctionNode | WasmFunction | WASM Function | Utility / WASM |
 | CountdownTimerNode | CountdownTimer | Countdown Timer | Demo / Utility |

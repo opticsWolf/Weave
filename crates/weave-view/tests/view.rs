@@ -263,7 +263,7 @@ fn a_multiline_text_row_is_a_tall_box_and_a_one_line_row_is_not() {
     assert_eq!((notes.row_size(), &notes.value), (RowSize::Tall, &json!("a\nb")));
     let t = form.get("t").unwrap();
     assert_eq!(t.widget, Widget::Text { placeholder: String::new(), multiline: false });
-    assert_eq!(t.row_size(), RowSize::Field);
+    assert_eq!(t.row_size(), RowSize::Typed);
     assert_eq!(form.edit("notes", json!("x\ny\nz")), Some(json!("x\ny\nz")));
     let record = form.render_json();
     assert_eq!((&record[0]["multiline"], &record[0]["value"]), (&json!(true), &json!("x\ny\nz")));

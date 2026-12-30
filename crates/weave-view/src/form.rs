@@ -130,7 +130,6 @@ impl Widget {
         match self {
             Widget::Separator => RowSize::Separator,
             Widget::Heading { .. } => RowSize::Heading,
-            Widget::Float { .. } | Widget::Int { .. } => RowSize::Number,
             Widget::Markdown
             | Widget::Code { .. }
             | Widget::Tree { .. }
@@ -141,6 +140,9 @@ impl Widget {
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             Widget::Display { lines, .. } if *lines > 1 => RowSize::Lines(*lines),
             Widget::Display { .. } | Widget::Bool { .. } => RowSize::Text,
+            Widget::Float { .. } | Widget::Int { .. } | Widget::Text { .. } | Widget::Path { .. } => {
+                RowSize::Typed
+            }
             _ => RowSize::Field,
         }
     }

@@ -860,7 +860,7 @@ skipping `#[cfg(test)]`).
 
 #### WL156 — User-facing text uses a type identifier instead of its display name
 - **Severity:** Warning
-- **Trigger:** User-facing declaration texts (`meta.name`, `meta.summary`, `meta.description`, port descriptions, control texts, option labels/docs, example titles) mention `DataFrame`, `Generic` (except `"Generic Display"`), `ndarray`, or `int` outside backtick code spans
+- **Trigger:** User-facing declaration texts (`meta.name`, `meta.summary`, `meta.description`, port descriptions, control texts, option labels/docs, example titles) mention `DataFrame`, `Generic`, `ndarray`, or `int` outside backtick code spans
 - **Fix:** Use `Table`, `Any`, `Array`, or `Integer` in prose, or wrap the identifier in backticks
 - **Why:** Keeps user-facing wording aligned with the type names people see in the window
 - **Requires:** `--classes <file>`. Off for plugins

@@ -152,11 +152,6 @@ fn find_type_id_in_prose(text: &str) -> Option<(&'static str, &'static str, Stri
             let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_ident_char);
             let after_ok = end == lower.len() || !lower[end..].chars().next().is_some_and(is_ident_char);
             if before_ok && after_ok {
-                // "Generic Display" is the agreed display name of GenericDisplay.
-                if needle == "generic" && lower[end..].starts_with(" display") {
-                    from = end;
-                    continue;
-                }
                 let matched = cleaned[abs..end].to_string();
                 return Some((needle, display_name, matched));
             }
@@ -581,9 +576,9 @@ mod tests {
         assert!(found[0].message.contains("Table"), "{found:?}");
         assert!(found[1].message.contains("Any"), "{found:?}");
 
-        // Backtick code formatting, friendly names, prose "float", and "Generic Display" are fine.
+        // Backtick code formatting, friendly names and prose "float" are fine.
         let mut good = base_decl(None);
-        good.meta.name = Some("Generic Display".into());
+        good.meta.name = Some("Value Display".into());
         good.meta.description = Some(
             "Reads a Table (port type `DataFrame`) and returns an Array (`ndarray`), Integer (`int`), or float."
                 .into(),

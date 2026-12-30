@@ -52,12 +52,13 @@
     "viewer",
     "inspect",
     "show value",
+    "generic display",
     "output"
    ],
    "class": "Display",
    "description": "Shows an incoming value in a display control, formatting numbers, text, lists, and maps for inspection.",
    "icon": "device-desktop-analytics",
-   "name": "Generic Display",
+   "name": "Value Display",
    "subclass": "Value",
    "summary": "Display any value with type-aware formatting.",
    "supersedes": [],
@@ -69,7 +70,7 @@
     "smart",
     "threaded"
    ],
-   "title": "Generic Display",
+   "title": "Value Display",
    "version": null
   },
   "module": "weave.library.generic_display",

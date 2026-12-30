@@ -4993,7 +4993,7 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
 }
 
 /// A node whose two-line status goes from one line to two keeps its height,
-/// and its number row and separator are 33 and 10 high at zoom 1.
+/// and its number row and separator are 32 and 10 high at zoom 1.
 #[gpui_kit::test]
 fn a_two_line_status_keeps_its_height_when_its_text_wraps_one_line_to_two(cx: &mut TestAppContext) {
     use std::sync::Arc;
@@ -5048,7 +5048,7 @@ fn a_two_line_status_keeps_its_height_when_its_text_wraps_one_line_to_two(cx: &m
     let field = bounds(&mut s, format!("node-field:{uid}:n"));
     let separator = bounds(&mut s, format!("node-field:{uid}:status-line"));
     let status = bounds(&mut s, format!("node-field:{uid}:status"));
-    assert!((f32::from(field.size.height) - 33.0).abs() < 0.5, "number row: {field:?}");
+    assert!((f32::from(field.size.height) - 32.0).abs() < 0.5, "number row: {field:?}");
     assert!((f32::from(separator.size.height) - 10.0).abs() < 0.5, "separator row: {separator:?}");
     assert!(
         (f32::from(status.size.height) - (weave_gpui::TEXT_ROW as f32 + weave_gpui::TEXT_LINE as f32)).abs()

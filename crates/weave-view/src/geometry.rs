@@ -63,9 +63,9 @@ pub const GROUP_MARGIN: f64 = 12.0;
 /// A field row of a node: a control, 24 high, and the room round it, so two
 /// controls are 10 apart. The other rows are measured beside it.
 pub const FIELD_ROW: f64 = 34.0;
-/// A row with a number: its pale box makes the same gap look wider than
-/// between two drop-downs, so it is a little less high.
-pub const NUMBER_ROW: f64 = 33.0;
+/// A row one types in (a number, a line of text, a path): its pale box makes
+/// the same gap look wider than between two drop-downs, so it is less high.
+pub const TYPED_ROW: f64 = 32.0;
 /// A row of text alone (a status, a check box): a line has room of its own,
 /// so it needs less round it to look as far from its neighbours.
 pub const TEXT_ROW: f64 = 22.0;
@@ -553,8 +553,9 @@ pub struct Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowSize {
     Field,
-    /// A number: [`NUMBER_ROW`], in the scale of [`Metrics::field_row`].
-    Number,
+    /// A number, a line of text or a path: [`TYPED_ROW`], in the scale of
+    /// [`Metrics::field_row`].
+    Typed,
     /// A line of text without a control's box: [`Metrics::text_row`].
     Text,
     /// A heading: bold text followed by a line; [`Metrics::heading_row`].
@@ -572,7 +573,7 @@ impl Metrics {
     pub fn row_height(&self, size: RowSize) -> f64 {
         match size {
             RowSize::Field => self.field_row,
-            RowSize::Number => self.field_row * NUMBER_ROW / FIELD_ROW,
+            RowSize::Typed => self.field_row * TYPED_ROW / FIELD_ROW,
             RowSize::Text => self.text_row,
             RowSize::Heading => self.heading_row,
             RowSize::Lines(n) => self.text_row + self.text_line * f64::from(n.saturating_sub(1)),

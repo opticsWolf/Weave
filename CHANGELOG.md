@@ -14,7 +14,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   one repeated number.
 - Array Range ND counts down with a negative step, as the 1D and 2D nodes do.
 - The nodes that make arrays stop at 100,000,000 elements with an error, as the list ranges do.
-- The Step fields show four decimals and go no lower than 0.0001. Frequency fields no longer reach 0.
+- The Step fields show four decimals and take negative numbers, to count down. Those of **Integer
+  Range** and **Float Range** do too. Frequency fields no longer reach 0.
 
 ### Charts as files, transposed tables, and tidier nodes
 
@@ -28,8 +29,9 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - **Get Item** has a **Key** drop-down that lists the dictionary's keys, the table's columns, or the
   list's positions. A connected `key` input still takes its place.
 - Scrolling in a list, table, tree or text box in a node no longer zooms the canvas.
-- Rows in nodes are evenly spaced: lines of text and check boxes take less room than fields, and the
-  empty strip above the first field is gone.
+- Rows in nodes are evenly spaced: lines of text and check boxes take less room than drop-downs, rows
+  one types in a little less, and the empty strip above the first field is gone.
+- **Generic Display** is called **Value Display**. Saved graphs open as before.
 - Every node has a line above its status, in the node and in its panels. A separator that would stand
   first, last or beside another one is not drawn.
 - Longer forms are grouped with separators and headings, and a heading is a title followed by a line.

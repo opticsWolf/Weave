@@ -109,10 +109,9 @@ fn float_control(name: &str, default: f64, min: f64, max: f64, when: Option<(&st
     c
 }
 
-/// The control for a range's step. Its lowest value is one it can show, so it
-/// never reads 0.
+/// The control for a range's step; a negative one counts down.
 fn step_control(name: &str, when: Option<(&str, &str)>) -> Json {
-    let mut c = float_control(name, 1.0, 0.0001, 1e9, when);
+    let mut c = float_control(name, 1.0, -1e9, 1e9, when);
     c["decimals"] = json!(4);
     c["step"] = json!(0.1);
     c

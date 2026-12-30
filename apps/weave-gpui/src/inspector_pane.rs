@@ -2902,7 +2902,7 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
             RowSize::Lines(n) => TEXT_ROW as f32 + TEXT_LINE as f32 * n.saturating_sub(1) as f32,
             RowSize::Separator => SEPARATOR_ROW as f32,
             RowSize::Field => FIELD_ROW as f32,
-            RowSize::Number => NUMBER_ROW as f32,
+            RowSize::Typed => TYPED_ROW as f32,
         },
     };
     let row_h = px((base_h * fs + if row_sz == RowSize::Tall { extra } else { 0.0 }) * z);

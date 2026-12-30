@@ -40,7 +40,7 @@
     "kind": "int",
     "label": "Step",
     "maximum": 999999,
-    "minimum": 1,
+    "minimum": -999999,
     "name": "step",
     "persisted": true,
     "role": "BIDIRECTIONAL",
@@ -49,6 +49,24 @@
    }
   ],
   "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      3,
+      2,
+      1
+     ]
+    },
+    "params": {
+     "start": 3,
+     "step": -1,
+     "stop": 0
+    },
+    "title": "Count down from 3 to 1",
+    "tolerance": 1e-09
+   },
    {
     "facts": {},
     "inputs": {},
@@ -98,7 +116,7 @@
     "generator"
    ],
    "class": "List",
-   "description": "Builds a range(start, stop, step) list; stop is exclusive and step is positive.",
+   "description": "Builds a range(start, stop, step) list; stop is exclusive, and a negative step counts down.",
    "icon": "list-numbers",
    "name": "Integer Range",
    "subclass": "Create",
@@ -133,7 +151,7 @@
      "type": "int"
     },
     {
-     "description": "Positive step between integers; falls back to the step control.",
+     "description": "Step between integers, negative to count down; falls back to the step control.",
      "fallback": "control:step",
      "name": "step",
      "required": false,
@@ -203,7 +221,7 @@
     "kind": "float",
     "label": "Step",
     "maximum": 1000000000.0,
-    "minimum": 0.001,
+    "minimum": -1000000000.0,
     "name": "step",
     "persisted": true,
     "role": "BIDIRECTIONAL",
@@ -212,6 +230,23 @@
    }
   ],
   "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      1.0,
+      0.5
+     ]
+    },
+    "params": {
+     "start": 1.0,
+     "step": -0.5,
+     "stop": 0.0
+    },
+    "title": "Count down in half steps",
+    "tolerance": 1e-09
+   },
    {
     "facts": {},
     "inputs": {},
@@ -262,7 +297,7 @@
     "generator"
    ],
    "class": "List",
-   "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive and step is positive.",
+   "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive, and a negative step counts down.",
    "icon": "list-numbers",
    "name": "Float Range",
    "subclass": "Create",
@@ -296,7 +331,7 @@
      "type": "float"
     },
     {
-     "description": "Positive increment; falls back to the step control.",
+     "description": "Increment, negative to count down; falls back to the step control.",
      "fallback": "control:step",
      "name": "step",
      "required": false,
