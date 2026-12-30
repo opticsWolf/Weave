@@ -45,16 +45,20 @@ fn floats_as(dtype: DType, shape: Vec<usize>, v: Vec<f64>) -> Nd {
 /// for.
 const MAX_ELEMENTS: usize = 100_000_000;
 
+/// *n* itself, or an error when an array of that many elements is too large.
+pub(crate) fn check_elements(n: usize) -> Result<usize, String> {
+    if n <= MAX_ELEMENTS {
+        return Ok(n);
+    }
+    Err("The array would have more than 100,000,000 elements. Make it smaller.".into())
+}
+
 /// How many elements an array of *shape* has, up to [`MAX_ELEMENTS`].
 fn elements(shape: &[usize]) -> Result<usize, String> {
     if shape.contains(&0) {
         return Ok(0);
     }
-    shape
-        .iter()
-        .try_fold(1usize, |n, d| n.checked_mul(*d))
-        .filter(|n| *n <= MAX_ELEMENTS)
-        .ok_or_else(|| "The array would have more than 100,000,000 elements. Make it smaller.".to_string())
+    check_elements(shape.iter().fold(1usize, |n, d| n.saturating_mul(*d)))
 }
 
 fn random_uniform(n: usize, low: f64, high: f64) -> Vec<f64> {

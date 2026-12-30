@@ -1083,6 +1083,21 @@
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
    "declaration_signature": "sha256:9b51d649bd0b5b8d79c5cf64234e035962411609f9eb7b6254043f5c65c58337"
+  },
+  "JoinArrays": {
+   "suite": "weave_nodes_array::arrange",
+   "state_api": 2,
+   "declaration_signature": "sha256:e5a4009e68ed9a315739d5b0e2051efcdaef1437fce976d1dc2fbb103e644214"
+  },
+  "SliceList": {
+   "suite": "weave.library.collections",
+   "state_api": 2,
+   "declaration_signature": "sha256:410684ee26a49e07fe5e6fbd5cb91108b74290243f0bc4143da66c84d096af3f"
+  },
+  "SplitArray": {
+   "suite": "weave_nodes_array::arrange",
+   "state_api": 2,
+   "declaration_signature": "sha256:03bed04141ceb8fbfb129075f6c0aa85a9c2f254f7d45936006a1bdff2a0337a"
   }
  },
  "version": 2,

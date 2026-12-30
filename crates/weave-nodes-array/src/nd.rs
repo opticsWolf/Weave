@@ -548,6 +548,17 @@ pub fn extend(dst: &mut Data, src: Data) {
     }
 }
 
+/// The elements *at* of *src* appended to *dst* (the same family).
+pub fn append_range(dst: &mut Data, src: &Data, at: std::ops::Range<usize>) {
+    match (dst, src) {
+        (Data::Bool(a), Data::Bool(b)) => a.extend_from_slice(&b[at]),
+        (Data::Int(a), Data::Int(b)) => a.extend_from_slice(&b[at]),
+        (Data::Float(a), Data::Float(b)) => a.extend_from_slice(&b[at]),
+        (Data::Complex(a), Data::Complex(b)) => a.extend_from_slice(&b[at]),
+        _ => panic!("append_range: the families differ"),
+    }
+}
+
 fn flatten(v: &Value, out: &mut Vec<Nd>) -> Result<(), String> {
     match v {
         Value::List(items) => {
@@ -690,8 +701,7 @@ pub fn concatenate(parts: &[Nd], axis: usize) -> Nd {
     for o in 0..outer {
         for p in &cast {
             let chunk: usize = p.shape[axis..].iter().product();
-            let idx: Vec<usize> = (o * chunk..(o + 1) * chunk).collect();
-            extend(&mut data, p.take(&idx, Vec::new()).data);
+            append_range(&mut data, &p.data, o * chunk..(o + 1) * chunk);
         }
     }
     Nd { dtype, shape, data }

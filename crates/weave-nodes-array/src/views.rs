@@ -69,6 +69,8 @@ pub fn facts(kind: &str, values: &ValueMap) -> Json {
             };
             json!({ "shape": shape })
         }
+        "SplitArray" => crate::arrange::split_facts(values),
+        "JoinArrays" => crate::arrange::join_facts(values),
         k if AXIS.iter().any(|a| a.0 == k) => json!({"ndim": ndim_fact(get(values, "A"))}),
         other => panic!("{other} is not a dynamic weave-nodes-array class"),
     }
@@ -199,6 +201,8 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
             }
             json!({"inputs": [], "outputs": [], "controls": controls})
         }
+        "SplitArray" => crate::arrange::split_structure(facts),
+        "JoinArrays" => crate::arrange::join_structure(facts),
         k => {
             let (_, label, flat, when) = *AXIS
                 .iter()
