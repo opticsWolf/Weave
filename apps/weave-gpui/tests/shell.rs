@@ -414,7 +414,7 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
     // Another node lays the graph out again, with the new row.
     add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
     let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
-    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "a tall row on the node");
+    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::TYPED_ROW, "a tall row on the node");
     let view = format!("node-field:{m}:op:markdown:view");
     assert!(s.vcx.debug_bounds(leak(view.clone())).is_some(), "rendered on the node");
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_none());
@@ -541,7 +541,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     });
     add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
     let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
-    assert_eq!(after - before, 2.0 * weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "two tall rows");
+    assert_eq!(after - before, 2.0 * weave_gpui::TALL_ROW - weave_gpui::TYPED_ROW, "two tall rows");
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:code"))).is_some(), "the editor on the node");
     assert!(
         s.vcx.debug_bounds(leak(format!("node-field:{m}:changes:code"))).is_some(),
@@ -579,7 +579,7 @@ fn a_multiline_text_field_takes_several_lines_and_commits_on_leaving(cx: &mut Te
     let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
     redeclare_op(&mut s, &m, json!({"kind": "text", "multiline": true, "placeholder": "one per line"}), None);
     let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
-    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "a tall row");
+    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::TYPED_ROW, "a tall row");
     let input = format!("node-field:{m}:op:input");
     assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "the box on the node");
     // Enter starts a new line rather than committing.
