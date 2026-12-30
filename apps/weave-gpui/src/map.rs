@@ -173,7 +173,7 @@ impl Minimap {
             let _ = std::fs::create_dir_all(dir);
         }
         let text = serde_json::to_string_pretty(&saved).unwrap_or_default();
-        if let Err(e) = crate::file::write_whole(path, &text) {
+        if let Err(e) = crate::disk::write_whole(path, &text) {
             eprintln!("weave-gpui: settings {e}");
         }
     }

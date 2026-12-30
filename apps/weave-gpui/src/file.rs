@@ -22,6 +22,7 @@ use lace_widgets::controls::TitleBar;
 use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use serde_json::{Value as J, json};
 
+use crate::disk::write_whole;
 use crate::{DockHost, KEY_CONTEXT, WeaveWindow, report};
 
 /// How many files Recent Files keeps.
@@ -143,19 +144,6 @@ impl SessionFile {
             self.title = title;
         }
     }
-}
-
-/// Write *text* to *path* through a file beside it, so a failed write
-/// leaves the old file whole.
-pub(crate) fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".saving");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })
 }
 
 /// Say *why* the session could not be read, written or opened in the status

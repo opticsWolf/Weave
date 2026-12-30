@@ -87,6 +87,7 @@ pub mod canvas_pane;
 pub mod chart;
 pub use weave_chart::view as chart_view;
 mod column_picker;
+mod disk;
 pub mod dock;
 pub mod edit_buffer;
 pub mod file;
