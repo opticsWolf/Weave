@@ -203,6 +203,7 @@
     "description": "Summary of detected settings, table size, and warnings.",
     "kind": "display",
     "label": "Status",
+    "lines": 2,
     "muted": true,
     "name": "status",
     "persisted": false,

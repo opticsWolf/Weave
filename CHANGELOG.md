@@ -28,8 +28,14 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - **Get Item** has a **Key** drop-down that lists the dictionary's keys, the table's columns, or the
   list's positions. A connected `key` input still takes its place.
 - Scrolling in a list, table, tree or text box in a node no longer zooms the canvas.
-- Rows in nodes are evenly spaced: fields are closer together, lines of text and check boxes take less
-  room, and the empty strip above the first field is gone. Nodes are shorter for it.
+- Rows in nodes are evenly spaced: lines of text and check boxes take less room than fields, and the
+  empty strip above the first field is gone.
+- Every node has a line above its status, in the node and in its panels. A separator that would stand
+  first, last or beside another one is not drawn.
+- Longer forms are grouped with separators and headings, and a heading is a title followed by a line.
+  Numbered rows, such as the rules of **Filter Rows**, have a heading each ("Rule 1").
+- A status can have up to four lines (`lines` on a plain `display`), and the node keeps room for them.
+  Array nodes show the shape and the dtype on a line each again. `docs/NODE_LAYOUT.md` has the rules.
 - The glow of a computing node is again one soft comet that breathes as it goes round, as in the
   PySide version.
 - The arrow buttons of a list in a node grow and shrink with the canvas zoom.

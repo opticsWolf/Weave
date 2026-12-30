@@ -2244,7 +2244,9 @@ impl InspectorPanel {
                     Widget::Display { format: DisplayFormat::Plain, lines, .. } => *lines,
                     _ => 1,
                 };
-                let min_h = panel_line_height(paint.cx) * lines as f32;
+                // The lines and the room `panel_line` leaves round them.
+                let control = paint.cx.global::<lace_widgets::LaceStyle>().control_height;
+                let min_h = control + panel_line_height(paint.cx) * (lines - 1) as f32;
                 row.items_start().child(
                     panel_line(paint.cx)
                         .flex_1()
@@ -2995,25 +2997,13 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                 (None, true) => text.to_string(),
                 (None, false) => String::new(),
             };
-            let styled = if lines > 1 { row.items_start() } else { row };
-            let content: AnyElement = if lines > 1 {
-                let line_h = TEXT_LINE as f32 * z * fs;
-                let row_h = TEXT_ROW as f32 * z * fs;
-                let mut column = div().flex_1().min_w_0().flex().flex_col();
-                for (i, line) in shown.into_iter().enumerate() {
-                    let h = if i == 0 { row_h } else { line_h };
-                    column = column.child(
-                        div()
-                            .h(px(h))
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .child(div().min_w_0().truncate().child(SharedString::from(line))),
-                    );
-                }
-                column.into_any_element()
+            // Several lines are equally far apart, the first as far from the
+            // row's top as the last from its bottom.
+            let styled = if lines > 1 {
+                let room = (TEXT_ROW - TEXT_LINE) as f32 / 2.0;
+                row.items_start().pt(px(room * fs * z)).line_height(px(TEXT_LINE as f32 * fs * z))
             } else {
-                SharedString::from(shown.into_iter().next().unwrap_or_default()).into_any_element()
+                row
             };
             with_caption(styled, f, column, &id)
                 .child(
@@ -3021,10 +3011,11 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                         .id(SharedString::from(format!("{id}:value")))
                         .flex_1()
                         .min_w_0()
-                        .when(lines <= 1, |d| d.truncate())
                         .text_color(muted)
                         .hint(tip)
-                        .child(content),
+                        .children(
+                            shown.into_iter().map(|line| div().truncate().child(SharedString::from(line))),
+                        ),
                 )
                 .into_any_element()
         }

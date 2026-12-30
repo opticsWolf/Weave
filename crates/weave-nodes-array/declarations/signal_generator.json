@@ -1312,6 +1312,7 @@
     "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": "Status",
+    "lines": 2,
     "muted": true,
     "name": "status",
     "persisted": false,
