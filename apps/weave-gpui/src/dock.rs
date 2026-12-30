@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::Icon;
 use gpui_kit::component::dock::{
     BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel,
     PanelControl, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle,
@@ -28,6 +29,7 @@ use gpui_kit::{
     AnyElement, App, Context, Corners, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
     Subscription, WeakEntity, Window, div, px,
 };
+use lace_gpui::dock_icons::{set_tab_icon, tab_icon, tab_label};
 use lace_gpui::geometry::{
     DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength,
 };
@@ -37,7 +39,7 @@ use serde_json::{Value as J, json};
 use weave_view::panels::{LayoutDraft, PanelKind, Panels};
 
 use super::*;
-use crate::canvas_pane::{on_group_title, title_at};
+use crate::canvas_pane::{group_svg, node_svg, on_group_title, title_at};
 use crate::map::MapView;
 use crate::{INSPECTOR, WeaveWindow, sel};
 
@@ -126,11 +128,20 @@ pub struct NodePanel {
     weave: WeakEntity<WeaveWindow>,
     pub key: String,
     pub title: SharedString,
+    /// The icon on its tab, as an SVG: its node's, or an inspector's eye.
+    icon: Option<Rc<[u8]>>,
     /// Whether its close button closes it: `false` in a compiled app
     /// (`--target app`), whose mirrored panels are the app's whole UI.
     pub closable: bool,
     focus: FocusHandle,
     _redraw: Subscription,
+}
+
+impl NodePanel {
+    /// The icon on its tab, as an SVG.
+    pub fn icon(&self) -> Option<&[u8]> {
+        self.icon.as_deref()
+    }
 }
 
 impl EventEmitter<PanelEvent> for NodePanel {}
@@ -183,8 +194,9 @@ impl BasePanel for NodePanel {
 }
 
 impl DockPanel for NodePanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().debug_selector(sel(format!("tab:{}", self.key))).child(self.title.clone())
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon = tab_icon(cx.entity_id().into(), cx);
+        div().debug_selector(sel(format!("tab:{}", self.key))).child(tab_label(icon, self.title.clone()))
     }
 
     fn tab_name(&self, _: &App) -> Option<SharedString> {
@@ -250,8 +262,9 @@ impl BasePanel for ExtPanel {
 }
 
 impl DockPanel for ExtPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().debug_selector(sel(format!("tab:ext:{}", self.id))).child(self.title.clone())
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon = tab_icon(cx.entity_id().into(), cx);
+        div().debug_selector(sel(format!("tab:ext:{}", self.id))).child(tab_label(icon, self.title.clone()))
     }
 
     fn tab_name(&self, _: &App) -> Option<SharedString> {
@@ -260,6 +273,22 @@ impl DockPanel for ExtPanel {
 
     fn inner_padding(&self, _: &App) -> bool {
         false
+    }
+}
+
+/// The icon on a panel's tab: the eye on an inspector, whatever node it shows;
+/// on a mirror its node's or its group's, as their headers show it.
+fn panel_icon(canvas: &CanvasView<SharedClient>, kind: &PanelKind) -> Option<Rc<[u8]>> {
+    let PanelKind::Mirror { uid } = kind else {
+        return crate::icons::widget_icon("eye").map(Rc::from);
+    };
+    match canvas.layout.group(uid) {
+        Some(group) => group_svg(canvas, &group.spec, 400),
+        None => {
+            let kind = &canvas.graph.nodes.get(uid)?.kind;
+            let plugin = || crate::icons::plugin_of(kind).and_then(crate::icons::menu_icon);
+            node_svg(canvas, kind, 400).or_else(plugin)
+        }
     }
 }
 
@@ -433,6 +462,8 @@ pub struct DockHost {
 pub(crate) struct DockParts<'a> {
     /// The node panels and the session layouts.
     pub panels: &'a mut Panels,
+    /// The nodes and groups whose icons the panels' tabs carry.
+    pub canvas: &'a CanvasView<SharedClient>,
     /// The registered extensions, whose dock panels the dock hosts.
     pub extensions: &'a weave_gpui_ext::ExtensionRegistry,
     /// The window's canvas focus: the dock's centre panel takes it, so the
@@ -451,6 +482,7 @@ macro_rules! dock_parts {
     ($w:expr) => {
         $crate::dock::DockParts {
             panels: &mut $w.panels,
+            canvas: &$w.canvas,
             extensions: &$w.extensions,
             focus: &mut $w.host.focus,
             is_app: $w.app.is_none(),
@@ -506,6 +538,7 @@ impl DockHost {
             weave,
             key: key.to_string(),
             title: title.into(),
+            icon: None,
             closable,
             focus: cx.focus_handle(),
             _redraw: cx.observe(&observed, |_, _, cx| cx.notify()),
@@ -541,8 +574,28 @@ impl DockHost {
         if let Some(s) = &self.sidebars {
             s.update(app, |s, _| s.pinnable(&v, None));
         }
+        // A plugin's panel carries its plugin's icon.
+        if let Some(svg) = crate::icons::plugin_of(id).and_then(crate::icons::menu_icon) {
+            set_tab_icon(&v, Some(Icon::empty().data(&svg)), app);
+        }
         self.ext_panel_views.insert(id.to_string(), v.clone());
         v
+    }
+
+    /// Bring *view*'s tab in step with its panel: its *title*, and its icon
+    /// ([`panel_icon`]).
+    fn sync_tab(parts: &DockParts<'_>, view: &Entity<NodePanel>, title: String, app: &mut App) {
+        if view.read(app).title.as_ref() != title {
+            view.update(app, |v, cx| {
+                v.title = title.into();
+                cx.notify();
+            });
+        }
+        let icon = parts.panels.get(&view.read(app).key).and_then(|p| panel_icon(parts.canvas, &p.kind));
+        if view.read(app).icon != icon {
+            set_tab_icon(view, icon.as_deref().map(|svg| Icon::empty().data(svg)), app);
+            view.update(app, |v, _| v.icon = icon);
+        }
     }
 
     /// The dock, made on the first frame: the canvas in the centre, the
@@ -733,12 +786,7 @@ impl DockHost {
             .collect();
         for (key, title) in shown {
             let view = self.panel_view(parts, this, &key, app);
-            if view.read(app).title.as_ref() != title {
-                view.update(app, |v, cx| {
-                    v.title = title.into();
-                    cx.notify();
-                });
-            }
+            Self::sync_tab(parts, &view, title, app);
             if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let handle = panel_handle(view);
                 if !arranging {
@@ -834,12 +882,7 @@ impl DockHost {
             .collect();
         for (key, title) in shown {
             let view = self.panel_view(parts, this, &key, app);
-            if view.read(app).title.as_ref() != title {
-                view.update(app, |v, cx| {
-                    v.title = title.into();
-                    cx.notify();
-                });
-            }
+            Self::sync_tab(parts, &view, title, app);
             if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let handle = panel_handle(view);
                 area.update(app, |a, cx| a.add_panel_view(handle, DockPlacement::Center, None, window, cx));

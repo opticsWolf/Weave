@@ -39,6 +39,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - The glow of a computing node is again one soft comet that breathes as it goes round, as in the
   PySide version.
 - The arrow buttons of a list in a node grow and shrink with the canvas zoom.
+- Panel tabs carry an icon: a mirror its node's or group's, an inspector the eye, a plugin's panel its
+  plugin's. Panels pinned to a sidebar show it too.
 - The chart layout and drawing are a crate of their own, `weave-chart`, which needs no window.
 
 ### Calculate Column and Duration column type

@@ -468,6 +468,27 @@ fn text_width(style: &Style, text: &str, size: Pixels, bold: bool, window: &Wind
     f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width)
 }
 
+/// The icon in the header of a node of kind *kind*, for a title of *weight*.
+pub(crate) fn node_svg(canvas: &CanvasView<SharedClient>, kind: &str, weight: u16) -> Option<Rc<[u8]>> {
+    let stem = canvas.kinds.get(kind)?["meta"]["icon"].as_str()?;
+    icons::kind_svg(&canvas.plugin_icons, kind, stem, weight)
+}
+
+/// The icon in the header of a group of *spec*, for a title of *weight*. A
+/// group is no kind: a name of a plugin's own is its first member's.
+pub(crate) fn group_svg(
+    canvas: &CanvasView<SharedClient>,
+    spec: &weave_view::group::GroupSpec,
+    weight: u16,
+) -> Option<Rc<[u8]>> {
+    let stem = spec.raw["icon"].as_str().unwrap_or("stack-2");
+    icons::header_icon(stem, weight).or_else(|| {
+        spec.members.iter().find_map(|m| {
+            icons::kind_svg(&canvas.plugin_icons, &canvas.graph.nodes.get(m)?.kind, stem, weight)
+        })
+    })
+}
+
 /// The node whose title (its header, short of the slider and the minimize
 /// button) is under canvas point *p*.
 pub(crate) fn title_at(canvas: &CanvasView<SharedClient>, p: Point) -> Option<String> {
@@ -678,9 +699,7 @@ impl CanvasRenderer<'_> {
     /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
     /// as the title's line and `header_item_spacing / 3` before it.
     pub(crate) fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
-        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
-        let weight = if bold { 700 } else { 400 };
-        let svg = icons::kind_svg(&self.canvas.plugin_icons, &node.kind, &stem, weight)?;
+        let svg = node_svg(self.canvas, &node.kind, if bold { 700 } else { 400 })?;
         let side = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
         Some(
             gpui_kit::svg()
@@ -1875,24 +1894,14 @@ impl CanvasRenderer<'_> {
         let header_h = (self.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
         let icon_size = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
-        let stem = gb.spec.raw["icon"].as_str().unwrap_or("stack-2");
-        let weight = if selected { 700 } else { 400 };
-        // A group is no kind: a name of a plugin's own is its first member's.
-        let icon = icons::header_icon(stem, weight)
-            .or_else(|| {
-                gb.spec.members.iter().find_map(|m| {
-                    let kind = &self.canvas.graph.nodes.get(m)?.kind;
-                    icons::kind_svg(&self.canvas.plugin_icons, kind, stem, weight)
-                })
-            })
-            .map(|svg| {
-                gpui_kit::svg()
-                    .data(&svg)
-                    .flex_none()
-                    .size(px(icon_size))
-                    .text_color(hsla(pal.title))
-                    .into_any_element()
-            });
+        let icon = group_svg(self.canvas, &gb.spec, if selected { 700 } else { 400 }).map(|svg| {
+            gpui_kit::svg()
+                .data(&svg)
+                .flex_none()
+                .size(px(icon_size))
+                .text_color(hsla(pal.title))
+                .into_any_element()
+        });
         let title = self.cards.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
             div()
                 .flex_1()

@@ -3073,9 +3073,27 @@ fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx
         "Lace's dock and sidebars"
     );
 
-    // Pinned to a sidebar, a panel leaves the dock but stays open.
     let inspector = s.view.read_with(&s.vcx, |w, _| w.docks.panel_entity(FIRST_INSPECTOR)).unwrap();
     let id = PanelId::from(inspector.entity_id());
+
+    // An inspector's tab carries an icon, a mirror's its node's, for as long
+    // as there is a node.
+    let mirrored = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &m, cx));
+    s.vcx.run_until_parked();
+    let mirror_view = s.view.read_with(&s.vcx, |w, _| w.docks.panel_entity(&mirrored)).unwrap();
+    let mirror_id = PanelId::from(mirror_view.entity_id());
+    let has_icon =
+        |s: &mut Shell, id| s.vcx.update(|_, cx| lace_gpui::dock_icons::tab_icon(id, cx).is_some());
+    assert!(has_icon(&mut s, id) && has_icon(&mut s, mirror_id));
+    let eye = weave_gpui::icons::widget_icon("eye").unwrap();
+    assert_eq!(inspector.read_with(&s.vcx, |p, _| p.icon().map(<[u8]>::to_vec)).as_deref(), Some(eye));
+    let shown = mirror_view.read_with(&s.vcx, |p, _| p.icon().map(<[u8]>::to_vec));
+    assert!(shown.is_some() && shown.as_deref() != Some(eye), "the node's own icon");
+    drop(mirror_view);
+    s.view.update(&mut s.vcx, |w, cx| DockHost::close_panel(&mut w.panels, &mirrored, cx));
+    s.vcx.run_until_parked();
+
+    // Pinned to a sidebar, a panel leaves the dock but stays open.
     let sidebars = s.view.read_with(&s.vcx, |w, _| w.docks.sidebars().cloned()).unwrap();
     s.vcx.update(|window, cx| sidebars.update(cx, |sb, cx| sb.pin(id, None, window, cx)));
     s.vcx.run_until_parked();
