@@ -26,6 +26,7 @@ use weave_core::types::TypeRegistry;
 use weave_core::value::{Value, ValueMap};
 
 pub mod basic;
+pub mod button_gallery;
 pub mod code;
 pub mod collections;
 pub(crate) mod compare;
@@ -64,6 +65,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/file_permission.json"),
     include_str!("../declarations/countdown_timer.json"),
     include_str!("../declarations/long_task.json"),
+    include_str!("../declarations/button_gallery.json"),
 ];
 
 /// V6's facts and structures of the dynamic nodes, for the parity tests.
@@ -200,6 +202,7 @@ fn dynamic_entry<K: Kernel + Default + 'static>(kind: &'static str, facts: Json)
 fn facts_structure(kind: &str, facts: &Json) -> Json {
     match kind {
         k if basic::is_multi(k) => basic::multi_structure(k, facts),
+        k if button_gallery::is_gallery(k) => button_gallery::structure(k, facts),
         "Switch" => logic::switch_structure(facts),
         "PathOperations" => paths::advanced_structure(facts),
         "DetectType" => display::adapter_structure(facts),
@@ -230,6 +233,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(text::entries());
     out.extend(files::entries());
     out.extend(demo::entries());
+    out.extend(button_gallery::entries());
     out
 }
 

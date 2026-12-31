@@ -124,7 +124,13 @@ struct KitchenSink {
     #[separator]
     _sep_unit: (),
 
-    #[action(label = "Run Check", on_click = "handle_check")]
+    #[action(
+        label = "Run Check",
+        on_click = "handle_check",
+        icon = "player-play",
+        tone = "success",
+        icon_only = true
+    )]
     check_btn: (),
 
     #[output]
@@ -286,7 +292,10 @@ fn derive_emits_valid_lint_clean_declaration_with_all_controls_and_form_parity()
     assert!(matches!(form.get("perms").unwrap().widget, Widget::PermissionTree { .. }));
     assert!(matches!(form.get("summary").unwrap().widget, Widget::Display { .. }));
     assert!(matches!(form.get("prog").unwrap().widget, Widget::Progress));
-    assert!(matches!(form.get("check_btn").unwrap().widget, Widget::Action { enabled: true }));
+    let check = &form.get("check_btn").unwrap().widget;
+    let Widget::Action { enabled, icon, tone, icon_only } = check else { panic!("{check:?}") };
+    assert!(*enabled && *icon_only);
+    assert_eq!((icon.as_deref(), tone.map(|t| t.name())), (Some("player-play"), Some("success")));
     assert!(matches!(form.get("acme").unwrap().widget, Widget::Opaque { .. }));
 }
 

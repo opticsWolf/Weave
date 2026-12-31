@@ -290,6 +290,82 @@ fn size(s: &mut Shell, selector: String) -> (f32, f32) {
     (f32::from(b.size.width), f32::from(b.size.height))
 }
 
+/// Whether *selector* is drawn now.
+fn drawn(s: &mut Shell, selector: String) -> bool {
+    s.vcx.debug_bounds(leak(selector)).is_some()
+}
+
+#[gpui_kit::test]
+fn the_button_gallery_follows_its_category_and_its_search(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let g = add(&mut s, "ButtonGallery", [20.0, 20.0], json!({}));
+    refresh(&mut s);
+    let press = |label: &str| format!("node-field:{g}:btn_{label}:press");
+    assert!(drawn(&mut s, press("start")) && !drawn(&mut s, press("undo")), "its first category");
+    let tall = size(&mut s, format!("node:{g}")).1;
+
+    // Another category.
+    call(&mut s, "param.set", json!({"uid": g, "name": "category", "value": "Editing"}));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &g, "category"), json!("Editing"));
+    assert!(drawn(&mut s, press("undo")) && !drawn(&mut s, press("start")));
+
+    // The search works while one types, and the field keeps the keyboard.
+    click(&mut s, format!("node-field:{g}:search:input"));
+    for (typed, seen, gone) in [("un", "undo", "redo"), ("do", "undo", "redo")] {
+        s.vcx.simulate_input(typed);
+        s.vcx.run_until_parked();
+        refresh(&mut s);
+        assert!(drawn(&mut s, press(seen)) && !drawn(&mut s, press(gone)), "after {typed:?}");
+    }
+    assert_eq!(param(&mut s, &g, "search"), json!("undo"));
+    assert!(size(&mut s, format!("node:{g}")).1 < tall, "the node fits its buttons");
+
+    click(&mut s, press("undo"));
+    refresh(&mut s);
+    let status = s
+        .view
+        .update(&mut s.vcx, |w, _| w.canvas.form(&g).and_then(|f| f.get("status").map(|f| f.value.clone())));
+    assert_eq!(status, Some(json!("Pressed Undo")));
+
+    // Nothing in this category: the others' are shown.
+    type_into(&mut s, format!("node-field:{g}:search:input"), "trash");
+    refresh(&mut s);
+    assert!(drawn(&mut s, press("discard")) && drawn(&mut s, press("delete")));
+}
+
+#[gpui_kit::test]
+fn icon_buttons_share_a_line_and_press_their_own_action(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let g = add(&mut s, "IconButtonGallery", [20.0, 20.0], json!({}));
+    refresh(&mut s);
+    let press = |label: &str| format!("node-field:{g}:btn_{label}:press");
+    let mut at = |label: &str| {
+        let b = s.vcx.debug_bounds(leak(press(label))).unwrap_or_else(|| panic!("{label} is not drawn"));
+        (f32::from(b.left()), f32::from(b.top()), f32::from(b.right()))
+    };
+    // Nine in "File & System Ops": eight on the first line, one below.
+    let (new, open_, import, exit) = (at("new"), at("open"), at("import"), at("exit"));
+    assert!(new.1 == import.1 && new.0 < open_.0 && new.2 <= open_.0, "{new:?} {open_:?} {import:?}");
+    assert!(exit.1 > new.1 && (exit.0 - new.0).abs() < 0.5, "{exit:?} under {new:?}");
+    let node = s.vcx.debug_bounds(leak(format!("node:{g}"))).expect("the node");
+    assert!(import.2 <= f32::from(node.right()), "the line fits the node");
+
+    // The third on the line presses its own action, not the line's first.
+    click(&mut s, press("save"));
+    refresh(&mut s);
+    let status = s
+        .view
+        .update(&mut s.vcx, |w, _| w.canvas.form(&g).and_then(|f| f.get("status").map(|f| f.value.clone())));
+    assert_eq!(status, Some(json!("Pressed Save")));
+
+    // Zoomed out, they scale with the node.
+    let full = size(&mut s, press("save"));
+    set_zoom(&mut s, 0.5);
+    let half = size(&mut s, press("save"));
+    assert!((half.0 - full.0 / 2.0).abs() <= 1.0, "{half:?} of {full:?}");
+}
+
 #[gpui_kit::test]
 fn a_nodes_form_widgets_scale_with_the_canvas_zoom(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
@@ -2641,6 +2717,34 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
     assert!(!menu_command(&mut s, MenuCommand::Style(StyleCommand::LoadThemeFile(bad.clone()))));
     assert!(s.view.read_with(&s.vcx, |w, _| w.status.is_some()), "why, in the status line");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Icons, menus and tab bars grow with the text beside them.
+#[gpui_kit::test]
+fn icons_menus_and_tab_bars_follow_the_font_size(cx: &mut TestAppContext) {
+    use lace_gpui::edge_tabs::TabEdgeStyle;
+    use lace_gpui::sidebar::SidebarStyle;
+    let mut s = open(cx, Box::new(Local::native()));
+    let mut sizes = |scale: f32| {
+        s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(scale, cx));
+        s.vcx.run_until_parked();
+        let bars = s.vcx.update(|_, cx| {
+            let rail = SidebarStyle::current(cx);
+            [TabEdgeStyle::current(cx).height, rail.rail, rail.title_height]
+        });
+        open_canvas_menu(&mut s);
+        let mut width = |id: &'static str| s.vcx.debug_bounds(id).expect(id).size.width;
+        let all = [bars[0], bars[1], bars[2], width("pin"), width("menu:layouts")].map(f32::from);
+        assert!(menu_command(&mut s, MenuCommand::Menu(MenuOp::Close)));
+        all
+    };
+    let normal = sizes(1.0);
+    for scale in [0.75, 1.5] {
+        let now = sizes(scale);
+        for (now, normal) in now.iter().zip(normal) {
+            assert!((now / normal - scale).abs() < 0.04, "{scale}: {now} from {normal}");
+        }
+    }
 }
 
 /// Started from the desktop, a Windows program has no `HOME`: the settings
@@ -5026,7 +5130,9 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
             {"kind": "display", "name": "idle", "label": "Idle", "role": "DISPLAY",
              "datatype": "string", "default": "Idle"},
             {"kind": "display", "name": "status", "label": "Status", "role": "DISPLAY",
-             "datatype": "string", "default": status}
+             "datatype": "string", "default": status},
+            {"kind": "bool", "name": "all", "text": "Respect .gitignore & hidden files everywhere",
+             "role": "INTERNAL", "datatype": "bool", "default": true}
         ]
     }))
     .unwrap();
@@ -5055,6 +5161,27 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
     // In the node it stays one row of text high.
     let node = at(&format!("node-field:{uid}:status"));
     assert!((f32::from(node.size.height) - weave_gpui::TEXT_ROW as f32).abs() < 1.5);
+
+    // In large text a node's caption column, and the node, grow with it; a
+    // panel keeps its width, and what is too long for it takes more lines.
+    let wide = |s: &mut Shell, id: String| s.vcx.debug_bounds(leak(id)).expect("drawn").size;
+    let names = [
+        format!("caption:node-field:{uid}:base"),
+        format!("node:{uid}"),
+        format!("caption:{uid}:field:base"),
+        "field:all:toggle".to_string(),
+    ];
+    let before = names.clone().map(|id| wide(&mut s, id));
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.5, cx));
+    refresh(&mut s);
+    let after = names.map(|id| wide(&mut s, id));
+    let grown = |i: usize| after[i].width / before[i].width;
+    assert!((grown(0) - 1.5).abs() < 0.05, "the caption: {before:?} {after:?}");
+    assert!(grown(1) > 1.1, "the node: {before:?} {after:?}");
+    assert!(after[2].height > before[2].height * 1.2, "the panel's caption: {before:?} {after:?}");
+    assert!(after[3].height > before[3].height * 1.7, "the check box: {before:?} {after:?}");
+    let mut at = |id: &str| s.vcx.debug_bounds(leak(id.to_string())).unwrap_or_else(|| panic!("{id}"));
+    assert!(at("field:all:toggle").right() <= at("inspector").right());
 }
 
 /// A node whose two-line status goes from one line to two keeps its height,

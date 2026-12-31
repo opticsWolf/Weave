@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value as J, json};
+use weave_component::buttons::{self, Tone};
 
 use crate::geometry::RowSize;
 use crate::graph::ParamView;
@@ -108,8 +109,12 @@ pub enum Widget {
         lines: u32,
     },
     Progress,
+    /// A button; with `icon_only` it shows its icon alone.
     Action {
         enabled: bool,
+        icon: Option<String>,
+        tone: Option<Tone>,
+        icon_only: bool,
     },
     Separator,
     Heading {
@@ -345,7 +350,14 @@ pub struct Field {
     pub component: Option<std::sync::Arc<weave_component::View>>,
     /// A component shows it: it has no row of its own.
     pub owned: bool,
+    /// The icon buttons after this one on its line ([`ICONS_IN_LINE`]).
+    pub line: Vec<Field>,
+    /// An icon button on the line of the one before it.
+    pub in_line: bool,
 }
+
+/// The most icon buttons on one line.
+pub const ICONS_IN_LINE: usize = 8;
 
 impl Field {
     /// Whether this field chooses one or more columns from a table input.
@@ -373,7 +385,23 @@ impl Field {
 
     /// Whether it is drawn as a row of the form.
     pub fn has_row(&self) -> bool {
-        self.visible && !self.owned
+        self.visible && !self.owned && !self.in_line
+    }
+
+    /// Whether it is a button that shows its icon alone.
+    pub fn is_icon_button(&self) -> bool {
+        matches!(self.widget, Widget::Action { icon_only: true, .. })
+    }
+
+    /// A button's icon and what its colour says: what its row names, and for
+    /// the rest what a button of its label has.
+    pub fn button_look(&self) -> Option<(String, Tone)> {
+        let Widget::Action { icon, tone, icon_only, .. } = &self.widget else { return None };
+        let known = buttons::of_label(&self.caption_text(), *icon_only);
+        let stem = icon.clone().or_else(|| known.map(|b| b.icon.to_string()))?;
+        // An icon of its own is not in the colour of another's meaning.
+        let usual = known.filter(|_| icon.is_none()).map_or(Tone::Neutral, |b| b.tone);
+        Some((stem, tone.unwrap_or(usual)))
     }
 
     pub fn is_value(&self) -> bool {
@@ -789,7 +817,13 @@ fn display_widget(row: &J) -> Widget {
 }
 
 fn action_widget(row: &J) -> Widget {
-    Widget::Action { enabled: flag(row, "enabled", true) }
+    let text = |key: &str| row.get(key).and_then(J::as_str).filter(|s| !s.is_empty());
+    Widget::Action {
+        enabled: flag(row, "enabled", true),
+        icon: text("icon").map(str::to_string),
+        tone: text("tone").and_then(Tone::parse),
+        icon_only: flag(row, "icon_only", false),
+    }
 }
 
 fn heading_widget(row: &J) -> Widget {
@@ -856,7 +890,7 @@ fn default_value(widget: &Widget, row: &J) -> J {
 /// an action as its widget says, a muted display never.
 fn starts_enabled(widget: &Widget, row: &J, ext: bool) -> bool {
     match widget {
-        Widget::Action { enabled } => *enabled,
+        Widget::Action { enabled, .. } => *enabled,
         Widget::Display { muted: true, .. } => false,
         _ => !ext || flag(row, "enabled", true),
     }
@@ -895,6 +929,8 @@ pub fn field(row: &J) -> Field {
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
+        line: Vec::new(),
+        in_line: false,
     };
     f.value = f.widget_value(&default_value(&f.widget, row));
     f
@@ -1164,6 +1200,32 @@ impl Form {
                 f.visible = kept.contains(&i);
             }
         }
+        self.fill_lines();
+    }
+
+    /// Put icon buttons that follow each other on one line: the first has
+    /// the row and the others with it.
+    fn fill_lines(&mut self) {
+        let mut first: Option<usize> = None;
+        for i in 0..self.fields.len() {
+            self.fields[i].line.clear();
+            self.fields[i].in_line = false;
+            if !self.fields[i].has_row() {
+                continue;
+            }
+            if !self.fields[i].is_icon_button() {
+                first = None;
+                continue;
+            }
+            match first.filter(|at| self.fields[*at].line.len() + 1 < ICONS_IN_LINE) {
+                Some(at) => {
+                    let button = self.fields[i].clone();
+                    self.fields[at].line.push(button);
+                    self.fields[i].in_line = true;
+                }
+                None => first = Some(i),
+            }
+        }
     }
 
     /// Set a widget value (an edit in the shell); returns the parameter
@@ -1332,6 +1394,15 @@ impl Form {
     }
 }
 
+/// The width of a caption's character, on average, at font scale 1 (12 px
+/// Segoe UI): the pixel sizes below are for text of that size.
+pub const CHAR_WIDTH: f64 = 6.5;
+
+/// How wide a button showing its icon alone is, at font scale 1, px.
+pub const ICON_BUTTON: f64 = 30.0;
+/// The room between two of them on a line.
+pub const ICON_BUTTON_GAP: f64 = 4.0;
+
 impl Field {
     /// A button's text: its label, else its name.
     pub fn caption_text(&self) -> String {
@@ -1353,7 +1424,9 @@ impl Field {
     /// character is *ch* wide, gap included; 0 for a spanning row.
     pub fn caption_width(&self, ch: f64) -> f64 {
         match self.caption.as_deref() {
-            Some(c) if self.in_caption_column() => (c.chars().count() as f64 + 1.0) * ch + 6.0,
+            Some(c) if self.in_caption_column() => {
+                (c.chars().count() as f64 + 1.0) * ch + 6.0 * ch / CHAR_WIDTH
+            }
             _ => 0.0,
         }
     }
@@ -1366,30 +1439,39 @@ impl Field {
 
     /// The widget's own least width (a dropdown's longest item, drawn a
     /// little larger than captions, plus its padding and arrow), as Qt's
-    /// layout takes a combo's size hint.
+    /// layout takes a combo's size hint. All of it grows with the text, as
+    /// the drawn widget does.
     pub fn widget_width(&self, ch: f64) -> f64 {
         let chars = |s: &str| s.chars().count() as f64;
+        let k = ch / CHAR_WIDTH;
         match &self.widget {
             Widget::Choice { items } => {
                 let longest = items.iter().map(|(t, _)| chars(t)).fold(0.0, f64::max);
-                longest * ch * 14.0 / 12.0 + 36.0
+                longest * ch * 14.0 / 12.0 + 36.0 * k
             }
-            Widget::Text { .. } if self.is_column_chooser() => 140.0,
-            Widget::List { .. } if self.is_column_chooser() => 240.0,
-            Widget::Float { .. } | Widget::Int { .. } => 90.0,
-            Widget::Path { .. } => 80.0 + 56.0,
+            Widget::Text { .. } if self.is_column_chooser() => 140.0 * k,
+            Widget::List { .. } if self.is_column_chooser() => 240.0 * k,
+            Widget::Float { .. } | Widget::Int { .. } => 90.0 * k,
+            Widget::Path { .. } => (80.0 + 56.0) * k,
             Widget::List { editable: true, browse, .. } => {
                 if browse.is_empty() {
-                    180.0
+                    180.0 * k
                 } else {
-                    210.0
+                    210.0 * k
                 }
             }
-            Widget::Bool { text } => 22.0 + chars(text) * ch,
-            Widget::Action { .. } => chars(&self.caption_text()) * ch + 24.0,
+            Widget::Bool { text } => 22.0 * k + chars(text) * ch,
+            Widget::Action { icon_only: true, .. } => {
+                let n = self.line.len() as f64 + 1.0;
+                (n * ICON_BUTTON + (n - 1.0) * ICON_BUTTON_GAP) * k
+            }
+            Widget::Action { .. } => {
+                let icon = if self.button_look().is_some() { 20.0 } else { 0.0 };
+                chars(&self.caption_text()) * ch + (24.0 + icon) * k
+            }
             Widget::Heading { text } => chars(text) * ch,
             Widget::Separator => 0.0,
-            _ => 80.0,
+            _ => 80.0 * k,
         }
     }
 }

@@ -279,16 +279,28 @@ fn action_control(control: &ActionControl) -> Tokens {
     let on_click =
         control.on_click.as_ref().and_then(HookTarget::recorded).unwrap_or_else(|| control.name.clone());
     let enabled = control.enabled;
+    let icon = option_json(&control.icon);
+    let tone = option_json(&control.tone);
+    let icon_only = option_json(&control.icon_only);
     let show_when = show_when_json(&control.show_when);
     quote!(::weave_node::control(
         ::weave_node::json!({
             "kind": #kind, "name": #name, "label": #label, "description": #description,
             "role": "ACTION", "datatype": "any", "persisted": false,
             "on_click": #on_click, "enabled": #enabled,
+            "icon": #icon, "tone": #tone, "icon_only": #icon_only,
             "show_when": #show_when,
         }),
         ::weave_node::Json::Null
     ))
+}
+
+/// A value the attribute may leave out: `null`, which `control` drops.
+fn option_json<T: quote::ToTokens>(value: &Option<T>) -> Tokens {
+    match value {
+        Some(value) => quote!(#value),
+        None => quote!(null),
+    }
 }
 
 /// The port an input or an output declares.

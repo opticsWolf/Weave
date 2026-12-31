@@ -50,6 +50,25 @@ A group is a set of rows that answer one question: what to do, with which number
 Separators and headings have no name, are not saved, and never change what a node computes. A graph
 file opens the same with or without them.
 
+## Buttons
+
+An `action` whose label Weave knows ("Save", "Delete", "Refresh" and about 200 more) brings its icon and the
+colour of it. The **Button Gallery** and **Icon Button Gallery** nodes (Demo / Utility) show them all; the
+list is `crates/weave-component/src/buttons.rs`.
+
+```json
+{"kind": "action", "name": "save", "label": "Save"}
+{"kind": "action", "name": "tidy", "label": "Tidy up", "icon": "wand", "tone": "accent"}
+{"kind": "action", "name": "undo", "label": "Undo", "icon_only": true}
+```
+
+- `icon` is the name of a file in `weave/resources/widget_icons`, for a button with a label of its own.
+- `tone` is what the icon's colour means, never a colour: `success` (green) creates or commits, `danger`
+  (red) destroys or stops, `warning` (yellow) asks for attention, `info` (blue) informs, `accent` is the
+  theme's accent and `neutral` the text's colour. Each theme has its own shades.
+- `icon_only` shows the icon alone, and the label on hover. Icon buttons that follow each other share a
+  line, up to eight.
+
 ## `lines`
 
 ```json

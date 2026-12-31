@@ -90,7 +90,6 @@ include!(concat!(env!("OUT_DIR"), "/menu_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/minimap_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/plugin_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/plugin_marks.rs"));
-include!("button_icons.rs");
 
 /// The first-party plugin that kind *kind* belongs to, by its namespace
 /// (`craie.search` is Craie's); its name is its icon's stem.
@@ -161,12 +160,6 @@ pub fn widget_icon(stem: &str) -> Option<&'static [u8]> {
     WIDGET_ICONS.iter().find(|(s, _)| *s == stem).map(|(_, svg)| *svg)
 }
 
-/// The icon and tint Qt's `SyncButton` gives a button labelled *label*
-/// (`SEMANTIC_MAP`): (stem, `0xRRGGBB` or none for the label's colour).
-pub fn button_icon(label: &str) -> Option<(&'static str, Option<u32>)> {
-    BUTTON_ICONS.iter().find(|(l, _, _)| *l == label).map(|(_, stem, tint)| (*stem, *tint))
-}
-
 /// The label a path picker's browse button stands for, by `mode` (Qt's
 /// `PathPicker.mode_action_map`), and its tooltip.
 pub fn browse_action(mode: &str) -> (&'static str, &'static str) {
@@ -182,15 +175,6 @@ pub fn browse_action(mode: &str) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_button_icon_is_embedded() {
-        for (label, stem, _) in BUTTON_ICONS {
-            assert!(widget_icon(stem).is_some(), "{label}: no widget icon {stem}");
-        }
-        assert_eq!(button_icon("Reload").map(|b| b.0), Some("reload"));
-        assert_eq!(button_icon("Save"), Some(("device-floppy", Some(0x4CAF50))));
-    }
 
     #[test]
     fn every_first_party_plugin_has_an_icon_and_a_logo() {

@@ -535,9 +535,12 @@ fn component_leaf(
         PartKind::Button { press } => {
             let Bound { field, id } = c.bound(press, "press", on)?;
             let target = FieldRef { uid: c.uid, f: &field, place: c.place };
-            let text = field.caption_text();
-            let button =
-                if c.shown.node { node_button(id.clone(), &text, k) } else { lace_button(id.clone(), &text) };
+            let (text, icon) = (field.caption_text(), ButtonIcon::of_action(&field));
+            let button = if c.shown.node {
+                node_button(id.clone(), &text, icon, k)
+            } else {
+                lace_button_with(id.clone(), &text, icon)
+            };
             let button = press_button(paint.ctx, target, button).fill();
             div().w_full().h(px(24.0 * k)).debug_selector(sel(id)).child(button).into_any_element()
         }

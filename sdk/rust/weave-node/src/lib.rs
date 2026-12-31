@@ -496,6 +496,22 @@ impl Control {
         }
         c
     }
+    /// The icon a button shows (a Tabler name).
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.0["icon"] = json!(icon.into());
+        self
+    }
+    /// What a button's icon colour means: `neutral`, `success`, `warning`,
+    /// `danger`, `info` or `accent`. The theme picks the colour.
+    pub fn tone(mut self, tone: impl Into<String>) -> Self {
+        self.0["tone"] = json!(tone.into());
+        self
+    }
+    /// Show a button as its icon alone, with the label as its tooltip.
+    pub fn icon_only(mut self, icon_only: bool) -> Self {
+        self.0["icon_only"] = json!(icon_only);
+        self
+    }
     pub fn separator() -> Self {
         Control(json!({"kind": "separator"}))
     }

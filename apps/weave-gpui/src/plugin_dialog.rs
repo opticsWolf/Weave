@@ -373,8 +373,12 @@ impl PluginDialog {
     fn button(&self, press: Press, cx: &Context<Self>) -> AnyElement {
         let Press { id, label, primary, action } = press;
         let handle = cx.entity().downgrade();
-        let b = crate::lace_button(id.clone(), &label).disabled(self.busy.is_some());
-        let b = if primary { b.default_button() } else { b };
+        let b = if primary {
+            crate::button_look::primary_button(id.clone(), &label)
+        } else {
+            crate::lace_button(id.clone(), &label)
+        };
+        let b = b.disabled(self.busy.is_some());
         div()
             .debug_selector(sel(id))
             .child(b.on_click(move |_, cx| {

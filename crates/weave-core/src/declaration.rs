@@ -459,6 +459,18 @@ pub struct ControlDecl {
     pub effect: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// An action's icon, by its name in `weave/resources/widget_icons`; none
+    /// is the one its label has (`weave_component::buttons::of_label`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// What the colour of an action's icon says (`weave_component::buttons::Tone`);
+    /// none is its label's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    /// An action that shows its icon alone, its label on hover. Those that
+    /// follow each other share a line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_only: Option<bool>,
     /// A probed control's widget class, when its kind is `widget`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub widget_class: Option<String>,

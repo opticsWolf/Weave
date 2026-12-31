@@ -801,19 +801,15 @@
    "state_api": 1,
    "suite": "weave.library.logic"
   },
-  "SyncButtonGalleryNode": {
-   "declaration_signature": "sha256:9c7464bb0ea4375097887c0f329bab609b92c7a07e42e514b6ce34eeb141a6c9",
-   "file": "weave/library/sync_button_test.py",
-   "signature": "sha256:315e2bba43b681f389dfbaba505d10fb1073ce007922e840918fca961c2626bc",
+  "ButtonGallery": {
+   "declaration_signature": "sha256:31a6f6ac43b9e8fd0fb637a44f88b14195d0aa22dc38d6d787f5230483da3bb3",
    "state_api": 1,
-   "suite": "weave.library.sync_button_test"
+   "suite": "weave_stdlib::button_gallery"
   },
-  "SyncToolButtonGalleryNode": {
-   "declaration_signature": "sha256:ba23f11664d317df3ae56959c00cfbcc91d7c0bc94fd4140882980ee0dffe6cc",
-   "file": "weave/library/sync_tool_button/nodes/sync_tool_button_test.py",
-   "signature": "sha256:c72a134b32d504e367e2269e0cedd14d0b86e0c1382d2828d95373190adbb084",
+  "IconButtonGallery": {
+   "declaration_signature": "sha256:338ad1828d5a31f201009e0da655bc021eafebc06d8f3c367d186fbba19d3385",
    "state_api": 1,
-   "suite": "weave.library.sync_tool_button.nodes.sync_tool_button_test"
+   "suite": "weave_stdlib::button_gallery"
   },
   "TTest": {
    "declaration_signature": "sha256:ffd9eb9613e9db7ca7627682a723531569f42c2f0c6d2df31be35a59984fe3c2",

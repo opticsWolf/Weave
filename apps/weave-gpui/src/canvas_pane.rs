@@ -1638,7 +1638,12 @@ impl CanvasRenderer<'_> {
                     } else {
                         self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
                     };
-                    let column = caption_column(&fields, px(12.0 * z), self.style.font.as_ref(), window);
+                    let column = caption_column(
+                        &fields,
+                        px(12.0 * z * self.style.font_scale),
+                        self.style.font.as_ref(),
+                        window,
+                    );
                     let mut form = div()
                         .absolute()
                         .top(px(top))

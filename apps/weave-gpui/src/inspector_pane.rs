@@ -709,7 +709,7 @@ fn hinted(el: impl IntoElement, f: &Field, key: String) -> gpui_kit::Stateful<gp
 
 /// *row* with field *f*'s caption as a panel shows it: as in a node, but
 /// the column takes at most [`PANEL_CAPTION`] of the row, and a longer
-/// caption is cut short. Its line sits level with a control's.
+/// caption breaks into lines. One line sits level with a control's.
 fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str, cx: &App) -> gpui_kit::Div {
     let Some(c) = f.caption.as_deref().filter(|c| !c.is_empty()) else { return row };
     let id = format!("caption:{key}");
@@ -717,10 +717,13 @@ fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str, 
         .id(SharedString::from(id.clone()))
         .debug_selector(sel(id))
         .hint(f.tooltip.clone())
-        .truncate()
+        .whitespace_normal()
         .child(SharedString::from(caption_text(c)));
     row.child(if f.in_caption_column() {
-        text.flex_none().w(column).max_w(gpui_kit::relative(PANEL_CAPTION))
+        // Text is broken by its characters' widths, which add up to a little
+        // more than the line drawn, whose width the column has.
+        let slack = px(cx.global::<lace_widgets::LaceStyle>().font_size * 0.25);
+        text.flex_none().w(column + slack).max_w(gpui_kit::relative(PANEL_CAPTION))
     } else {
         text.flex_none()
     })
@@ -850,8 +853,7 @@ pub(crate) fn ensure_lace(theme: &NodeTheme, cx: &mut App) {
     }
 }
 
-/// Lace's `QPushButton` labelled *label*, with the icon (and tint) Qt's
-/// `SyncButton` gives that label, if any.
+/// Lace's `QPushButton` labelled *label*, with the icon Weave has for it.
 pub(crate) fn push_button(
     theme: &NodeTheme,
     id: impl Into<SharedString>,
@@ -863,11 +865,11 @@ pub(crate) fn push_button(
     lace_button(id, label).disabled(!enabled)
 }
 
-/// What an icon-only button runs and says: the action's `SEMANTIC_MAP` label
-/// and the tip it shows on hover.
+/// What an icon-only button shows and says: its icon and the tip it shows on
+/// hover.
 #[derive(Clone, Copy)]
 struct IconAction<'a> {
-    action: &'a str,
+    icon: Option<ButtonIcon>,
     tip: &'a str,
 }
 
@@ -885,7 +887,7 @@ fn icon_button(
         .min_width(28.0 * k)
         .disabled(!enabled)
         .on_click(on);
-    if let Some(glyph) = label_glyph(icon.action, k) {
+    if let Some(glyph) = icon.icon {
         // Centred on the box Lace gives it, whatever that box's size.
         let back = px(-crate::BUTTON_ICON * k / 2.0);
         let half = gpui_kit::relative(0.5);
@@ -893,7 +895,7 @@ fn icon_button(
             div()
                 .relative()
                 .size_full()
-                .child(div().absolute().left(half).top(half).ml(back).mt(back).child(glyph(ink)))
+                .child(div().absolute().left(half).top(half).ml(back).mt(back).child(glyph.draw(ink)))
                 .into_any_element()
         });
     }
@@ -909,6 +911,31 @@ fn icon_button(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(button)
         .into_any_element()
+}
+
+/// The icon buttons on the line of action *first*, at scale *k*, each of them
+/// pressing its own action; *id* names a button's field. In a panel too
+/// narrow for them they take more lines.
+fn icon_line(
+    ctx: &InspectorCtx<'_>,
+    first: FieldRef<'_>,
+    id: impl Fn(&Field) -> String,
+    k: f32,
+) -> gpui_kit::Div {
+    let gap = px(weave_view::form::ICON_BUTTON_GAP as f32 * k);
+    let mut line = div().flex_1().min_w_0().flex().flex_wrap().gap(gap);
+    for f in std::iter::once(first.f).chain(&first.f.line) {
+        let (emit, uid) = (ctx.emit.clone(), first.uid.to_string());
+        let name = f.name.clone().unwrap_or_else(|| f.kind.clone());
+        let (label, about) = (f.caption_text(), f.tooltip.trim());
+        let tip = if about.is_empty() { label } else { format!("{label}\n{about}") };
+        let icon = IconAction { icon: ButtonIcon::of_action(f), tip: &tip };
+        let button = icon_button(format!("{}:press", id(f)), icon, k, f.enabled, move |_, cx| {
+            emit.emit(InspectorCommand::Press { uid: uid.clone(), name: name.clone() }, cx);
+        });
+        line = line.child(div().h(px(24.0 * k)).flex().child(button));
+    }
+    line
 }
 
 /// Lace's `QLineEdit` over *state*.
@@ -2012,7 +2039,7 @@ impl InspectorPanel {
         };
         let (action, tip) = icons::browse_action(mode);
         let (emit, u, fc) = (paint.ctx.emit.clone(), uid.to_string(), f.clone());
-        let icon = IconAction { action, tip };
+        let icon = IconAction { icon: ButtonIcon::of_label(action), tip };
         let browse = icon_button(format!("{id}:browse"), icon, k, f.enabled, move |window, cx| {
             browse_path(emit.clone(), u.clone(), fc.clone(), window, cx);
         });
@@ -2102,11 +2129,15 @@ impl InspectorPanel {
                 row.child(control_box(format!("{id}:input"), spin).min_w_0())
             }
             Widget::Text { multiline: true, .. } => {
-                let spec = AreaSpec { height: px(110.0), scale: 1.0, grows: true };
+                let k = paint.ctx.font_scale;
+                let spec = AreaSpec { height: px(110.0 * k), scale: k, grows: true };
                 let area = text_area(paint, &id, target.field(), spec);
                 row.items_start().child(area)
             }
-            Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
+            Widget::Path { .. } => {
+                let k = paint.ctx.font_scale;
+                row.child(Self::path_field(paint, &id, target.field(), k))
+            }
             Widget::Text { .. } if f.is_column_chooser() => {
                 let picker = column_picker::column_combo(
                     f,
@@ -2200,9 +2231,9 @@ impl InspectorPanel {
         let control = px(paint.cx.global::<lace_widgets::LaceStyle>().control_height);
         match &f.widget {
             Widget::Bool { text } => {
-                let check = check_box(&paint.ctx.emit, field, format!("{id}:toggle"), text);
+                let check = check_box(&paint.ctx.emit, field, format!("{id}:toggle"), text).wrap();
                 let key = format!("{}:{id}", target.uid);
-                row.child(hinted(check, f, key).debug_selector(sel(format!("{id}:toggle"))))
+                row.child(hinted(check, f, key).min_w_0().debug_selector(sel(format!("{id}:toggle"))))
             }
             // A drop-down, as on the node (Qt's `QComboBox` in both).
             Widget::Choice { items } => {
@@ -2216,9 +2247,15 @@ impl InspectorPanel {
                         .child(combo),
                 )
             }
+            Widget::Action { icon_only: true, .. } => {
+                ensure_lace(paint.ctx.theme, paint.cx);
+                let id = |f: &Field| panel_field_id(f, target.prefix);
+                row.child(icon_line(paint.ctx, field, id, paint.ctx.font_scale))
+            }
             Widget::Action { .. } => {
                 ensure_lace(paint.ctx.theme, paint.cx);
-                let button = lace_button(format!("{id}:press"), &f.caption_text());
+                let icon = ButtonIcon::of_action(f);
+                let button = lace_button_with(format!("{id}:press"), &f.caption_text(), icon);
                 let button = press_button(paint.ctx, field, button).fill();
                 let key = format!("{}:{id}", target.uid);
                 let boxed = control_box(format!("{id}:press"), button).min_w_0();
@@ -2833,10 +2870,16 @@ fn title_row(
             ("icon:lock-open", "Lock to what is shown", panel.target.is_some())
         };
         let (emit, k) = (ctx.emit.clone(), panel.key.to_string());
-        let icon = IconAction { action, tip };
-        row = row.child(icon_button(format!("{}pin", panel.prefix), icon, 1.0, enabled, move |_, cx| {
-            emit.emit(InspectorCommand::TogglePin(k.clone()), cx);
-        }));
+        let icon = IconAction { icon: ButtonIcon::of_label(action), tip };
+        row = row.child(icon_button(
+            format!("{}pin", panel.prefix),
+            icon,
+            ctx.font_scale,
+            enabled,
+            move |_, cx| {
+                emit.emit(InspectorCommand::TogglePin(k.clone()), cx);
+            },
+        ));
     }
     row.into_any_element()
 }
@@ -2961,9 +3004,16 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                 .child(toggle.debug_selector(sel(format!("{id}:toggle"))))
                 .into_any_element()
         }
+        Widget::Action { icon_only: true, .. } => {
+            ensure_lace(paint.ctx.theme, paint.cx);
+            let uid = target.uid;
+            let id = |f: &Field| format!("node-field:{uid}:{}", f.name.as_deref().unwrap_or(&f.kind));
+            row.child(icon_line(paint.ctx, target, id, z * fs)).into_any_element()
+        }
         Widget::Action { .. } => {
             ensure_lace(paint.ctx.theme, paint.cx);
-            let button = node_button(format!("{id}:press"), &f.caption_text(), z * fs);
+            let icon = ButtonIcon::of_action(f);
+            let button = node_button(format!("{id}:press"), &f.caption_text(), icon, z * fs);
             let button = press_button(paint.ctx, target, button).fill();
             let boxed = control_box(format!("{id}:press"), button);
             row.child(hinted(boxed, f, format!("{id}:press")).flex().flex_1()).into_any_element()

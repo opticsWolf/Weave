@@ -359,8 +359,11 @@ impl GroupDialog {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let handle = cx.entity().downgrade();
-        let b = crate::lace_button(id.clone(), label);
-        let b = if primary { b.default_button() } else { b };
+        let b = if primary {
+            crate::button_look::primary_button(id.clone(), label)
+        } else {
+            crate::lace_button(id.clone(), label)
+        };
         div().debug_selector(sel(id)).child(b.on_click(move |_, cx| {
             let _ = handle.update(cx, |d, cx| on(d, cx));
         }))

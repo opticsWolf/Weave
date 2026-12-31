@@ -228,6 +228,10 @@ pub struct ActionControl {
     pub on_click: Option<HookTarget>,
     /// `enabled = ...`, true unless the struct says otherwise.
     pub enabled: bool,
+    /// The button's look; what is left out follows from its label.
+    pub icon: Option<String>,
+    pub tone: Option<String>,
+    pub icon_only: Option<bool>,
     pub show_when: Option<ShowWhen>,
 }
 

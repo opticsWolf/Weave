@@ -1216,29 +1216,8 @@ All six fail without the change.
     (option A) or the minimum lift holds (option B); a light custom
     header with dark text darkens when selected and doesn't clip; an
     offset of zero or below is left alone.
-- **Button galleries: show one group of buttons at a time.** The two
-  gallery nodes, `SyncButtonGalleryNode` (`library/sync_button_test.py`)
-  and `SyncToolButtonGalleryNode`
-  (`library/sync_tool_button/nodes/sync_tool_button_test.py`), render
-  every entry of `SEMANTIC_CATEGORIES` at once, so they are very tall on
-  the canvas and in a group. To do:
-  - a category dropdown on top (a `QComboBox` registered `INTERNAL`,
-    `PASSIVE`, so it doesn't trigger a compute), with an "All" entry that
-    keeps today's full view for the visual check;
-  - build every button once, as now, so the port names stay stable
-    (`btn_<label>`) and saved files, mirrors and groups keep working;
-    switch groups by showing and hiding, not by rebuilding;
-  - one container widget per category (header and buttons, a form or a
-    grid), and `WidgetCore.bind_visibility(<dropdown port>, {category:
-    [...]})` to switch them, which re-fits the node (FIT) and reaches
-    mirrors (see `CHANGE_NOTES_VISIBILITY_RESIZE.md`);
-  - the categories still come from `SEMANTIC_CATEGORIES`, never from a
-    second list in the node;
-  - the selected category saves with the node, and the Button Gallery's
-    "Collapse labels" switch stays.
-  - Tests: switching the category resizes the node and shows only that
-    group, in the node and in a mirror; "All" shows every label; a saved
-    file restores the selection.
+- **Button galleries: show one group of buttons at a time.** Done in the native nodes `ButtonGallery`
+  and `IconButtonGallery`: a category dropdown and a search field.
 - **Session layouts: several saved layouts per graph file.** *Done
   (2026-10-03).* Builds on "Saving panel state" (above). Code:
   `weave/canvas/commands/layouts.py` (`LayoutCommandsMixin`,

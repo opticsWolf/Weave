@@ -111,7 +111,7 @@ Both are saved with the graph and arrive in `compute()`'s `inputs`.
 | `PermissionTree(name, label, default)` | `list[{"path", "mode"}]` | `PermissionFileTreeWidget` | a folder tree with a three-state box per path: blocked, read (partly checked), read + write. The value is the rules; a rule covers its subtree and the longest one wins (`weave.library.file_access`). The node shows the tree its folders with `ctx.display(name, scope(roots, ceiling=None))`; with a `ceiling` (upstream rules) a path keeps its grant until lowered and never rises above it. GPUI lists folders through the host (`fs.list`) |
 | `Display(name, label, default, muted=True)` | — | `QLabel` | read-only; write with `ctx.display` / `ui.display` |
 | `Progress(name, label)` | — | `QProgressBar` | read-only; values 0.0–1.0 |
-| `Action(name, label, on_click="method")` | — | `SyncButton` | calls `self.<method>(ui)` on the main thread |
+| `Action(name, label, on_click="method", icon=None, tone=None, icon_only=False)` | — | `SyncButton` | calls `self.<method>(ui)` on the main thread; the look is described in [NODE_LAYOUT](NODE_LAYOUT.md#buttons) |
 | `Separator()`, `Heading(text)` | — | rule / bold label | layout only |
 
 Every named control also accepts `description=` (tooltip) and `show_when=("trigger", value_or_tuple)`, the declarative form of `bind_visibility`. Value controls accept `debounce_ms=`.

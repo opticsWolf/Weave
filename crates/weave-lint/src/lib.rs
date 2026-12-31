@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as J, json};
+use weave_component::buttons::Tone;
 use weave_core::declaration::{
     CONTROL_KINDS, ControlDecl, DISPLAY_FORMATS, Declaration, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
     is_extension_control_kind, is_valid_control_kind,
@@ -99,6 +100,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format or an invalid `lines`"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
+    ("WL142", Severity::Error, "a button's look on a control that is not an action, or an unknown tone"),
     ("WL139", Severity::Warning, "a port type name is registered by two different owners or crates"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
@@ -363,6 +365,29 @@ fn name_rule(cx: &mut Ctx<'_>, loc: &str, what: &str, name: &str) {
     }
 }
 
+/// The `icon`, `tone` and `icon_only` of control *c*, which only a button has.
+fn button_look(cx: &mut Ctx<'_>, loc: &str, c: &ControlDecl) {
+    let set = [("icon", c.icon.is_some()), ("tone", c.tone.is_some()), ("icon_only", c.icon_only.is_some())];
+    if c.kind != "action" {
+        for (key, _) in set.iter().filter(|(_, set)| *set) {
+            cx.add("WL142", Severity::Error, loc, format!("only an action takes {key}, not a {}", c.kind));
+        }
+        return;
+    }
+    if let Some(tone) = c.tone.as_deref().filter(|t| Tone::parse(t).is_none()) {
+        cx.add("WL142", Severity::Error, loc, format!("unknown tone {tone:?}"));
+        cx.fix(format!("one of {}", Tone::ALL.map(|(name, _)| name).join(", ")));
+    }
+    let label = c.label.as_deref().or(c.name.as_deref()).unwrap_or_default();
+    if c.icon_only == Some(true)
+        && c.icon.is_none()
+        && weave_component::buttons::of_label(label, true).is_none()
+    {
+        cx.add("WL142", Severity::Error, loc, format!("{label:?} shows only its icon, and has none"));
+        cx.fix("name one with `icon`");
+    }
+}
+
 fn controls(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     let inputs: HashSet<&str> = d.inputs.iter().map(|p| p.name.as_str()).collect();
@@ -394,6 +419,7 @@ fn controls(cx: &mut Ctx<'_>) {
                 cx.add("WL129", Severity::Error, &loc, format!("a display's lines is 1 to 4, not {n}"));
             }
         }
+        button_look(cx, &loc, c);
         if c.is_layout() {
             if c.name.is_some() {
                 cx.add("WL114", Severity::Error, &loc, format!("a {} row has no name", c.kind));
@@ -2003,6 +2029,40 @@ mod tests {
         let msgs = with("float", None, Some(2));
         assert_eq!(msgs.len(), 1, "{msgs:?}");
         assert!(msgs[0].contains("plain display"), "{msgs:?}");
+    }
+
+    #[test]
+    fn only_an_action_has_an_icon_and_a_known_tone() {
+        let with = |c: ControlDecl| {
+            let mut d = clean();
+            d.controls.push(c);
+            let got = lint(&d, &Options::default());
+            got.into_iter().filter(|f| f.rule == "WL142").map(|f| f.message).collect::<Vec<_>>()
+        };
+        let action = |label: &str, icon: Option<&str>, tone: Option<&str>, icon_only: bool| ControlDecl {
+            kind: "action".into(),
+            name: Some("press".into()),
+            label: Some(label.into()),
+            role: Some("ACTION".into()),
+            datatype: Some("any".into()),
+            on_click: Some("go".into()),
+            icon: icon.map(Into::into),
+            tone: tone.map(Into::into),
+            icon_only: Some(icon_only),
+            ..Default::default()
+        };
+        assert!(with(action("Save", None, None, true)).is_empty());
+        assert!(with(action("Mine", Some("star"), Some("warning"), true)).is_empty());
+        assert!(with(action("Mine", None, None, false)).is_empty());
+        let msgs = with(action("Mine", None, Some("red"), true));
+        assert_eq!(msgs.len(), 2, "{msgs:?}");
+        let text = ControlDecl {
+            kind: "text".into(),
+            name: Some("t".into()),
+            icon: Some("star".into()),
+            ..Default::default()
+        };
+        assert_eq!(with(text), ["only an action takes icon, not a text"]);
     }
 
     #[test]

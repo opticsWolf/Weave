@@ -63,6 +63,7 @@ use std::time::{Duration, Instant};
 
 use lyon::tessellation::{LineCap, LineJoin};
 
+use button_look::ButtonIcon;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, TextareaState};
@@ -83,6 +84,7 @@ pub use weave_gpui_ext;
 pub use weave_view;
 
 pub mod app_shell;
+pub mod button_look;
 pub mod canvas_pane;
 pub mod chart;
 pub use weave_chart::view as chart_view;
@@ -228,8 +230,7 @@ pub fn metrics_for(theme: &NodeTheme, font_scale: f32) -> Metrics {
         separator_row: SEPARATOR_ROW * k,
         tall_row: TALL_ROW * k,
         form_gap: FORM_TOP + FORM_BOTTOM,
-        // A 12 px caption character, on average (Segoe UI).
-        form_char: 6.5 * k,
+        form_char: weave_view::form::CHAR_WIDTH * k,
         form_inset: FORM_INSET,
         spread_ports: false,
         grip: weave_view::Grip {
@@ -340,28 +341,25 @@ fn hsla(c: Rgba) -> Hsla {
     lace_gpui::skin::hsla(c)
 }
 
-/// Lace's `QPushButton` labelled *label*, with `SyncButton`'s icon for it;
+/// Lace's `QPushButton` labelled *label*, with the icon Weave has for it;
 /// a one-character label (an arrow) keeps to its own width. The caller
 /// has the Lace style installed (`ensure_lace`).
 pub(crate) fn lace_button(id: impl Into<SharedString>, label: &str) -> PushButton {
-    let button = PushButton::new(ElementId::Name(id.into()), label.to_string());
-    let button = if label.chars().count() == 1 { button.min_width(0.0) } else { button };
-    match label_glyph(label, 1.0) {
-        Some(glyph) => button.icon(glyph),
-        None => button,
-    }
+    lace_button_with(id, label, ButtonIcon::of_label(label))
 }
 
-/// The glyph for a button labelled *label* (Qt's `SEMANTIC_MAP`), or for
-/// `icon:<stem>`, that widget icon itself; *k* times its size.
-fn label_glyph(label: &str, k: f32) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
-    let (stem, tint) =
-        icons::button_icon(label).or_else(|| label.strip_prefix("icon:").map(|s| (s, None)))?;
-    let svg = icons::widget_icon(stem)?;
-    Some(move |ink: Hsla| {
-        let c: Hsla = tint.map_or(ink, |t| gpui_kit::rgb(t).into());
-        gpui_kit::svg().data(svg).flex_none().size(px(BUTTON_ICON * k)).text_color(c).into_any_element()
-    })
+/// [`lace_button`] with *icon*, whatever its label's is.
+pub(crate) fn lace_button_with(
+    id: impl Into<SharedString>,
+    label: &str,
+    icon: Option<ButtonIcon>,
+) -> PushButton {
+    let button = PushButton::new(ElementId::Name(id.into()), label.to_string());
+    let button = if label.chars().count() == 1 { button.min_width(0.0) } else { button };
+    match icon {
+        Some(icon) => button.icon(move |ink| icon.draw(ink)),
+        None => button,
+    }
 }
 
 /// The shade behind a dialog, which it centres. While it is up the window
@@ -381,11 +379,16 @@ pub(crate) fn dialog_backdrop() -> gpui_kit::Div {
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
 
-/// [`lace_button`] in a node, at scale *k* (zoom times font size): the icon
+/// [`lace_button_with`] in a node, at scale *k* (zoom times font size): the icon
 /// and the label are drawn together, scaled, as the button's face, centred
 /// on the box Lace gives the icon, whatever its size.
-pub(crate) fn node_button(id: impl Into<SharedString>, label: &str, k: f32) -> PushButton {
-    let Some(glyph) = label_glyph(label, k) else { return lace_button(id, label) };
+pub(crate) fn node_button(
+    id: impl Into<SharedString>,
+    label: &str,
+    icon: Option<ButtonIcon>,
+    k: f32,
+) -> PushButton {
+    let Some(icon) = icon else { return lace_button_with(id, label, None) };
     let label = SharedString::from(label.to_string());
     PushButton::new(ElementId::Name(id.into()), "").min_width(0.0).icon(move |ink| {
         // Wide enough for any label: the button clips it.
@@ -407,7 +410,7 @@ pub(crate) fn node_button(id: impl Into<SharedString>, label: &str, k: f32) -> P
                     .justify_center()
                     .gap(px(6.0 * k))
                     .whitespace_nowrap()
-                    .child(glyph(ink))
+                    .child(icon.draw(ink))
                     .child(label.clone()),
             )
             .into_any_element()

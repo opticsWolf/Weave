@@ -13,6 +13,7 @@
 //! No toolkit and no engine: the linter and every front end read a view with
 //! the same code, so what the linter accepts is what a window shows.
 
+pub mod buttons;
 mod check;
 mod env;
 mod model;

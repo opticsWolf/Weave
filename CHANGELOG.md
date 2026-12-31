@@ -5,11 +5,30 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Button galleries, and button colours that follow the theme
+
+- **Button Gallery** and **Icon Button Gallery** (**Demo / Utility**) are back: every button Weave has an
+  icon for, with its text or as an icon alone. A dropdown picks the category, and a search field narrows
+  the buttons while one types.
+- The red, yellow, green and blue of button icons are the theme's own, and stand out from the button in
+  every theme. They were the same four shades everywhere.
+- A node can use these buttons by their label alone. An `action` also takes an `icon`, a `tone` and
+  `icon_only`; icon buttons that follow each other share a line. The Python and Rust SDKs have them too.
+
 ### Settings are kept on Windows
 
 - Weave remembers the theme, modern look, accent colour in panels, text size, grid and trace style, grid
   snapping, auto-align, and the minimap's corner and pin. Started from the Windows desktop it kept none
   of them, nor the recent files: it looked for its settings folder only where a Unix shell names it.
+
+### Labels in large text
+
+- In a larger text size the labels in nodes are no longer covered by the fields beside them, and drop-downs,
+  number fields and buttons get the room their text needs. Some nodes are a little wider for it.
+- In the inspector and the mirrors, a label or a check box's text that is too long for the panel takes
+  more lines instead of being cut off.
+- The icons in menus, on tabs, in the sidebar and in the panels grow and shrink with the text size, and
+  so do the tab bars and their buttons. The text size goes from 75 % to 150 %.
 
 ### Ranges with a step of 0, and arrays that are too large
 

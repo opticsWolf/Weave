@@ -527,19 +527,35 @@ class Progress(Control):
     kind: ClassVar[str] = "progress"
 
 
+#: What the colour of an :class:`Action`'s icon can say.
+TONES = ("neutral", "success", "warning", "danger", "info", "accent")
+
+
 @dataclass(frozen=True)
 class Action(Control):
     """A button.  Clicking calls ``definition.<on_click>(ui)`` on the main thread.
 
-    ``label`` is the button text, not a row caption.
+    ``label`` is the button text, not a row caption. A label Weave knows
+    ("Save", "Delete", "Refresh", ...; the Button Gallery node shows them all)
+    brings its icon and colour. A button with a label of its own can name an
+    ``icon`` and a ``tone`` (:data:`TONES`): what the icon's colour means, which
+    the theme turns into a colour. With ``icon_only`` the button shows its icon
+    alone and its label on hover, and shares a line with the ones next to it.
     """
     _: KW_ONLY
     on_click: str = ""
     enabled: bool = True
+    icon: str = ""
+    tone: str = ""
+    icon_only: bool = False
 
     persisted: ClassVar[bool] = False
     datatype: ClassVar[str] = "any"
     kind: ClassVar[str] = "action"
+
+    def __post_init__(self) -> None:
+        if self.tone and self.tone not in TONES:
+            raise ValueError(f"Action {self.name!r}: tone is one of {', '.join(TONES)}, not {self.tone!r}")
 
 
 # ───────────────────────────── layout ─────────────────────────────────────

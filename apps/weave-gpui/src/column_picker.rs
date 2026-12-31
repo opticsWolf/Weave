@@ -31,7 +31,13 @@ use gpui_kit::gpui::{
 
 /// Defers `RenderOnce::render` until `request_layout` so it runs inside
 /// `lace_widgets::with_font_scale` on zoomed nodes (works on both `gpui` and `gpui-fast`).
-struct OnceEl<T>(Option<T>);
+pub(crate) struct OnceEl<T>(Option<T>);
+
+impl<T> OnceEl<T> {
+    pub(crate) fn new(el: T) -> Self {
+        OnceEl(Some(el))
+    }
+}
 
 impl<T: RenderOnce> Element for OnceEl<T> {
     type RequestLayoutState = AnyElement;

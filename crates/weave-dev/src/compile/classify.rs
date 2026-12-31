@@ -93,6 +93,8 @@ const STDLIB_SHAPE_KINDS: &[&str] = &[
     "MakeDictionary",
     "JoinText",
     "TextTemplate",
+    "ButtonGallery",
+    "IconButtonGallery",
 ];
 
 /// The same for `weave_nodes_array::structure`.

@@ -143,6 +143,12 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
     elif isinstance(c, Action):
         out["on_click"] = c.on_click
         out["enabled"] = c.enabled
+        if c.icon:
+            out["icon"] = c.icon
+        if c.tone:
+            out["tone"] = c.tone
+        if c.icon_only:
+            out["icon_only"] = True
     if isinstance(c, ValueControl):
         out["debounce_ms"] = c.debounce_ms
     return out
@@ -218,6 +224,9 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
     if kind == "action":
         args["on_click"] = schema.get("on_click", "")
         args["enabled"] = schema.get("enabled", True)
+        args["icon"] = schema.get("icon", "")
+        args["tone"] = schema.get("tone", "")
+        args["icon_only"] = bool(schema.get("icon_only", False))
     if "default" in schema and kind != "action":
         default = schema["default"]
         args["default"] = tuple(default) if isinstance(default, list) else default

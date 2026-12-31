@@ -1,0 +1,418 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Action & Execution",
+    "description": "Which category of buttons to show.",
+    "kind": "choice",
+    "label": "Category",
+    "name": "category",
+    "options": [
+     {
+      "label": "All",
+      "value": "All",
+      "doc": "Every category."
+     },
+     {
+      "label": "Action & Execution",
+      "value": "Action & Execution",
+      "doc": "The buttons of Action & Execution."
+     },
+     {
+      "label": "Decisions & Dialogs",
+      "value": "Decisions & Dialogs",
+      "doc": "The buttons of Decisions & Dialogs."
+     },
+     {
+      "label": "Navigation & Flow",
+      "value": "Navigation & Flow",
+      "doc": "The buttons of Navigation & Flow."
+     },
+     {
+      "label": "File & System Ops",
+      "value": "File & System Ops",
+      "doc": "The buttons of File & System Ops."
+     },
+     {
+      "label": "Account & Access",
+      "value": "Account & Access",
+      "doc": "The buttons of Account & Access."
+     },
+     {
+      "label": "Editing",
+      "value": "Editing",
+      "doc": "The buttons of Editing."
+     },
+     {
+      "label": "Selection & Search",
+      "value": "Selection & Search",
+      "doc": "The buttons of Selection & Search."
+     },
+     {
+      "label": "Graph & Canvas",
+      "value": "Graph & Canvas",
+      "doc": "The buttons of Graph & Canvas."
+     },
+     {
+      "label": "Data & Transfer",
+      "value": "Data & Transfer",
+      "doc": "The buttons of Data & Transfer."
+     },
+     {
+      "label": "Status & Diagnostics",
+      "value": "Status & Diagnostics",
+      "doc": "The buttons of Status & Diagnostics."
+     },
+     {
+      "label": "Sharing & Publishing",
+      "value": "Sharing & Publishing",
+      "doc": "The buttons of Sharing & Publishing."
+     },
+     {
+      "label": "Organisation",
+      "value": "Organisation",
+      "doc": "The buttons of Organisation."
+     },
+     {
+      "label": "Settings & Help",
+      "value": "Settings & Help",
+      "doc": "The buttons of Settings & Help."
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "",
+    "description": "Show only buttons whose name or icon contains this. If the category has none, the other categories are searched.",
+    "kind": "text",
+    "label": "Search",
+    "name": "search",
+    "persisted": true,
+    "placeholder": "Name or icon",
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Press a button",
+    "description": "The button pressed last.",
+    "kind": "display",
+    "label": "Status",
+    "muted": false,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": false
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "last_action": ""
+    },
+    "params": {},
+    "title": "Nothing pressed yet"
+   }
+  ],
+  "execution": "manual",
+  "format": "weave-declaration-2",
+  "kind": "ButtonGallery",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "button test",
+    "icon test",
+    "toolbar"
+   ],
+   "class": "Demo",
+   "description": "Shows every button that has a ready-made icon and colour, with its text, by category. Pick a category or type to search; pressing a button sends its name to the output.",
+   "icon": "hand-click",
+   "name": "Button Gallery",
+   "subclass": "Utility",
+   "summary": "Browse the ready-made buttons with their texts.",
+   "supersedes": [],
+   "tags": [
+    "button",
+    "gallery",
+    "icon",
+    "demo",
+    "testing"
+   ],
+   "title": "Button Gallery",
+   "version": null
+  },
+  "module": "weave.library.button_gallery",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The name of the button pressed last; empty before the first press.",
+     "name": "last_action",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:31a6f6ac43b9e8fd0fb637a44f88b14195d0aa22dc38d6d787f5230483da3bb3"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "category",
+    "search"
+   ],
+   "shape_doc": "A heading for each category shown and one button for each of its entries. The search narrows them; with no match in the category, the other categories are searched."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "File & System Ops",
+    "description": "Which category of buttons to show.",
+    "kind": "choice",
+    "label": "Category",
+    "name": "category",
+    "options": [
+     {
+      "label": "All",
+      "value": "All",
+      "doc": "Every category."
+     },
+     {
+      "label": "File & System Ops",
+      "value": "File & System Ops",
+      "doc": "The buttons of File & System Ops."
+     },
+     {
+      "label": "Advanced File Ops",
+      "value": "Advanced File Ops",
+      "doc": "The buttons of Advanced File Ops."
+     },
+     {
+      "label": "Edit & Clipboard",
+      "value": "Edit & Clipboard",
+      "doc": "The buttons of Edit & Clipboard."
+     },
+     {
+      "label": "Text & Formatting",
+      "value": "Text & Formatting",
+      "doc": "The buttons of Text & Formatting."
+     },
+     {
+      "label": "View & Layout",
+      "value": "View & Layout",
+      "doc": "The buttons of View & Layout."
+     },
+     {
+      "label": "Data & Operations",
+      "value": "Data & Operations",
+      "doc": "The buttons of Data & Operations."
+     },
+     {
+      "label": "Database",
+      "value": "Database",
+      "doc": "The buttons of Database."
+     },
+     {
+      "label": "Cloud & DevOps",
+      "value": "Cloud & DevOps",
+      "doc": "The buttons of Cloud & DevOps."
+     },
+     {
+      "label": "Action & Execution",
+      "value": "Action & Execution",
+      "doc": "The buttons of Action & Execution."
+     },
+     {
+      "label": "Coding & Debug",
+      "value": "Coding & Debug",
+      "doc": "The buttons of Coding & Debug."
+     },
+     {
+      "label": "Media & Playback",
+      "value": "Media & Playback",
+      "doc": "The buttons of Media & Playback."
+     },
+     {
+      "label": "Security & User",
+      "value": "Security & User",
+      "doc": "The buttons of Security & User."
+     },
+     {
+      "label": "Communication",
+      "value": "Communication",
+      "doc": "The buttons of Communication."
+     },
+     {
+      "label": "Navigation & Flow",
+      "value": "Navigation & Flow",
+      "doc": "The buttons of Navigation & Flow."
+     },
+     {
+      "label": "Graph & Canvas",
+      "value": "Graph & Canvas",
+      "doc": "The buttons of Graph & Canvas."
+     },
+     {
+      "label": "Charts & Analysis",
+      "value": "Charts & Analysis",
+      "doc": "The buttons of Charts & Analysis."
+     },
+     {
+      "label": "Math & Logic",
+      "value": "Math & Logic",
+      "doc": "The buttons of Math & Logic."
+     },
+     {
+      "label": "Shapes & Drawing",
+      "value": "Shapes & Drawing",
+      "doc": "The buttons of Shapes & Drawing."
+     },
+     {
+      "label": "Time & Scheduling",
+      "value": "Time & Scheduling",
+      "doc": "The buttons of Time & Scheduling."
+     },
+     {
+      "label": "Status & Notification",
+      "value": "Status & Notification",
+      "doc": "The buttons of Status & Notification."
+     },
+     {
+      "label": "AI & Automation",
+      "value": "AI & Automation",
+      "doc": "The buttons of AI & Automation."
+     },
+     {
+      "label": "Measurement & Units",
+      "value": "Measurement & Units",
+      "doc": "The buttons of Measurement & Units."
+     },
+     {
+      "label": "Media & Capture",
+      "value": "Media & Capture",
+      "doc": "The buttons of Media & Capture."
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "",
+    "description": "Show only buttons whose name or icon contains this. If the category has none, the other categories are searched.",
+    "kind": "text",
+    "label": "Search",
+    "name": "search",
+    "persisted": true,
+    "placeholder": "Name or icon",
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Press a button",
+    "description": "The button pressed last.",
+    "kind": "display",
+    "label": "Status",
+    "muted": false,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "cheap",
+   "deterministic": false
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "last_action": ""
+    },
+    "params": {},
+    "title": "Nothing pressed yet"
+   }
+  ],
+  "execution": "manual",
+  "format": "weave-declaration-2",
+  "kind": "IconButtonGallery",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "button test",
+    "icon test",
+    "toolbar"
+   ],
+   "class": "Demo",
+   "description": "Shows every ready-made icon button, eight to a row, by category. Pick a category or type to search; pressing a button sends its name to the output.",
+   "icon": "hand-click",
+   "name": "Icon Button Gallery",
+   "subclass": "Utility",
+   "summary": "Browse the ready-made icon buttons.",
+   "supersedes": [],
+   "tags": [
+    "button",
+    "gallery",
+    "icon",
+    "toolbar",
+    "grid",
+    "demo",
+    "testing"
+   ],
+   "title": "Icon Button Gallery",
+   "version": null
+  },
+  "module": "weave.library.button_gallery",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "The name of the button pressed last; empty before the first press.",
+     "name": "last_action",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:338ad1828d5a31f201009e0da655bc021eafebc06d8f3c367d186fbba19d3385"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "category",
+    "search"
+   ],
+   "shape_doc": "A heading for each category shown and one button for each of its entries. The search narrows them; with no match in the category, the other categories are searched."
+  }
+ }
+]

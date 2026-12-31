@@ -1458,7 +1458,7 @@ impl DockHost {
                 }),
             ))
             .child(div().debug_selector(sel("layouts:ok".into())).child(
-                crate::lace_button("layouts:ok", "OK").default_button().on_click(move |_, cx| {
+                crate::button_look::primary_button("layouts:ok", "OK").on_click(move |_, cx| {
                     let _ = ok.update(cx, |w, cx| {
                         DockHost::accept_layouts(&mut w.inspector, &mut w.panels, &mut w.file, cx);
                     });

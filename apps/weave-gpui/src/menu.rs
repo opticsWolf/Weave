@@ -415,7 +415,7 @@ fn lace_entries(
                     a = a.icon(Rc::new(move |c: gpui_kit::Hsla| {
                         gpui_kit::svg()
                             .data(&svg)
-                            .size(px(lace_widgets::icons::SIZE))
+                            .size(menu_px(lace_widgets::icons::SIZE))
                             .text_color(c)
                             .into_any_element()
                     }));
@@ -426,7 +426,7 @@ fn lace_entries(
                 if let Some(c) = e.swatch {
                     a = a.icon(Rc::new(move |_: gpui_kit::Hsla| {
                         div()
-                            .size(px(12.0))
+                            .size(menu_px(12.0))
                             .rounded_sm()
                             .bg(c)
                             .border_1()
@@ -443,6 +443,11 @@ fn lace_entries(
         .collect()
 }
 
+/// *size* px at the default font size, growing with it as a menu's text does.
+fn menu_px(size: f32) -> gpui_kit::Rems {
+    gpui_kit::rems(size / 16.0)
+}
+
 /// Two overlapping dots, the second over the first, each with a thin rim
 /// that shows it on a menu of its own colour.
 fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
@@ -451,8 +456,8 @@ fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
         let dot = |c: gpui_kit::Hsla| {
             div()
                 .absolute()
-                .top(px((lace_widgets::icons::SIZE - DOT) / 2.0))
-                .size(px(DOT))
+                .top(menu_px((lace_widgets::icons::SIZE - DOT) / 2.0))
+                .size(menu_px(DOT))
                 .rounded_full()
                 .bg(c)
                 .border_1()
@@ -460,7 +465,7 @@ fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
         };
         div()
             .relative()
-            .size(px(lace_widgets::icons::SIZE))
+            .size(menu_px(lace_widgets::icons::SIZE))
             .child(dot(dots[0]).left_0())
             .child(dot(dots[1]).right_0())
             .into_any_element()
@@ -472,7 +477,7 @@ fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
 /// grows and shrinks as it moves.
 fn font_size_row(scale: f32, icon: Option<Icon>, emit: MenuEmitter) -> MenuEntry {
     use lace_widgets::controls::container::{MENU_INSET, MENU_LEAD};
-    MenuEntry::widget(240.0 * scale + MENU_LEAD, move |_, cx| {
+    MenuEntry::widget((240.0 + MENU_LEAD) * scale, move |_, cx| {
         let style = cx.lace().clone();
         let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
         let pct = (scale * 100.0).round();
@@ -496,7 +501,7 @@ fn font_size_row(scale: f32, icon: Option<Icon>, emit: MenuEmitter) -> MenuEntry
                     .items_center()
                     .child(
                         div()
-                            .w(px(MENU_LEAD))
+                            .w(px(MENU_LEAD * scale))
                             .flex()
                             .justify_center()
                             .children(icon.as_ref().map(|icon| icon(cx.theme().foreground))),
@@ -655,7 +660,7 @@ impl CanvasMenu {
 const MENU_MARGIN: f32 = 8.0;
 
 /// The canvas menu's (and a dropped wire's) width, px: one width however
-/// its results come and go.
+/// its results come and go, at a font size of 100 %.
 const SEARCH_MENU_WIDTH: f32 = 330.0;
 
 /// How many nodes a search shows at once; it scrolls to the others.
@@ -2350,7 +2355,8 @@ impl MenuController {
         let height = menu.max_height(f32::from(window.viewport_size().height), row);
         let search = lace_widgets::icons::named("search", cx);
         let input = self.keyboard.field.as_ref().map(|f| &f.input);
-        let lace = lace_menu(menu, input, entries, height, search, &emit);
+        let scale = cx.lace().font_scale;
+        let lace = lace_menu(menu, input, entries, (height, scale), search, &emit);
         // Where the canvas menu is, for a search to open in its place.
         let at = self.keyboard.field.as_ref().filter(|_| !menu.lists_nodes()).map(|f| f.at.clone());
         let here = at.map(|at| {
@@ -2387,13 +2393,14 @@ impl MenuController {
     }
 }
 
-/// Lace's menu for *menu*, its *entries* given, its list *height* px at most;
+/// Lace's menu for *menu*, its *entries* given, its list *height* px at most, at
+/// the font size *scale*;
 /// *input* is its search field, *search* the icon in it.
 fn lace_menu(
     menu: &CanvasMenu,
     input: Option<&Entity<InputState>>,
     entries: Vec<MenuEntry>,
-    height: f32,
+    (height, scale): (f32, f32),
     search: Option<Icon>,
     emit: &MenuEmitter,
 ) -> Menu {
@@ -2401,7 +2408,7 @@ fn lace_menu(
     let mut lace =
         Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
             .empty_text(menu.empty_text())
-            .min_width(160.0)
+            .min_width(160.0 * scale)
             .max_height(height)
             .on_hover(move |path, window, cx| {
                 hover.emit(MenuCommand::Menu(MenuOp::Hover(path.to_vec())), window, cx);
@@ -2415,7 +2422,7 @@ fn lace_menu(
     }
     // The menu itself one width, its submenus their own.
     if menu.searchable() {
-        lace = lace.width(SEARCH_MENU_WIDTH);
+        lace = lace.width(SEARCH_MENU_WIDTH * scale);
     }
     // A search keeps its field on top, over the list it filters, which
     // scrolls; the canvas menu's is a row of its own at the bottom.
@@ -2566,7 +2573,7 @@ fn note(
     });
     let close = ToolButton::new(SharedString::from(format!("{selector}:close:button")), "")
         .auto_raise()
-        .icon(div().size(px(lace_widgets::icons::SIZE)).child(cross))
+        .icon(div().size(menu_px(lace_widgets::icons::SIZE)).child(cross))
         .on_click(move |window, cx| emit.emit(MenuCommand::Dismiss(which), window, cx));
     div()
         .id(selector)
