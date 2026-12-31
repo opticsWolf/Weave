@@ -15,6 +15,12 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - A node can use these buttons by their label alone. An `action` also takes an `icon`, a `tone` and
   `icon_only`; icon buttons that follow each other share a line. The Python and Rust SDKs have them too.
 
+### Folding a node
+
+- A node or a group keeps its width when its ports fold and when it is minimized. It got narrower when
+  its port names or its fields had made it wide.
+- The minimize button of a node with folded ports is a circle again; its darker lower half had corners.
+
 ### Settings are kept on Windows
 
 - Weave remembers the theme, modern look, accent colour in panels, text size, grid and trace style, grid

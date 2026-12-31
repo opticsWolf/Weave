@@ -347,9 +347,20 @@ fn a_node_keeps_room_for_its_port_labels_and_its_title() {
     n.inputs = vec![port(long, "some_very_long_datatype")];
     n.outputs = vec![port(long, "some_very_long_datatype")];
     assert_eq!(labels_least_width(&n, 6.5), PORT_LABEL_MAX_WIDTH);
-    // Folded ports give their labels up.
+    // Folded ports keep their room: folding does not make a node narrower.
     n.ports_collapsed = true;
-    assert!(labels_least_width(&n, 6.5) < PORT_LABEL_MAX_WIDTH);
+    assert_eq!(labels_least_width(&n, 6.5), PORT_LABEL_MAX_WIDTH);
+    // Nor does minimizing it, sized by hand or not.
+    n.form_width = 340.0;
+    for size in [None, Some((200.0, 300.0)), Some((500.0, 300.0))] {
+        n.size = size;
+        let widths = [(false, false), (true, false), (true, true), (false, true)].map(|(ports, mini)| {
+            (n.ports_collapsed, n.minimized) = (ports, mini);
+            weave_view::geometry::node_box(&n, &view().metrics).rect.w
+        });
+        assert_eq!(widths, [size.map_or(340.0, |s| s.0.max(340.0)); 4], "{size:?}");
+    }
+    (n.ports_collapsed, n.minimized) = (false, false);
 
     // Laid out with a character width, a node keeps it: its box is never
     // narrower than its labels.

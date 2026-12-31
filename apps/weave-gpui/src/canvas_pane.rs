@@ -2306,21 +2306,29 @@ impl CanvasRenderer<'_> {
             .bg(hsla(if minimized { t.minimize_minimized } else { t.minimize_normal }))
             .hover(move |s| s.bg(hsla(hover)))
             .when(collapsed && !minimized, |d| {
-                // The lower half: as wide as the circle, half as high, its
-                // lower corners rounded by the radius.
+                // The lower half: the whole circle again, all but its lower
+                // half cut off (GPUI rounds a box by half its height at
+                // most, which would leave corners outside the circle).
                 d.child(
                     div()
-                        .id("half")
                         .absolute()
                         .left_0()
                         .bottom_0()
                         .w(px(mini))
-                        .h(px(mini / 2.0))
-                        .rounded_bl(px(mini / 2.0))
-                        .rounded_br(px(mini / 2.0))
-                        .bg(hsla(t.minimize_minimized))
+                        .h(px((mini / 2.0).round()))
+                        .overflow_hidden()
                         .debug_selector(sel(format!("minimize-half:{uid}")))
-                        .group_hover(group, move |s| s.bg(hsla(hover))),
+                        .child(
+                            div()
+                                .id("half")
+                                .absolute()
+                                .left_0()
+                                .bottom_0()
+                                .size(px(mini))
+                                .rounded_full()
+                                .bg(hsla(t.minimize_minimized))
+                                .group_hover(group, move |s| s.bg(hsla(hover))),
+                        ),
                 )
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

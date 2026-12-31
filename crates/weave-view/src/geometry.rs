@@ -616,7 +616,8 @@ pub fn port_label(name: &str, type_label: &str) -> String {
 /// The least width a node needs to show its own labels when a caption
 /// character is *ch* wide: its title beside the header's controls, and its
 /// widest input label beside its widest output one with [`PORT_LABEL_GAP`]
-/// between them and [`PORT_LABEL_INSET`] at each edge. Capped at
+/// between them and [`PORT_LABEL_INSET`] at each edge. Folded ports count
+/// too, so a node keeps its width through its minimize steps. Capped at
 /// [`PORT_LABEL_MAX_WIDTH`], and zero without a character width (a shell that
 /// draws no labels from the form).
 pub fn labels_least_width(node: &NodeView, ch: f64) -> f64 {
@@ -627,7 +628,7 @@ pub fn labels_least_width(node: &NodeView, ch: f64) -> f64 {
         ports.iter().map(|p| port_label(&p.name, &p.type_label).chars().count() as f64).fold(0.0, f64::max)
     };
     let title = node.title.chars().count() as f64 * ch + HEADER_ACTIONS_ROOM;
-    let ports = if node.ports_collapsed || node.inputs.is_empty() || node.outputs.is_empty() {
+    let ports = if node.inputs.is_empty() || node.outputs.is_empty() {
         0.0
     } else {
         chars(&node.inputs) * ch + PORT_LABEL_GAP + chars(&node.outputs) * ch + 2.0 * PORT_LABEL_INSET
@@ -641,21 +642,20 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
     let summary = node.minimized || node.ports_collapsed;
     // Collapsed ports give up their rows (Qt's `_port_area_extent`).
     let port_area = if node.ports_collapsed { 0.0 } else { rows * m.port_row };
-    let (w, h) = match (node.size, node.minimized) {
-        (_, true) => (node.size.map_or(m.node_width, |s| s.0), m.header),
-        (Some((w, h)), false) => {
+    // The same width full, with folded ports and minimized.
+    let w = node.size.map_or(m.node_width, |s| s.0).max(node.form_width);
+    let h = match (node.size, node.minimized) {
+        (_, true) => m.header,
+        (Some((_, h)), false) => {
             let folded = if node.ports_collapsed { rows * m.port_row } else { 0.0 };
             // Ports kept in rows under the header take their room above the
             // form, so a saved size (Qt's, with smaller rows) never lets the
             // form run past the node's bottom.
             let ports = if m.spread_ports { 0.0 } else { port_area };
             let least = m.header + ports + 2.0 * m.body_padding + node.form_height;
-            (w.max(node.form_width), (h - folded).max(least).max(m.header))
+            (h - folded).max(least).max(m.header)
         }
-        (None, false) => (
-            m.node_width.max(node.form_width),
-            m.header + port_area + 2.0 * m.body_padding + node.form_height,
-        ),
+        (None, false) => m.header + port_area + 2.0 * m.body_padding + node.form_height,
     };
     let rect = Rect::new(node.pos.0, node.pos.1, w, h);
     let header = Rect::new(rect.x, rect.y, w, m.header);
@@ -742,13 +742,12 @@ pub fn group_box(
     // them, one too short for them stacked lays them side by side. It goes
     // as narrow as one column of them, and as short as they then allow.
     let least_width = (least_width(&spec.layout, &leaf) + chrome.0).max(m.node_width);
-    let (w, h) = if spec.minimized {
-        (spec.size.0.max(m.node_width), m.header)
+    let w = if spec.size.0 > 0.0 { spec.size.0.max(least_width) } else { natural_size.0 };
+    let h = if spec.minimized {
+        m.header
     } else {
-        let w = if spec.size.0 > 0.0 { spec.size.0.max(least_width) } else { natural_size.0 };
         let at = |fit| chrome.1 + height(&spec.layout, w - chrome.0, &leaf, fit);
-        let h = if spec.size.1 > 0.0 { spec.size.1.max(at(Fit::Least)) } else { at(Fit::Preferred) };
-        (w, h)
+        if spec.size.1 > 0.0 { spec.size.1.max(at(Fit::Least)) } else { at(Fit::Preferred) }
     };
     let rect = Rect::new(x, y, w, h);
     let header = Rect::new(x, y, w, m.header);
