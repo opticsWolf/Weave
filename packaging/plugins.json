@@ -97,7 +97,7 @@
     },
     {
       "id": "opticswolf/silk",
-      "version": "0.7.3",
+      "version": "0.7.4",
       "weave": ">=0.3,<0.4",
       "contracts": {
         "weave-node": "2.0",
@@ -111,16 +111,16 @@
       },
       "platforms": {
         "windows-x86_64": {
-          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.3/silk-v0.7.3-windows-x86_64.zip",
-          "sha256": "85f0dd5ed9d7e9c8737a55bcceaee97a21a28a497c2a0565ceac77e4470c9240"
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.4/silk-v0.7.4-windows-x86_64.zip",
+          "sha256": "04110a1a9ccf20f7941710e2350ffcc1946e1d223ee94621a6928944ca59635d"
         },
         "linux-x86_64": {
-          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.3/silk-v0.7.3-linux-x86_64.zip",
-          "sha256": "092e07469deb5db188b02098f185ed062e2af3350eea9d36a2a8e38b960c4523"
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.4/silk-v0.7.4-linux-x86_64.zip",
+          "sha256": "cb04a1fba539fa4d6b1e2eb2a6946fdf462152584d92179a263fa21691bd29a6"
         },
         "macos-aarch64": {
-          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.3/silk-v0.7.3-macos-aarch64.zip",
-          "sha256": "92ffe2d257aa60774c3ebcbfcc0fafe172015e12208be950ffc983a27814d189"
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.4/silk-v0.7.4-macos-aarch64.zip",
+          "sha256": "d2e1a8ea05d87cbaec9471e7d6c829a5d0705998efbb9e0b194d0229833a382c"
         }
       }
     }
