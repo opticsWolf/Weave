@@ -925,3 +925,41 @@ fn a_finished_page_that_does_not_match_asks_for_a_reload() {
         "no partial match is applied"
     );
 }
+
+#[test]
+fn calls_that_ran_side_by_side_keep_their_rows_after_the_run() {
+    let entry = |id: &str, role, body| agent_ui::Entry {
+        id: id.into(),
+        role,
+        at: Some("2027-01-01T10:00:00Z".into()),
+        body,
+        pictures: Vec::new(),
+    };
+    let run = |prefix: &str| -> Vec<agent_ui::Entry> {
+        let call = |id: &str| {
+            let body =
+                EntryBody::ToolCall { call: id.into(), tool: "fs.read".into(), args: Content::inline("{}") };
+            entry(&format!("{prefix}{id}"), Role::Assistant, body)
+        };
+        let result = |id: &str| {
+            let body = EntryBody::ToolResult {
+                call: id.into(),
+                tool: "fs.read".into(),
+                is_error: false,
+                content: Content::inline("ok"),
+            };
+            entry(&format!("{prefix}{id}-result"), Role::Tool, body)
+        };
+        vec![call("c1"), call("c2"), result("c1"), result("c2")]
+    };
+    let mut model = TranscriptModel::new();
+    let mut binding = TranscriptBinding::new("n");
+    let frames: Vec<_> = run("live-").into_iter().map(FakeAgentPlugin::entry_frame).collect();
+    binding.apply_stream_window(0, 0, &frames, &mut model);
+    assert_eq!(model.len(), 2);
+    let page = agent_ui::HistoryPage { session: "s".into(), entries: run("kept-"), before: None };
+    assert!(binding.reconcile_finished(&page, &mut model), "no reload");
+    assert_eq!(binding.entry_for("kept-c1-result"), binding.entry_for("live-c1"));
+    assert_eq!(binding.entry_for("kept-c2"), binding.entry_for("live-c2"));
+    assert_eq!(model.len(), 2);
+}

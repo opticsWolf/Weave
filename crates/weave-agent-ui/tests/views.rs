@@ -1231,3 +1231,31 @@ fn settling_takes_final_ids_and_times_once_without_reloading_matching_rows(cx: &
     vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_window("n", 1, 0, &next, cx)));
     assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 3, "the next run still arrives");
 }
+
+#[gpui_kit::test]
+fn a_finished_run_is_shown_once_when_its_agent_is_shown_again(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let body = EntryBody::Message { content: Content::inline("On it."), citations: Vec::new() };
+    let entry =
+        agent_ui::Entry { id: "t-1".into(), role: Role::Assistant, at: None, body, pictures: Vec::new() };
+    plugin.add_stored("n-1", entry);
+    let frames = FakeAgentPlugin::text_frames("On it.", 4);
+    let shown = Rc::new(RefCell::new((
+        team(["done", "idle"], [frames, vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks(cx, &plugin, shown.clone());
+    let window = |vcx: &mut VisualTestContext| vcx.window_handle().window_id();
+    let rows = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let panel = views::transcript_panel(window(vcx), &dock_id(NS, "transcript")).unwrap();
+        vcx.update(|_, cx| panel.read(cx).view().read(cx).model().len())
+    };
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+    assert_eq!(rows(&mut vcx), 1);
+    shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    shown.borrow_mut().1 = BTreeSet::from(["n-1".to_string()]);
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+    assert_eq!(rows(&mut vcx), 1, "the history has the run already");
+}

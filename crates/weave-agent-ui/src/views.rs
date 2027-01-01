@@ -191,6 +191,9 @@ fn observe_graph(
             let settings = node
                 .params
                 .iter()
+                // A value that can come over a wire, such as the task's text,
+                // does not say which agent it is.
+                .filter(|param| !param.backs_input)
                 .map(|param| (param.name.clone(), weave_view::form::py_str(&param.value)))
                 .collect();
             (node.uid.clone(), AgentSettings { kind: node.kind.clone(), settings })
@@ -506,19 +509,11 @@ fn sync_run_rows(
     window: &mut Window,
     host: &Rc<dyn ExtensionHost>,
     namespace: &str,
-    live: &Live,
+    generation: u64,
     cx: &mut App,
 ) {
     let key = window_key(window.window_handle().window_id(), namespace);
-    pump_run_list(
-        key,
-        Rc::clone(host),
-        namespace.to_string(),
-        window.window_handle(),
-        live.generation,
-        false,
-        cx,
-    );
+    pump_run_list(key, Rc::clone(host), namespace.to_string(), window.window_handle(), generation, false, cx);
 }
 
 fn refresh_run_rows(window: AnyWindowHandle, host: &Rc<dyn ExtensionHost>, namespace: &str, cx: &mut App) {
@@ -1016,30 +1011,48 @@ impl TranscriptPanel {
         streams: &[(String, J)],
         cx: &mut Context<Self>,
     ) {
-        if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
-            self.pending_page = None;
-            self.pending_tree = None;
-            self.pending_newest = None;
-            self.pending_edit = None;
-            self.newest_reason = None;
-            self.retry_action = None;
-            self.page_failed = false;
-            self.pending_chunks.clear();
-            self.pending_pictures.clear();
-            self.tree = None;
-            self.row = None;
-            self.running = false;
-            self.view.update(cx, |v, cx| v.clear(cx));
-            self.binding = Some(TranscriptBinding::new(uid));
-            self.error = None;
-            self.load_older(cx);
-            self.read_tree(cx);
-        }
+        self.open(uid, cx);
         let Some(binding) = self.binding.as_mut() else { return };
         self.view.update(cx, |v, cx| {
             binding.apply_stream_window(epoch, base, streams, &mut ViewSink { view: v, cx });
         });
         self.apply_actions(cx);
+    }
+
+    /// Show agent *uid* from its stored history, unless it is shown already.
+    fn open(&mut self, uid: &str, cx: &mut Context<Self>) -> bool {
+        if self.binding.as_ref().is_some_and(|b| b.uid == uid) {
+            return false;
+        }
+        self.pending_page = None;
+        self.pending_tree = None;
+        self.pending_newest = None;
+        self.pending_edit = None;
+        self.newest_reason = None;
+        self.retry_action = None;
+        self.page_failed = false;
+        self.pending_chunks.clear();
+        self.pending_pictures.clear();
+        self.tree = None;
+        self.row = None;
+        self.running = false;
+        self.view.update(cx, |v, cx| v.clear(cx));
+        self.binding = Some(TranscriptBinding::new(uid));
+        self.error = None;
+        self.load_older(cx);
+        self.read_tree(cx);
+        true
+    }
+
+    /// Show agent *uid*, which is not running. Its history holds what its last
+    /// run said, so that run's *total* frames are not shown a second time;
+    /// after a fork they would not even belong to the conversation.
+    pub fn open_settled(&mut self, uid: &str, epoch: u64, total: usize, cx: &mut Context<Self>) {
+        if self.open(uid, cx)
+            && let Some(binding) = self.binding.as_mut()
+        {
+            binding.skip_stream(epoch, total);
+        }
     }
 
     /// The followed node stopped running: finish its open message, then take
@@ -1089,8 +1102,12 @@ impl TranscriptPanel {
                         }
                         this.update_branches(cx);
                     }
-                    // An agent that never ran has nothing to read yet.
+                    // An agent that never ran has nothing to read yet; a plugin
+                    // that started again may not know one that did.
                     Err(ClientError::Rpc { code, .. }) if code == agent_ui::codes::NOT_FOUND => {
+                        if let Some(binding) = this.binding.as_mut().filter(|_| !this.running) {
+                            binding.replay_stream();
+                        }
                         if had_error {
                             this.error = None;
                         }
@@ -1133,7 +1150,10 @@ impl TranscriptPanel {
                 }
                 match res.and_then(|v| decode_as::<SessionTree>(&this.namespace, Method::SessionTree, v)) {
                     Ok(tree) => this.tree = Some(tree),
-                    Err(ClientError::Rpc { code: agent_ui::codes::NOT_FOUND | -32601, .. }) => {
+                    Err(ClientError::Rpc {
+                        code: agent_ui::codes::NOT_FOUND | agent_ui::codes::REFUSED | -32601,
+                        ..
+                    }) => {
                         this.tree = None;
                     }
                     Err(e) => this.error = Some(e.to_string()),
@@ -1246,6 +1266,7 @@ impl TranscriptPanel {
         if matched {
             return;
         }
+        self.pending_page = None;
         binding.clear_history();
         self.view.update(cx, |view, cx| {
             view.clear(cx);
@@ -1269,8 +1290,10 @@ impl TranscriptPanel {
         read_if_missing: bool,
         cx: &mut Context<Self>,
     ) {
-        if action == MessageAction::Copy {
-            return;
+        match action {
+            MessageAction::Copy => return,
+            MessageAction::Reply => return self.reply(entry, cx),
+            MessageAction::Fork | MessageAction::Rewind => {}
         }
         let wire =
             self.binding.as_ref().and_then(|binding| binding.wire_for_message(entry)).map(str::to_string);
@@ -1279,25 +1302,27 @@ impl TranscriptPanel {
                 self.retry_action = Some((entry, action));
                 self.read_newest(NewestReason::RetryAction, cx);
             } else {
-                self.error = Some("The message has no stored id yet.".into());
+                self.error = Some("The conversation was read again. Please try once more.".into());
                 cx.notify();
             }
             return;
         };
-        let uid = self.binding.as_ref().map(|binding| binding.uid.clone()).unwrap_or_default();
-        match action {
-            MessageAction::Copy => {}
-            MessageAction::Reply => {
-                let text = self.view.read(cx).model().entry(entry).and_then(|found| match &found.kind {
-                    lace_widgets::agent::EntryKind::Message { text, .. } => Some(text.clone()),
-                    _ => None,
-                });
-                if let Some(text) = text {
-                    self.reply_in_prompt(&uid, text, cx);
-                }
-            }
-            MessageAction::Fork => self.start_edit(SessionOp::Fork { entry: wire }, EditKind::Fork, cx),
-            MessageAction::Rewind => self.start_edit(SessionOp::Rewind { entry: wire }, EditKind::Rewind, cx),
+        if action == MessageAction::Fork {
+            self.start_edit(SessionOp::Fork { entry: wire }, EditKind::Fork, cx);
+        } else {
+            self.start_edit(SessionOp::Rewind { entry: wire }, EditKind::Rewind, cx);
+        }
+    }
+
+    /// Quote the message on row *entry* in the Prompt.
+    fn reply(&mut self, entry: EntryId, cx: &mut Context<Self>) {
+        let Some(uid) = self.binding.as_ref().map(|binding| binding.uid.clone()) else { return };
+        let text = self.view.read(cx).model().entry(entry).and_then(|found| match &found.kind {
+            lace_widgets::agent::EntryKind::Message { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        if let Some(text) = text {
+            self.reply_in_prompt(&uid, text, cx);
         }
     }
 
@@ -1363,6 +1388,10 @@ impl TranscriptPanel {
     /// Send one conversation edit. The shown rows stay untouched unless the
     /// plugin answers with the new tree.
     fn start_edit(&mut self, edit: SessionOp, kind: EditKind, cx: &mut Context<Self>) {
+        // One at a time: a double click must not fork twice.
+        if self.pending_edit.is_some() {
+            return;
+        }
         let Some(uid) = self.binding.as_ref().map(|binding| binding.uid.clone()) else { return };
         self.error = None;
         self.retry_action = None;
@@ -1741,7 +1770,7 @@ impl ComposerPanel {
     }
 
     /// Record a successful pick locally too, including the empty value that
-    /// means "Node settings", so an older `agent.options` answer cannot put
+    /// means "Default", so an older `agent.options` answer cannot put
     /// the previous choice back while `run.list` is on its way.
     fn option_picked(&mut self, key: &OptionsKey, option: &str, value: String, cx: &mut Context<Self>) {
         if let Some(current) =
@@ -2079,22 +2108,17 @@ impl Render for ComposerPanel {
             let values: Vec<String> = std::iter::once(String::new())
                 .chain(option.choices.iter().map(|choice| choice.value.clone()))
                 .collect();
-            let items = std::iter::once(SharedString::from("Node settings"))
+            let items = std::iter::once(SharedString::from("Default"))
                 .chain(option.choices.iter().map(|choice| SharedString::from(choice.label.clone())));
             let selected = if option.value.is_empty() {
                 Some(0)
             } else {
                 option.choices.iter().position(|choice| choice.value == option.value).map(|ix| ix + 1)
             };
-            let notes: Vec<String> = option
-                .choices
-                .iter()
-                .filter_map(|choice| choice.note.as_ref().map(|note| format!("{} — {note}", choice.label)))
-                .collect();
-            let tip = if notes.is_empty() {
-                option.label.clone()
-            } else {
-                format!("{}\n{}", option.label, notes.join("\n"))
+            let picked = option.choices.iter().find(|choice| choice.value == option.value);
+            let tip = match picked.and_then(|choice| choice.note.as_ref()) {
+                Some(note) => format!("{}: {note}", option.label),
+                None => option.label.clone(),
             };
             let id = option_id.clone();
             let values_for_pick = values.clone();
@@ -2364,6 +2388,8 @@ pub struct RunQueuePanel {
     grants_bound: bool,
     pending_grants: Option<CallGuard>,
     pending_action: Option<CallGuard>,
+    /// The shared read's error, as last taken over into `error`.
+    run_error: Option<String>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -2432,6 +2458,7 @@ impl RunQueuePanel {
             grants_bound: false,
             pending_grants: None,
             pending_action: None,
+            run_error: None,
             error: None,
             _subscriptions: subscriptions,
         }
@@ -2457,8 +2484,9 @@ impl RunQueuePanel {
             self.state.focus = self.state.runs.first().map(|row| row.uid.clone());
         }
         self.titles = live.titles.clone();
-        if live.run_error.is_some() {
-            self.error = live.run_error.clone();
+        if self.run_error != live.run_error {
+            self.run_error = live.run_error.clone();
+            self.error = self.run_error.clone();
         }
         let focus = self.state.focus.clone();
         if (!self.grants_bound || self.grants_focus != focus) && self.pending_grants.is_none() {
@@ -2743,7 +2771,7 @@ impl DockExtension for AgentUiDock {
         let live_key = view_key(window, &self.namespace);
         // The frames are copied for the one agent whose transcript is shown.
         let live = with_live(&live_key, |live| live.outline());
-        sync_run_rows(window, &ctx.host(), &self.namespace, &live, cx);
+        sync_run_rows(window, &ctx.host(), &self.namespace, live.generation, cx);
         let ns = self.namespace.clone();
         match surface {
             Surface::Transcript => {
@@ -2754,6 +2782,9 @@ impl DockExtension for AgentUiDock {
                 panel.update(cx, |p, _| p.agents = AgentList::of(&live, &live_key));
                 if let Some((uid, node)) = &shown {
                     panel.update(cx, |p, cx| {
+                        if !state::is_running(&node.state) {
+                            p.open_settled(uid, node.run_epoch, node.stream_base + node.streams.len(), cx);
+                        }
                         p.sync_window(uid, node.run_epoch, node.stream_base, &node.streams, cx);
                         p.sync_live(&live, &live_key, cx);
                         p.sync_running(state::is_running(&node.state), cx);
@@ -2866,17 +2897,19 @@ impl BodyRenderer for AgentBodyRenderer {
     fn build(&self, ctx: &BodyCtx, window: &mut Window, cx: &mut App) -> AnyElement {
         let uid = ctx.node.uid.clone();
         let window_id = window.window_handle().window_id();
-        let (live, row) = with_live(&window_key(window_id, &self.namespace), |live| {
+        let (generation, row) = with_live(&window_key(window_id, &self.namespace), |live| {
             if live.titles.get(&uid) != Some(&ctx.node.title) {
                 live.titles.insert(uid.clone(), ctx.node.title.clone());
             }
             live.observe(&uid, &ctx.node.state, ctx.streams(), ctx.displays());
-            (live.outline(), live.runs.get(&uid).cloned())
+            (live.generation, live.runs.get(&uid).cloned())
         });
-        sync_run_rows(window, &ctx.host(), &self.namespace, &live, cx);
+        sync_run_rows(window, &ctx.host(), &self.namespace, generation, cx);
         let body =
             body_state(&view_key(window, &format!("{}/{uid}", self.namespace)), &ctx.node, ctx, row.as_ref());
         let muted = cx.theme().muted_foreground;
+        // Every line grows with the canvas and the font size.
+        let text = px(12.0 * ctx.zoom() * cx.lace().font_scale);
         let actions: Vec<AnyElement> = body
             .quick_actions()
             .into_iter()
@@ -2902,7 +2935,7 @@ impl BodyRenderer for AgentBodyRenderer {
                 body_div.child(
                     div()
                         .debug_selector(|| "agent-ui.body.detail".into())
-                        .text_size(px(11.0 * ctx.zoom() * cx.lace().font_scale))
+                        .text_size(text)
                         .text_color(muted)
                         .line_clamp(1)
                         .text_ellipsis()
@@ -2910,11 +2943,11 @@ impl BodyRenderer for AgentBodyRenderer {
                         .child(SharedString::from(body.detail.clone())),
                 )
             })
-            .children(body.status_line().map(|line| div().text_xs().child(SharedString::from(line))))
+            .children(body.status_line().map(|line| div().text_size(text).child(SharedString::from(line))))
             .when(!body.latest.is_empty(), |d| {
                 d.child(
                     div()
-                        .text_xs()
+                        .text_size(text)
                         .text_color(muted)
                         .line_clamp(2)
                         .text_ellipsis()

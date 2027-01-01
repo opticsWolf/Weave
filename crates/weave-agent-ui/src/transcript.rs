@@ -635,18 +635,13 @@ impl TranscriptBinding {
                 }
                 wire_at -= 1;
                 let entry = &page.entries[wire_at];
-                let Some(row) = row_at.checked_sub(1).and_then(|ix| model.get(ix)) else {
-                    return false;
-                };
-                if let EntryBody::ToolResult { call, .. } = &entry.body
-                    && wire_at > 0
-                    && let EntryBody::ToolCall { call: previous, .. } = &page.entries[wire_at - 1].body
-                    && previous == call
-                {
-                    let call_entry = &page.entries[wire_at - 1];
-                    if !self.entry_matches(entry, row) || !self.entry_matches(call_entry, row) {
+                // A result has no row of its own: it folds under its call,
+                // which may be several rows up when calls ran side by side.
+                if let EntryBody::ToolResult { call, .. } = &entry.body {
+                    let row = self.calls.get(call).and_then(|id| model.entry(*id));
+                    let Some(row) = row.filter(|row| self.entry_matches(entry, row)) else {
                         return false;
-                    }
+                    };
                     matched.push(Reconciled {
                         wire: entry.id.clone(),
                         id: row.id,
@@ -654,17 +649,11 @@ impl TranscriptBinding {
                         message: false,
                         set_time: false,
                     });
-                    matched.push(Reconciled {
-                        wire: call_entry.id.clone(),
-                        id: row.id,
-                        at: made_at(call_entry),
-                        message: false,
-                        set_time: true,
-                    });
-                    wire_at -= 1;
-                    row_at -= 1;
                     continue;
                 }
+                let Some(row) = row_at.checked_sub(1).and_then(|ix| model.get(ix)) else {
+                    return false;
+                };
                 if !self.entry_matches(entry, row) {
                     return false;
                 }
@@ -938,6 +927,17 @@ impl TranscriptBinding {
         self.applied = streams.len();
         self.last_frame = streams.last().cloned();
         n
+    }
+
+    /// Count the frames of run *epoch* up to *total* as applied: the history
+    /// holds what a finished run said.
+    pub fn skip_stream(&mut self, epoch: u64, total: usize) {
+        (self.epoch, self.applied) = (epoch, total);
+    }
+
+    /// Show the run's frames after all: there is no history to read.
+    pub fn replay_stream(&mut self) {
+        self.applied = 0;
     }
 
     /// Apply frames from a bounded [`crate::views::LiveNode`] window starting
