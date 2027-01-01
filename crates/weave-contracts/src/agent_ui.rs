@@ -139,8 +139,17 @@ impl Surface {
     /// node state and form bindings).
     pub fn methods(self) -> &'static [Method] {
         match self {
-            Surface::Transcript => &[Method::HistoryPage, Method::BlobGet],
-            Surface::Composer => &[Method::BlobPut, Method::PromptSubmit, Method::PromptCancel],
+            Surface::Transcript => {
+                &[Method::HistoryPage, Method::BlobGet, Method::SessionTree, Method::SessionEdit]
+            }
+            Surface::Composer => &[
+                Method::BlobPut,
+                Method::PromptSubmit,
+                Method::PromptCancel,
+                Method::AgentOptions,
+                Method::RunList,
+                Method::RunAction,
+            ],
             Surface::Decisions => &[Method::DecisionList, Method::DecisionResolve],
             Surface::RunQueue => &[Method::RunList, Method::RunAction, Method::GrantList, Method::GrantSet],
             Surface::AgentBody => &[Method::RunList, Method::RunAction],
@@ -163,6 +172,9 @@ kinds! {
         RunAction = "run.action",
         GrantList = "grant.list",
         GrantSet = "grant.set",
+        AgentOptions = "agent.options",
+        SessionTree = "session.tree",
+        SessionEdit = "session.edit",
     }
 }
 
@@ -187,6 +199,8 @@ impl Method {
                 | Method::DecisionList
                 | Method::RunList
                 | Method::GrantList
+                | Method::AgentOptions
+                | Method::SessionTree
         )
     }
 }
@@ -903,8 +917,62 @@ pub struct RunListParams {
     pub uid: Option<String>,
 }
 
-/// One agent node's run, queue and workers.
+/// How much of the model's context a conversation fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUse {
+    /// Tokens in the conversation as the model last read it.
+    pub used: u64,
+    /// Tokens the model takes at most; absent when nobody said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// One value of an [`AgentOption`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentChoice {
+    pub value: String,
+    /// What a person reads.
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Something a person picks for an agent from a list: its model, how long it
+/// thinks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentOption {
+    /// What [`RunAction::SetOption`] names: `model`, `effort`.
+    pub id: String,
+    pub label: String,
+    /// The value in force; empty when the agent has not said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    pub choices: Vec<AgentChoice>,
+}
+
+/// What a node's conversation can do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Abilities {
+    /// `session.edit` takes `fork`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fork: bool,
+    /// `session.edit` takes `rewind`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rewind: bool,
+    /// The agent cannot cut its own session: after a fork or a rewind it
+    /// starts a new one and gets the kept conversation as text.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub as_text: bool,
+}
+
+impl Abilities {
+    fn none(&self) -> bool {
+        *self == Abilities::default()
+    }
+}
+
+/// One agent node's run, queue and workers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRow {
     pub uid: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -920,6 +988,18 @@ pub struct RunRow {
     /// How the last run ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RunOutcome>,
+    /// How full the current conversation is; absent until the agent said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUse>,
+    /// The model in use, as a person reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// What a person can pick for this agent, as far as it is known without
+    /// asking the agent (`agent.options` asks it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<AgentOption>,
+    #[serde(default, skip_serializing_if = "Abilities::none")]
+    pub abilities: Abilities,
 }
 
 /// `run.list` result.
@@ -971,6 +1051,12 @@ pub enum RunAction {
         worker: String,
         op: WorkerOp,
     },
+    /// Pick *value* for [`AgentOption`] *option*, from the next turn on. An
+    /// empty value goes back to what the node's own settings say.
+    SetOption {
+        option: String,
+        value: String,
+    },
 }
 
 /// `run.action` parameters.
@@ -978,6 +1064,87 @@ pub enum RunAction {
 pub struct RunActionParams {
     pub uid: String,
     pub action: RunAction,
+}
+
+// -------------------------------------------------------------- sessions
+
+/// `agent.options` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentOptionsParams {
+    pub uid: String,
+}
+
+/// `agent.options` result.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentOptions {
+    pub options: Vec<AgentOption>,
+}
+
+/// `session.tree` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTreeParams {
+    pub uid: String,
+}
+
+/// One conversation of a node: the first one, or a fork.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branch {
+    /// The session id `history.page` takes.
+    pub id: String,
+    /// What a person reads: how the branch's own part begins.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The branch this one was forked from; absent for the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The last entry this branch has in common with the current one; absent
+    /// on the current branch, and when they have none in common.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
+    /// When it last changed (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// `session.tree` result: every conversation of a node, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTree {
+    /// The branch the node's next prompt continues.
+    pub current: String,
+    pub branches: Vec<Branch>,
+}
+
+/// A change to a node's conversations. An `entry` names where to cut: a
+/// user's entry cuts just before it, any other entry after the turn it
+/// belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SessionOp {
+    /// Begin a new branch with what comes before the cut, and go to it.
+    Fork { entry: String },
+    /// Drop what comes after the cut from the current branch.
+    Rewind { entry: String },
+    /// Go to another branch.
+    Switch { session: String },
+    /// Delete a branch that is not the current one.
+    Remove { session: String },
+}
+
+/// `session.edit` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionEdit {
+    pub uid: String,
+    pub edit: SessionOp,
+}
+
+/// `session.edit` result.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionEdited {
+    pub tree: SessionTree,
+    /// The text of the user's entry a fork or a rewind cut before, for the
+    /// composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 // ---------------------------------------------------------------- grants

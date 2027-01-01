@@ -699,3 +699,42 @@ fn live_detects_same_length_run_reset_and_bounds_stream_window() {
     assert_eq!(node3.stream_base, 500);
     assert_eq!(node3.total_frames, MAX_LIVE_FRAMES + 500);
 }
+
+/// A fork keeps what came before the entry, gives the entry's text back, and
+/// leaves the first conversation whole; a rewind only cuts the current one.
+#[test]
+fn a_conversation_forks_rewinds_and_switches() {
+    use weave_contracts::agent_ui::{HistoryPageParams, SessionEdit, SessionOp, SessionTreeParams};
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    for (role, text) in
+        [(Role::User, "one"), (Role::Assistant, "first"), (Role::User, "two"), (Role::Assistant, "second")]
+    {
+        plugin.add_message("n", role, text);
+    }
+    let client = AgentUi::new(plugin.clone(), NS);
+    let page = |session: Option<String>| {
+        let params = HistoryPageParams { uid: "n".into(), session, before: None, limit: None };
+        client.history_page(&params).unwrap().entries
+    };
+    let edit = |edit| client.session_edit(&SessionEdit { uid: "n".into(), edit });
+    let all = page(None);
+    let main = client.session_tree(&SessionTreeParams { uid: "n".into() }).unwrap();
+    assert_eq!(main.branches.len(), 1);
+
+    let forked = edit(SessionOp::Fork { entry: all[2].id.clone() }).unwrap();
+    assert_eq!(forked.draft.as_deref(), Some("two"));
+    assert_eq!(forked.tree.branches.len(), 2);
+    assert_ne!(forked.tree.current, main.current);
+    assert_eq!(forked.tree.branches[0].shared.as_ref(), Some(&all[1].id));
+    assert_eq!(page(None), all[..2]);
+
+    edit(SessionOp::Switch { session: main.current.clone() }).unwrap();
+    assert_eq!(page(None), all);
+    // An answer's entry keeps its whole turn.
+    let back = edit(SessionOp::Rewind { entry: all[1].id.clone() }).unwrap();
+    assert_eq!((back.draft, back.tree.current), (None, main.current.clone()));
+    assert_eq!(page(None), all[..2]);
+    assert!(edit(SessionOp::Remove { session: main.current }).is_err());
+    let left = edit(SessionOp::Remove { session: forked.tree.current }).unwrap();
+    assert_eq!(left.tree.branches.len(), 1);
+}

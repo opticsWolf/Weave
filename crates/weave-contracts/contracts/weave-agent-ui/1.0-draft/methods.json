@@ -17,7 +17,9 @@
       "name": "transcript",
       "methods": [
         "history.page",
-        "blob.get"
+        "blob.get",
+        "session.tree",
+        "session.edit"
       ],
       "live": [
         "stream:transcript"
@@ -28,7 +30,10 @@
       "methods": [
         "blob.put",
         "prompt.submit",
-        "prompt.cancel"
+        "prompt.cancel",
+        "agent.options",
+        "run.list",
+        "run.action"
       ]
     },
     {
@@ -369,7 +374,34 @@
                   "label": "tester",
                   "state": "idle"
                 }
-              ]
+              ],
+              "context": {
+                "used": 30802,
+                "size": 1000000
+              },
+              "model": "Large",
+              "options": [
+                {
+                  "id": "model",
+                  "label": "Model",
+                  "value": "large",
+                  "choices": [
+                    {
+                      "value": "large",
+                      "label": "Large"
+                    },
+                    {
+                      "value": "small",
+                      "label": "Small",
+                      "note": "Quicker, for simple work"
+                    }
+                  ]
+                }
+              ],
+              "abilities": {
+                "fork": true,
+                "rewind": true
+              }
             },
             {
               "uid": "n-review",
@@ -474,6 +506,118 @@
           "uid": "n-agent"
         },
         "result": {}
+      }
+    },
+    {
+      "name": "agent.options",
+      "surface": "composer",
+      "read_only": true,
+      "summary": "What a person can pick for an agent: its model, how long it thinks.",
+      "params": {
+        "$ref": "#/$defs/agent_options_params"
+      },
+      "result": {
+        "$ref": "#/$defs/agent_options"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent"
+        },
+        "result": {
+          "options": [
+            {
+              "id": "model",
+              "label": "Model",
+              "value": "large",
+              "choices": [
+                {
+                  "value": "large",
+                  "label": "Large"
+                },
+                {
+                  "value": "small",
+                  "label": "Small",
+                  "note": "Quicker, for simple work"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "session.tree",
+      "surface": "transcript",
+      "read_only": true,
+      "summary": "A node's conversations: the first one and its forks.",
+      "params": {
+        "$ref": "#/$defs/session_tree_params"
+      },
+      "result": {
+        "$ref": "#/$defs/session_tree"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent"
+        },
+        "result": {
+          "current": "conv-1b",
+          "branches": [
+            {
+              "id": "conv-1",
+              "label": "Summarise the log.",
+              "shared": "e-4",
+              "at": "2026-07-25T09:00:00Z"
+            },
+            {
+              "id": "conv-1b",
+              "label": "Try it with a regex.",
+              "parent": "conv-1",
+              "at": "2026-07-25T09:05:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "session.edit",
+      "surface": "transcript",
+      "read_only": false,
+      "summary": "Fork or rewind a conversation at an entry, go to a fork, or delete one.",
+      "params": {
+        "$ref": "#/$defs/session_edit"
+      },
+      "result": {
+        "$ref": "#/$defs/session_edited"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent",
+          "edit": {
+            "op": "fork",
+            "entry": "e-5"
+          }
+        },
+        "result": {
+          "tree": {
+            "current": "conv-1b",
+            "branches": [
+              {
+                "id": "conv-1",
+                "label": "Summarise the log.",
+                "shared": "e-4",
+                "at": "2026-07-25T09:00:00Z"
+              },
+              {
+                "id": "conv-1b",
+                "label": "Try it with a regex.",
+                "parent": "conv-1",
+                "at": "2026-07-25T09:05:00Z"
+              }
+            ]
+          },
+          "draft": "Now do it with a parser."
+        }
       }
     }
   ],
@@ -1111,6 +1255,21 @@
         },
         "outcome": {
           "$ref": "#/$defs/run_outcome"
+        },
+        "context": {
+          "$ref": "#/$defs/context_use"
+        },
+        "model": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent_option"
+          }
+        },
+        "abilities": {
+          "$ref": "#/$defs/abilities"
         }
       },
       "required": [
@@ -1305,6 +1464,25 @@
             "action",
             "worker",
             "op"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "set_option"
+            },
+            "option": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "option",
+            "value"
           ]
         }
       ]
@@ -1691,6 +1869,250 @@
       "required": [
         "id",
         "enabled"
+      ]
+    },
+    "context_use": {
+      "type": "object",
+      "properties": {
+        "used": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "used"
+      ]
+    },
+    "agent_choice": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ]
+    },
+    "agent_option": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent_choice"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "choices"
+      ]
+    },
+    "abilities": {
+      "type": "object",
+      "properties": {
+        "fork": {
+          "type": "boolean"
+        },
+        "rewind": {
+          "type": "boolean"
+        },
+        "as_text": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "agent_options_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid"
+      ]
+    },
+    "agent_options": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent_option"
+          }
+        }
+      },
+      "required": [
+        "options"
+      ]
+    },
+    "session_tree_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid"
+      ]
+    },
+    "branch": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "shared": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "session_tree": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/branch"
+          }
+        }
+      },
+      "required": [
+        "current",
+        "branches"
+      ]
+    },
+    "session_op": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "fork"
+            },
+            "entry": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "rewind"
+            },
+            "entry": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "switch"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "remove"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session"
+          ]
+        }
+      ]
+    },
+    "session_edit": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "edit": {
+          "$ref": "#/$defs/session_op"
+        }
+      },
+      "required": [
+        "uid",
+        "edit"
+      ]
+    },
+    "session_edited": {
+      "type": "object",
+      "properties": {
+        "tree": {
+          "$ref": "#/$defs/session_tree"
+        },
+        "draft": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tree"
       ]
     }
   }

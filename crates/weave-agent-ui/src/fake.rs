@@ -22,11 +22,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 use weave_contracts::agent_ui::{
-    Ack, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content, DecisionList, DecisionListParams,
-    DecisionRequest, DecisionResolve, DecisionsEvent, Entry, EntryBody, GrantList, GrantListParams, GrantRow,
-    GrantSet, HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method,
-    Picture, PromptCancel, PromptSubmit, QueueItem, Role, RunAction, RunActionParams, RunList, RunListParams,
-    RunOutcome, RunRow, RunState, SubmitMode, Submitted, TranscriptDelta, TranscriptEvent, Verdict, codes,
+    Abilities, Ack, AgentChoice, AgentOption, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash,
+    BlobPut, BlobStored, Branch, Content, ContextUse, DecisionList, DecisionListParams, DecisionRequest,
+    DecisionResolve, DecisionsEvent, Entry, EntryBody, GrantList, GrantListParams, GrantRow, GrantSet,
+    HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method, Picture,
+    PromptCancel, PromptSubmit, QueueItem, Role, RunAction, RunActionParams, RunList, RunListParams,
+    RunOutcome, RunRow, RunState, SessionEdit, SessionEdited, SessionOp, SessionTree, SessionTreeParams,
+    SubmitMode, Submitted, TranscriptDelta, TranscriptEvent, Verdict, codes,
 };
 
 use crate::client::{AgentUiClient, ClientError};
@@ -43,6 +45,9 @@ pub struct Call {
 #[derive(Debug, Default)]
 struct State {
     sessions: BTreeMap<String, (String, Vec<Entry>)>,
+    /// Every conversation of a node that has been forked; the current one's
+    /// entries are in `sessions`.
+    branches: BTreeMap<String, Vec<(Branch, Vec<Entry>)>>,
     blobs: HashMap<BlobHash, Vec<u8>>,
     uploads: HashMap<String, Vec<u8>>,
     decisions: Vec<DecisionRequest>,
@@ -52,6 +57,7 @@ struct State {
     submitted: Vec<PromptSubmit>,
     cancelled: Vec<PromptCancel>,
     actions: Vec<RunActionParams>,
+    edits: Vec<SessionEdit>,
     calls: Vec<Call>,
     next: u64,
 }
@@ -113,15 +119,20 @@ impl FakeAgentPlugin {
                     state: weave_contracts::agent_ui::WorkerState::Idle,
                 }],
                 outcome: None,
+                context: Some(ContextUse { used: 30_802, size: Some(1_000_000) }),
+                model: Some("Large".into()),
+                options: vec![
+                    option("model", "Model", &["Large", "Small"]),
+                    option("effort", "Effort", &["Low", "High"]),
+                ],
+                abilities: Abilities { fork: true, rewind: true, as_text: false },
             },
             RunRow {
                 uid: "n-review".into(),
                 label: "Reviewer".into(),
                 state: RunState::Idle,
-                run: None,
-                queue: vec![],
-                workers: vec![],
                 outcome: Some(RunOutcome::RoundsExhausted { rounds: 40 }),
+                ..RunRow::default()
             },
         ]);
         plugin.add_decision(DecisionRequest {
@@ -265,6 +276,10 @@ impl FakeAgentPlugin {
 
     pub fn actions(&self) -> Vec<RunActionParams> {
         self.state.borrow().actions.clone()
+    }
+
+    pub fn edits(&self) -> Vec<SessionEdit> {
+        self.state.borrow().edits.clone()
     }
 
     pub fn resolved(&self) -> Vec<(String, Verdict)> {
@@ -483,6 +498,12 @@ impl FakeAgentPlugin {
                         Some(q) => q.mode = *mode,
                         None => return Err(rpc(codes::NOT_FOUND, format!("no queue item {item:?}"))),
                     },
+                    RunAction::SetOption { option, value } => {
+                        match run.options.iter_mut().find(|o| &o.id == option) {
+                            Some(o) => o.value = value.clone(),
+                            None => return Err(rpc(codes::NOT_FOUND, format!("no option {option:?}"))),
+                        }
+                    }
                     _ => {}
                 }
                 s.actions.push(p);
@@ -503,7 +524,123 @@ impl FakeAgentPlugin {
                 }
                 Ok(answer(&Ack {}))
             }
+            Method::AgentOptions => {
+                let p: AgentOptionsParams = read(name, params)?;
+                let s = self.state.borrow();
+                let run = s
+                    .runs
+                    .iter()
+                    .find(|r| r.uid == p.uid)
+                    .ok_or_else(|| rpc(codes::NOT_FOUND, format!("no agent node {:?}", p.uid)))?;
+                Ok(answer(&AgentOptions { options: run.options.clone() }))
+            }
+            Method::SessionTree => {
+                let p: SessionTreeParams = read(name, params)?;
+                self.state.borrow_mut().tree(&p.uid).map(|t| answer(&t))
+            }
+            Method::SessionEdit => {
+                let p: SessionEdit = read(name, params)?;
+                let id = self.next_id("fork");
+                self.state.borrow_mut().edit(p, id).map(|e| answer(&e))
+            }
         }
+    }
+}
+
+impl State {
+    /// *uid*'s conversations, the current one's stored entries brought up to
+    /// date.
+    fn all(&mut self, uid: &str) -> Result<&mut Vec<(Branch, Vec<Entry>)>, ClientError> {
+        let (id, entries) = self
+            .sessions
+            .get(uid)
+            .cloned()
+            .ok_or_else(|| rpc(codes::NOT_FOUND, format!("no agent node {uid:?}")))?;
+        let all = self.branches.entry(uid.to_string()).or_default();
+        match all.iter_mut().find(|(b, _)| b.id == id) {
+            Some((_, held)) => *held = entries,
+            None => {
+                all.push((Branch { id, label: "Main".into(), parent: None, shared: None, at: None }, entries))
+            }
+        }
+        Ok(all)
+    }
+
+    fn tree(&mut self, uid: &str) -> Result<SessionTree, ClientError> {
+        let (current, now) = self.sessions.get(uid).cloned().unwrap_or_default();
+        let branches = self
+            .all(uid)?
+            .iter()
+            .map(|(branch, entries)| {
+                let shared = entries.iter().zip(&now).take_while(|(a, b)| a.id == b.id).last();
+                let shared = shared.filter(|_| branch.id != current).map(|(e, _)| e.id.clone());
+                Branch { shared, ..branch.clone() }
+            })
+            .collect();
+        Ok(SessionTree { current, branches })
+    }
+
+    fn edit(&mut self, p: SessionEdit, id: String) -> Result<SessionEdited, ClientError> {
+        let missing = |what: &str| rpc(codes::NOT_FOUND, format!("no {what:?}"));
+        self.all(&p.uid)?;
+        let (current, entries) = self.sessions.get(&p.uid).cloned().unwrap_or_default();
+        let mut draft = None;
+        match &p.edit {
+            SessionOp::Fork { entry } | SessionOp::Rewind { entry } => {
+                let at = entries.iter().position(|e| &e.id == entry).ok_or_else(|| missing(entry))?;
+                let cut = if entries[at].role == Role::User {
+                    draft = entries[at].body.content().map(|c| c.shown().to_string());
+                    at
+                } else {
+                    let next = entries[at..].iter().position(|e| e.role == Role::User);
+                    next.map_or(entries.len(), |n| at + n)
+                };
+                let kept = entries[..cut].to_vec();
+                if matches!(p.edit, SessionOp::Fork { .. }) {
+                    let branch = Branch {
+                        id: id.clone(),
+                        label: id.clone(),
+                        parent: Some(current),
+                        shared: None,
+                        at: None,
+                    };
+                    self.all(&p.uid)?.push((branch, kept.clone()));
+                    self.sessions.insert(p.uid.clone(), (id, kept));
+                } else {
+                    self.sessions.insert(p.uid.clone(), (current, kept));
+                }
+            }
+            SessionOp::Switch { session } => {
+                let all = self.all(&p.uid)?;
+                let to =
+                    all.iter().find(|(b, _)| &b.id == session).ok_or_else(|| missing(session))?.1.clone();
+                self.sessions.insert(p.uid.clone(), (session.clone(), to));
+            }
+            SessionOp::Remove { session } => {
+                if *session == current {
+                    return Err(rpc(codes::REFUSED, "this is the conversation in use"));
+                }
+                let all = self.all(&p.uid)?;
+                let at = all.iter().position(|(b, _)| &b.id == session).ok_or_else(|| missing(session))?;
+                all.remove(at);
+            }
+        }
+        let tree = self.tree(&p.uid)?;
+        self.edits.push(p);
+        Ok(SessionEdited { tree, draft })
+    }
+}
+
+/// A list with its first choice in force.
+fn option(id: &str, label: &str, choices: &[&str]) -> AgentOption {
+    AgentOption {
+        id: id.into(),
+        label: label.into(),
+        value: choices[0].to_lowercase(),
+        choices: choices
+            .iter()
+            .map(|c| AgentChoice { value: c.to_lowercase(), label: (*c).into(), note: None })
+            .collect(),
     }
 }
 

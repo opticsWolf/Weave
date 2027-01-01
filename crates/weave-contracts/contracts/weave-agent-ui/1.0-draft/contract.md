@@ -35,8 +35,8 @@ A set declares the surfaces in its manifest (weave-plugin 1.2 and later):
 
 | Surface | What it is | Bound to |
 |---|---|---|
-| `transcript` | Append-only, virtualized transcript with tool-call folding, citations, markdown and code | `detached` stream deltas plus `history.page` and `blob.get` |
-| `composer` | Multi-line input, submit modes, attachments, command history | `blob.put`, `prompt.submit`, `prompt.cancel` |
+| `transcript` | Append-only, virtualized transcript with tool-call folding, citations, markdown and code | `detached` stream deltas plus `history.page`, `blob.get`, `session.tree` and `session.edit` |
+| `composer` | Multi-line input, submit modes, attachments, command history | `blob.put`, `prompt.submit`, `prompt.cancel`, `agent.options`, `run.list`, `run.action` |
 | `decisions` | Pending approvals: allow, deny, always; diff and dry-run preview | `decision.list`, `decision.resolve`, the `decisions` event |
 | `run_queue` | Active and queued runs, stop and escalate, access and whitelist toggles | `run.list`, `run.action`, `grant.list`, `grant.set` |
 | `agent_body` | Compact live status, latest output, quick actions in a canvas node; on the set's kinds with a `transcript` output | node state, the node's live handle, `run.list`, `run.action` |
@@ -64,6 +64,9 @@ its call (`rpc_cancel`).
 | `run.action` | no | `{uid, action}` | `{}` |
 | `grant.list` | yes | `{uid?}` | `{grants}` |
 | `grant.set` | no | `{id, enabled, uid?}` | `{}` |
+| `agent.options` | yes | `{uid}` | `{options}` |
+| `session.tree` | yes | `{uid}` | `{current, branches}` |
+| `session.edit` | no | `{uid, edit}` | `{tree, draft?}` |
 
 `uid` is the agent node's uid. `session` is the conversation id; the
 node's current session when absent.
@@ -77,7 +80,7 @@ Methods answer with JSON-RPC errors in the weave-control server range:
 | -32020 | `NOT_FOUND` | no such node, session, run, decision, grant or queue item |
 | -32021 | `UNKNOWN_BLOB` | a `blob.get` for a hash the plugin does not hold |
 | -32022 | `LIMIT` | a request over a bound (a chunk over 256 KiB, a zero-length chunk, a picture over 5 MiB) |
-| -32023 | `REFUSED` | the plugin refused (a decision already resolved, nothing to stop) |
+| -32023 | `REFUSED` | the plugin refused (a decision already resolved, nothing to stop, a conversation changed while its agent runs) |
 
 ## Large content
 
@@ -181,7 +184,8 @@ A decision is `{id, uid, agent, tool, args, reason, chain?, preview?}`.
 ## Runs and grants
 
 `run.list` returns one row per agent node:
-`{uid, label, state, run?, queue?, workers?, outcome?}`. `state` is
+`{uid, label, state, run?, queue?, workers?, outcome?, context?, model?,
+options?, abilities?}`. `state` is
 `idle`, `running`, `waiting` (on a decision) or `stopping`. `outcome` is
 how the last run ended: `completed`, `stopped`, `failed {message}` or
 `rounds_exhausted {rounds}` (which `continue` resumes).
@@ -189,14 +193,53 @@ how the last run ended: `completed`, `stopped`, `failed {message}` or
 `run.action` takes `{uid, action}`, `action` tagged by `action`: `send`,
 `queue`, `steer`, `interrupt` (each with `text`), `soft_stop`,
 `force_stop` (the escalation), `clear`, `continue`,
-`set_mode {item, mode}`, `remove {item}`, and `worker {worker, op}` with
-`op` `steer {text}` or `stop`.
+`set_mode {item, mode}`, `remove {item}`, `worker {worker, op}` with
+`op` `steer {text}` or `stop`, and `set_option {option, value}`.
+
+`context` is `{used, size?}` in tokens: how full the current conversation
+is, and how much the model takes. `model` is the model in use, as a person
+reads it. A row leaves out what the agent has not said.
+
+`options` is what a person picks for the agent from a list, each
+`{id, label, value, choices}` with choices `{value, label, note?}`; `id` is
+`model` or `effort` where the agent has them. The row carries what is known
+without asking; `agent.options` asks the agent, which may have to start
+first. `set_option` holds from the next turn on, and an empty value goes
+back to the node's own settings.
 
 `grant.list` returns access and whitelist rows:
 `{id, kind, subject, scope, group?, uid?, granted_by?, expires?, floor?, enabled}`,
 `kind` being `grant` (a standing permission), `pin` (a pinned artifact on
 the whitelist) or `tool` (a tool an agent may use). `grant.set {id, enabled}`
 toggles a row; turning a grant or pin off revokes it.
+
+## Conversations
+
+A node has one conversation until a person forks it. `session.tree` lists
+them, oldest first: `{id, label, parent?, shared?, at?}`, and names the
+`current` one, which the next prompt continues and `history.page` reads
+when `session` is absent. `shared` is the last entry a branch has in common
+with the current one, so a view knows where its line leaves. Entries that
+branches have in common have the same ids in all of them, and an entry keeps
+its id: live, in `history.page`, and after the plugin started again.
+
+`session.edit` takes `{uid, edit}`, `edit` tagged by `op`:
+
+- `fork {entry}`: a new branch with what comes before the cut; the node
+  goes to it;
+- `rewind {entry}`: drops what comes after the cut from the current
+  branch; other branches keep theirs;
+- `switch {session}`: goes to another branch;
+- `remove {session}`: deletes a branch that is not the current one.
+
+An entry of the user cuts just before it, and the answer carries its text
+as `draft` for the composer. Any other entry cuts after the turn it belongs
+to. An edit while the agent runs is `REFUSED`. It changes what the agent
+remembers, never the files it wrote.
+
+`abilities` in a `run.list` row says what a node takes: `fork`, `rewind`,
+and `as_text` when the agent cannot cut its own session, so it starts a new
+one and gets the kept conversation as text.
 
 ## Compatibility
 

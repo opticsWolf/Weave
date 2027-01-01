@@ -9,10 +9,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use weave_contracts::agent_ui::{
-    self, Ack, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content, DecisionList, DecisionListParams,
-    DecisionResolve, DecisionsEvent, Entry, EntryBody, Event, GrantList, GrantListParams, GrantSet,
-    HistoryPage, HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit, Role, RunActionParams,
-    RunList, RunListParams, Submitted, Surface, TranscriptDelta, TranscriptEvent,
+    self, Ack, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content,
+    DecisionList, DecisionListParams, DecisionResolve, DecisionsEvent, Entry, EntryBody, Event, GrantList,
+    GrantListParams, GrantSet, HistoryPage, HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit,
+    Role, RunActionParams, RunList, RunListParams, SessionEdit, SessionEdited, SessionTree,
+    SessionTreeParams, Submitted, Surface, TranscriptDelta, TranscriptEvent,
 };
 use weave_contracts::{Binder, Policy, Status, bind_str, revisions};
 
@@ -191,6 +192,18 @@ fn every_example_reads_as_its_type_and_writes_back_as_itself() {
             Method::GrantSet => {
                 round_trip::<GrantSet>(params, name);
                 round_trip::<Ack>(result, name);
+            }
+            Method::AgentOptions => {
+                round_trip::<AgentOptionsParams>(params, name);
+                round_trip::<AgentOptions>(result, name);
+            }
+            Method::SessionTree => {
+                round_trip::<SessionTreeParams>(params, name);
+                round_trip::<SessionTree>(result, name);
+            }
+            Method::SessionEdit => {
+                round_trip::<SessionEdit>(params, name);
+                round_trip::<SessionEdited>(result, name);
             }
         }
     }

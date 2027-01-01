@@ -21,9 +21,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    Ack, BlobChunk, BlobGet, BlobHash, DecisionList, DecisionListParams, DecisionResolve, GrantList,
-    GrantListParams, GrantSet, HistoryPage, HistoryPageParams, Limit, MAX_PAGE_ENTRIES, Method, PromptCancel,
-    PromptSubmit, RunActionParams, RunList, RunListParams, Submitted,
+    Ack, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash, DecisionList, DecisionListParams,
+    DecisionResolve, GrantList, GrantListParams, GrantSet, HistoryPage, HistoryPageParams, Limit,
+    MAX_PAGE_ENTRIES, Method, PromptCancel, PromptSubmit, RunActionParams, RunList, RunListParams,
+    SessionEdit, SessionEdited, SessionTree, SessionTreeParams, Submitted,
 };
 use weave_gpui_ext::ExtensionHost;
 
@@ -183,6 +184,18 @@ impl<C: AgentUiClient> AgentUi<C> {
 
     pub fn grant_set(&self, params: &GrantSet) -> Result<Ack, ClientError> {
         self.call(Method::GrantSet, params)
+    }
+
+    pub fn agent_options(&self, params: &AgentOptionsParams) -> Result<AgentOptions, ClientError> {
+        self.call(Method::AgentOptions, params)
+    }
+
+    pub fn session_tree(&self, params: &SessionTreeParams) -> Result<SessionTree, ClientError> {
+        self.call(Method::SessionTree, params)
+    }
+
+    pub fn session_edit(&self, params: &SessionEdit) -> Result<SessionEdited, ClientError> {
+        self.call(Method::SessionEdit, params)
     }
 }
 
