@@ -262,12 +262,25 @@ fn apply_sdk_effect(ui: &mut Ui, eff: SdkUiEffect) {
 /// contract's `on-action` and `on-finished` take them.
 type UiValues = (serde_json::Map<String, Json>, Vec<(String, Sdk)>);
 
+/// The parameter a service plugin gets the node's document uid in
+/// ([`Backend::wants_uid`]). No control can have this name.
+pub const UID_PARAM: &str = "$uid";
+
+/// Add the node's document uid to *params* for a backend that wants it.
+fn tell_uid(backend: &dyn Backend, uid: &Mutex<String>, params: &mut serde_json::Map<String, Json>) {
+    let uid = uid.lock().unwrap_or_else(|e| e.into_inner());
+    if backend.wants_uid() && !uid.is_empty() {
+        params.insert(UID_PARAM.to_string(), Json::String(uid.clone()));
+    }
+}
+
 struct PluginHooks {
     backend: Arc<dyn Backend>,
     decl: Arc<Declaration>,
     kind: String,
     resident: bool,
     instance: u64,
+    uid: Arc<Mutex<String>>,
     state: Arc<Mutex<Option<String>>>,
     live_ports: Arc<RwLock<Vec<(String, String)>>>,
     live_outputs: Arc<RwLock<Vec<String>>>,
@@ -295,7 +308,8 @@ impl PluginHooks {
     /// Run *hook* on the plugin with the UI's controls as its parameters and
     /// its live outputs as the cached values, then apply what it returns.
     fn run_hook(&self, hook: HookKind<'_>, ui: &mut Ui) -> Result<(), KernelError> {
-        let (params, cached) = self.gather_ui(ui)?;
+        let (mut params, cached) = self.gather_ui(ui)?;
+        tell_uid(&*self.backend, &self.uid, &mut params);
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let inst = self.resident.then_some(self.instance);
         let outcome =
@@ -380,6 +394,8 @@ pub struct PluginKernel {
     /// resident kind keeps one live instance per number until the kernel
     /// is dropped.
     instance: u64,
+    /// The node's document uid ([`Kernel::placed`]), shared with its hooks.
+    uid: Arc<Mutex<String>>,
     /// Pulses emitted via `ctx.pulse(...)` during `compute()`, drained by
     /// `PluginHooks::on_finished`.
     compute_pulses: Arc<Mutex<Vec<String>>>,
@@ -415,6 +431,7 @@ impl PluginKernel {
             state: Arc::new(Mutex::new(None)),
             stale: None,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            uid: Arc::new(Mutex::new(String::new())),
             compute_pulses: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -432,6 +449,7 @@ impl PluginKernel {
             state: Arc::new(Mutex::new(None)),
             stale: None,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            uid: Arc::new(Mutex::new(String::new())),
             compute_pulses: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -506,6 +524,10 @@ impl Kernel for PluginKernel {
         true
     }
 
+    fn placed(&mut self, uid: &str) {
+        *self.uid.lock().unwrap_or_else(|e| e.into_inner()) = uid.to_string();
+    }
+
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
         if !self.backend.supports_hooks() {
             return None;
@@ -517,6 +539,7 @@ impl Kernel for PluginKernel {
             kind: self.kind.clone(),
             resident: self.resident,
             instance: self.instance,
+            uid: self.uid.clone(),
             state: self.state.clone(),
             live_ports: self.live_ports.clone(),
             live_outputs: self.live_outputs.clone(),
@@ -563,6 +586,7 @@ impl Kernel for PluginKernel {
                 ports.push((p.clone(), Sdk::None));
             }
         }
+        tell_uid(&*self.backend, &self.uid, &mut params);
         let _reserved = budget::reserve(self.backend.threads());
         let initial_state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut state = initial_state.clone();

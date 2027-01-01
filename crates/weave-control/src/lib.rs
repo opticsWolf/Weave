@@ -732,6 +732,9 @@ pub struct Control {
     /// How long a blocking evaluation waits for a detached run above the
     /// node it asks for (`flight::DETACHED_WAIT` unless set).
     detached_wait: std::time::Duration,
+    /// What the plugins of this session asked for and are still owed.
+    #[cfg(feature = "plugins")]
+    plugin_control: plugin_control::PluginControl,
 }
 
 impl Default for Control {
@@ -749,7 +752,21 @@ impl Control {
             drafts: weave_contracts::Policy::from_env().drafts,
             flight: flight::Flight::default(),
             detached_wait: flight::DETACHED_WAIT,
+            #[cfg(feature = "plugins")]
+            plugin_control: Default::default(),
         }
+    }
+
+    /// Answer what the session's plugins asked of this host since the last
+    /// time (graph edits, questions, calls to other plugins), each within what
+    /// its set was granted. [`server::Server::serve`] does it on every tick; a
+    /// host without a server (a window over its own session) calls this on
+    /// its own, or its plugins wait for answers that never come.
+    #[cfg(feature = "plugins")]
+    pub fn serve_plugins(&mut self, s: &mut dyn Session) {
+        let mut plugins = std::mem::take(&mut self.plugin_control);
+        plugins.poll(self, s);
+        self.plugin_control = plugins;
     }
 
     /// Whether `graph.start` has jobs computing now.

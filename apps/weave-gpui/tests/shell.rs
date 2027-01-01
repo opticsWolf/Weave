@@ -3113,8 +3113,8 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
         [copy.clone(), foreign.clone(), first.clone()],
         "newest first"
     );
-    // The File submenu: the commands, Recent Files (a submenu, as in Qt),
-    // and Open.
+    // The File submenu: New, Open, Recent Files (a submenu), then Save and
+    // Save As.
     open_canvas_menu(&mut s);
     click(&mut s, "menu:file".into());
     assert!(s.vcx.debug_bounds("menu:recent:0").is_none(), "Recent Files is closed");
@@ -3129,6 +3129,10 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
     ] {
         assert!(s.vcx.debug_bounds(leak(entry.to_string())).is_some(), "{entry} listed");
     }
+    let mut top = |id: &'static str| s.vcx.debug_bounds(id).unwrap().origin.y;
+    let order = ["menu:file:new", "menu:file:open", "menu:recent", "menu:file:save", "menu:file:save-as"]
+        .map(&mut top);
+    assert!(order.is_sorted(), "from top to bottom: {order:?}");
     click(&mut s, "menu:recent:2".into());
     assert_eq!(
         s.view.read_with(&s.vcx, |w, _| w.file.path.clone()),

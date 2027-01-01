@@ -15,7 +15,24 @@ pub(crate) fn graph_start(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -
         None | Some(J::Null) => Vec::new(),
         Some(_) => uid_list_key(&p, "run")?,
     };
+    let press = match p.get("press") {
+        None | Some(J::Null) => None,
+        Some(press) => {
+            let word = |key: &str| {
+                press[key].as_str().map(str::to_string).ok_or_else(|| {
+                    RpcError::new(
+                        RpcError::INVALID_PARAMS,
+                        format!("graph.start: press needs a string {key:?}"),
+                    )
+                })
+            };
+            Some((word("uid")?, word("action")?))
+        }
+    };
     if !s.runs_jobs() {
+        if let Some((uid, action)) = &press {
+            s.press(uid, action)?;
+        }
         // A canvas evaluates by itself; what was asked to run
         // runs now, as node.trigger does.
         s.graph(&mut |eng, doc| {
@@ -27,9 +44,27 @@ pub(crate) fn graph_start(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -
         })?;
         return Ok(json!({"started": [], "finished": [], "running": [], "host": true}));
     }
+    let mut asked = Vec::new();
+    if let Some((uid, action)) = &press {
+        // An edit, as node.press is: what failed may run again.
+        c.flight.edited();
+        s.graph(&mut |eng, _| {
+            eng.defer_runs(true);
+            Ok(())
+        })?;
+        let pressed = s.press(uid, action);
+        s.graph(&mut |eng, _| {
+            asked = eng.defer_runs(false);
+            Ok(())
+        })?;
+        pressed?;
+    }
     let mut step = flight::Step::default();
     let flight = &mut c.flight;
     s.graph(&mut |eng, doc| {
+        for id in asked.drain(..) {
+            flight.run(eng, id);
+        }
         let ids = run.iter().map(|u| doc.resolve(eng, u)).collect::<Result<Vec<_>, _>>()?;
         for id in ids {
             flight.run(eng, id);

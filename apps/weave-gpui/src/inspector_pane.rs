@@ -37,7 +37,7 @@ pub type Slot = (String, String, String);
 pub enum InspectorCommand {
     /// A form edit: *value* is the field's widget value (one `param.set`).
     SetParam { uid: String, field: Field, value: J },
-    /// Press action *name* of node *uid* (`node.press`).
+    /// Press action *name* of node *uid* (`CanvasView::press`).
     Press { uid: String, name: String },
     /// Select node *uid* and bring it into view on the canvas.
     FocusNode(String),
@@ -692,6 +692,12 @@ fn with_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str) -> gpu
         Some(c) if !c.is_empty() => row.child(hinted_caption(f, key).flex_none().child(caption_text(c))),
         _ => row,
     }
+}
+
+/// Field *f* without its caption, which stands above it and says its
+/// description.
+fn uncaptioned(f: &Field) -> Field {
+    Field { caption: None, label_above: false, tooltip: String::new(), ..f.clone() }
 }
 
 /// The box a row's caption sits in, which says field *f*'s description.
@@ -2070,6 +2076,12 @@ impl InspectorPanel {
         if let Some(el) = component(paint, target.field(), Shown::panel(prefix), &mut rows) {
             return Some(el);
         }
+        if f.label_above {
+            let key = format!("{uid}:{}", panel_field_id(f, prefix));
+            let row = with_panel_caption(div(), f, px(0.0), &key, paint.cx);
+            let body = self.field_row(paint, PanelField { f: &uncaptioned(f), ..target })?;
+            return Some(row.flex().flex_col().w_full().min_w_0().child(body).into_any_element());
+        }
         // Qt's `QFormLayout` rows: each at least a control high, so a spin
         // box's row is as far from the next as a label's or a radio's.
         let control = px(paint.cx.global::<lace_widgets::LaceStyle>().control_height);
@@ -2432,7 +2444,7 @@ impl InspectorPanel {
             .graph
             .nodes
             .get(uid)
-            .and_then(|n| paint.ctx.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
+            .and_then(|n| paint.ctx.extensions.body_for(n).map(|b| (n.clone(), b)));
         let full_body =
             body_ext.as_ref().is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
         let mut parts = Vec::new();
@@ -2596,12 +2608,25 @@ impl InspectorPanel {
         ensure_lace(ctx.theme, cx);
         let whole = FieldRef { uid, f, place: "node" };
         let mut rows = |paint: &mut RenderCx<'_, '_, '_>, f: &Field, column: Pixels| {
-            let g = RowGeometry { zoom: g.zoom, extra: 0.0, column };
+            let g = RowGeometry { column, ..g };
             self.node_field(paint.ctx, uid, f, g, paint.window, paint.cx)
         };
         let paint = &mut RenderCx { ctx, window, cx };
         if let Some(el) = component(paint, whole, Shown::node(g.zoom), &mut rows) {
             return Some(el);
+        }
+        if f.label_above {
+            let k = g.zoom * ctx.font_scale;
+            let key = format!("node-field:{uid}:{}", f.name.as_deref().unwrap_or(&f.kind));
+            let line = div()
+                .flex()
+                .items_center()
+                .h(px(LABEL_LINE as f32 * k))
+                .text_size(px(12.0 * k))
+                .text_color(hsla(ctx.theme.body_text));
+            let body = self.node_field(ctx, uid, &uncaptioned(f), g, window, cx)?;
+            let el = div().flex().flex_col().w_full().min_w_0();
+            return Some(el.child(with_caption(line, f, px(0.0), &key)).child(body).into_any_element());
         }
         // A field that backs an input greys out while a wire feeds it.
         let wired = f.name.as_deref().is_some_and(|name| field_wired(ctx.canvas, uid, name));
@@ -2939,7 +2964,7 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
     let base_h = match ext_h.filter(|h| *h > 0.0) {
         Some(h) => h as f32,
         None => match row_sz {
-            RowSize::Tall => TALL_ROW as f32,
+            RowSize::Tall | RowSize::TallLabelled => TALL_ROW as f32,
             RowSize::Text => TEXT_ROW as f32,
             RowSize::Heading => HEADING_ROW as f32,
             RowSize::Lines(n) => TEXT_ROW as f32 + TEXT_LINE as f32 * n.saturating_sub(1) as f32,
@@ -2964,21 +2989,17 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
 /// The most characters of a read-only value every node has room for.
 const SHORT_VALUE: usize = 16;
 
-/// The lines a node shows for display *text* in at most *lines* rows: each
-/// row is cut to one line, and the lines past the last join it with ` · `.
-/// The flag says whether any were joined.
-fn node_display_lines(text: &str, lines: u32) -> (Vec<String>, bool) {
+/// What a node shows for display *text* in *lines* rows. One row takes the
+/// text's lines joined with ` · `; more take the text as it is, which wraps
+/// over them. The flag says whether some of it may not fit: more lines than
+/// rows, or more characters than every node has room for.
+fn node_display_text(text: &str, lines: u32) -> (String, bool) {
+    let long = text.chars().count() > SHORT_VALUE * lines.max(1) as usize;
+    if lines > 1 {
+        return (text.trim_end().to_string(), long || text.lines().count() > lines as usize);
+    }
     let all: Vec<&str> = text.lines().collect();
-    if all.is_empty() {
-        return (vec![String::new()], false);
-    }
-    let n = lines.max(1) as usize;
-    if all.len() <= n {
-        return (all.into_iter().map(str::to_string).collect(), false);
-    }
-    let mut out: Vec<String> = all[..n - 1].iter().map(|s| (*s).to_string()).collect();
-    out.push(all[n - 1..].join(" \u{b7} "));
-    (out, true)
+    (all.join(" \u{b7} "), long || all.len() > 1)
 }
 
 /// The other node fields: a separator, choice, check box, button, progress
@@ -3042,19 +3063,16 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                 .into_any_element()
         }
         // Read-only values (a disabled spin box, a display): the caption in
-        // its column, the value muted in the field's. A plain display keeps
-        // the lines it declares: each cut short with an ellipsis, further
-        // lines joined onto the last, and the whole text on hover whenever
-        // anything was cut or joined.
+        // its column, the value muted in the field's. A plain display wraps
+        // over the lines it declares, one by default; what does not fit ends
+        // in an ellipsis, with the whole text on hover.
         _ => {
             let text = input_text(f);
             let lines = match &f.widget {
                 Widget::Display { format: DisplayFormat::Plain, lines, .. } => *lines,
                 _ => 1,
             };
-            let (shown, joined) = node_display_lines(&text, lines);
-            let long = text.chars().count() > SHORT_VALUE;
-            let cut = joined || long;
+            let (shown, cut) = node_display_text(&text, lines);
             // Without a caption, the value says the description too.
             let said = f.caption.as_deref().is_none_or(str::is_empty).then_some(f.tooltip.as_str());
             let tip = match (said.filter(|s| !s.is_empty()), cut) {
@@ -3079,9 +3097,11 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                         .min_w_0()
                         .text_color(muted)
                         .hint(tip)
-                        .children(
-                            shown.into_iter().map(|line| div().truncate().child(SharedString::from(line))),
-                        ),
+                        .map(|value| match lines {
+                            0 | 1 => value.truncate(),
+                            n => value.overflow_hidden().text_ellipsis().line_clamp(n as usize),
+                        })
+                        .child(SharedString::from(shown)),
                 )
                 .into_any_element()
         }
@@ -3093,20 +3113,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_node_display_shows_at_most_its_lines_and_joins_the_rest() {
-        assert_eq!(node_display_lines("", 2), (vec![String::new()], false));
-        assert_eq!(
-            node_display_lines("one", 2),
-            (vec!["one".to_string()], false),
-            "fewer lines stay at the top"
-        );
-        assert_eq!(node_display_lines("one\ntwo", 2), (vec!["one".to_string(), "two".to_string()], false));
-        assert_eq!(
-            node_display_lines("one\ntwo\nthree\nfour", 2),
-            (vec!["one".to_string(), "two \u{b7} three \u{b7} four".to_string()], true),
-            "the rest joins the last line"
-        );
-        assert_eq!(node_display_lines("one\ntwo", 1), (vec!["one \u{b7} two".to_string()], true));
+    fn a_node_display_joins_its_lines_in_one_row_and_wraps_over_more() {
+        let shown = |text: &str, lines| node_display_text(text, lines);
+        assert_eq!(shown("", 1), (String::new(), false));
+        assert_eq!(shown("one\ntwo", 1), ("one \u{b7} two".to_string(), true));
+        assert_eq!(shown("one\ntwo\n", 2), ("one\ntwo".to_string(), false), "one row each");
+        assert_eq!(shown("one\ntwo\nthree", 2), ("one\ntwo\nthree".to_string(), true), "one too many");
+        let sentence = "x".repeat(SHORT_VALUE + 1);
+        assert!(shown(&sentence, 1).1, "longer than one row is sure to hold");
+        assert!(!shown(&sentence, 2).1);
     }
 
     #[test]

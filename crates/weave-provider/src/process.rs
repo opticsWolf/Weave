@@ -1277,6 +1277,10 @@ impl Backend for ProcessBackend {
         self.transport.release(instance);
     }
 
+    fn wants_uid(&self) -> bool {
+        self.transport.service.is_some()
+    }
+
     fn supports_hooks(&self) -> bool {
         has_hooks(self.version.0, self.version.1)
     }

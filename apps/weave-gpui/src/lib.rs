@@ -153,7 +153,7 @@ pub const HEADER: f64 = 32.0;
 /// row (Qt's `MarkdownWidget` is at least 150 high), the gap above the first
 /// field and the room below the last. The gaps are small, as the rows have
 /// room of their own above and below.
-pub use weave_view::geometry::{FIELD_ROW, HEADING_ROW, TEXT_LINE, TEXT_ROW, TYPED_ROW};
+pub use weave_view::geometry::{FIELD_ROW, HEADING_ROW, LABEL_LINE, TEXT_LINE, TEXT_ROW, TYPED_ROW};
 pub const SEPARATOR_ROW: f64 = 10.0;
 pub const TALL_ROW: f64 = 156.0;
 pub const FORM_TOP: f64 = 6.0;
@@ -840,7 +840,7 @@ fn install_measures(
     let fs = f64::from(font_scale.max(0.1));
     let reg = extensions.clone();
     canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
-        let body = reg.body_renderer(&node.kind)?;
+        let body = reg.body_for(node)?;
         // Enforce a positive floor when a BodyRenderer keeps the default
         // `preferred_height() == 0.0` so `node-body:{uid}` remains enclosed
         // inside `NodeBox.rect`.
@@ -1222,7 +1222,7 @@ impl WeaveWindow {
             match command {
                 C::SetParam { uid, field, value } => self.edit_field(&uid, &field, value, cx),
                 C::Press { uid, name } => {
-                    let r = self.canvas.client.call("node.press", json!({"uid": uid, "action": name}));
+                    let r = self.canvas.press(&uid, &name);
                     report(&mut self.status, r);
                     let r = self.canvas.sync();
                     report(&mut self.status, r);
@@ -1543,6 +1543,11 @@ impl Render for WeaveWindow {
         if self.host.window_closed.is_none() {
             self.first_frame(window, cx);
         }
+        self.extensions.notify_graph_shown(
+            window.window_handle().window_id(),
+            &self.canvas.graph,
+            &self.canvas.selection,
+        );
         // M7.2: a compiled app is no editor. Its own frame -- the app bar and
         // the mirrored panels' dock, with no canvas in it -- replaces the
         // canvas's actions and the file commands below.

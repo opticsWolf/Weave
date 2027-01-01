@@ -24,6 +24,7 @@
     "description": "Per-path access entries cycled between blocked, read, and read + write.",
     "kind": "permission_tree",
     "label": "Access",
+    "label_above": true,
     "name": "path_modes",
     "persisted": true,
     "role": "INTERNAL"

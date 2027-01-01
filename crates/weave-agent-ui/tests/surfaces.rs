@@ -137,6 +137,37 @@ fn ten_thousand_deltas_arrive_byte_exact() {
 }
 
 #[test]
+fn entries_keep_the_time_they_were_made() {
+    let entry = |id: &str, at: Option<&str>, body: serde_json::Value| {
+        let entry = json!({"id": id, "role": "user", "at": at, "body": body});
+        ("transcript".to_string(), json!({"kind": "entry", "entry": entry}))
+    };
+    let said = |text: &str| json!({"type": "message", "content": {"kind": "inline", "text": text}});
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n-agent");
+    let frames = [
+        entry("a", Some("1970-01-01T00:01:40.250Z"), said("Hi")),
+        entry("b", None, said("no time")),
+        entry("c", Some("yesterday"), said("no such time")),
+        ("transcript".to_string(), json!("Hello")),
+    ];
+    assert_eq!(binding.apply_streams(&frames, &mut model), 4, "{} skipped", binding.skipped);
+    let times: Vec<Option<i64>> = model.iter().map(|e| e.at).collect();
+    assert_eq!(times[..3], [Some(100), None, None]);
+    assert!(times[3].is_some_and(|at| at > 1_700_000_000), "live text is written now");
+
+    // The run is over: the answer is complete, and a last piece of it that
+    // comes late still joins it.
+    binding.finish_run(&mut model);
+    assert!(!model.get(3).unwrap().streaming);
+    let mut late = frames.to_vec();
+    late.push(("transcript".to_string(), json!(" there")));
+    binding.apply_streams(&late, &mut model);
+    assert_eq!(model.len(), 4);
+    assert_eq!(message_text(&model, 3), "Hello there");
+}
+
+#[test]
 fn live_entries_and_updates_land_in_place() {
     let (plugin, api) = fixture();
     let mut model = TranscriptModel::default();
@@ -271,7 +302,7 @@ fn composer_submits_queues_and_cancels() {
     let submission = Submission {
         text: "Fix the bug".into(),
         mode: Some(1),
-        attachments: vec![Attachment { id: "a".into(), label: "notes.md".into(), detail: Some("hi".into()) }],
+        attachments: vec![Attachment::new("a", "notes.md").detail("hi")],
     };
     let done = state::submit(&api, "n-agent", &submission).unwrap();
     assert!(done.queued.is_some(), "a running node queues a Queue submission");
@@ -395,14 +426,63 @@ fn agent_body_shows_status_latest_output_and_quick_actions() {
     assert!(body.running);
     assert_eq!(body.frames, frames.len());
     assert!(body.latest.len() <= state::LATEST_TAIL);
-    assert!(varied_text(5_000).ends_with(&body.latest));
-    assert_eq!(body.status_line(), "running · 40% · 1 waiting on you");
+    let words: Vec<String> = varied_text(5_000).split_whitespace().map(String::from).collect();
+    assert!(words.join(" ").ends_with(&body.latest));
+    let asks = &plugin.decisions_event("n-agent").pending[0].tool;
+    assert_eq!(body.status_line().unwrap(), format!("Waiting for you: allow {asks}?"));
     assert_eq!(body.quick_actions()[0].1, RunAction::SoftStop);
 
     let idle = AgentBodyState::from_node("ok", None, &[], &BTreeMap::new());
     assert!(!idle.running);
-    assert_eq!(idle.status_line(), "ok");
+    assert_eq!(idle.status_line(), None, "the node shows its own state");
+    // As Weave describes them: states in capitals, 0 for a node that never ran.
+    let fresh = AgentBodyState::from_node("NORMAL", Some(0), &[], &BTreeMap::new());
+    assert!(!fresh.running);
+    assert_eq!(fresh.status_line(), None);
+    let done = AgentBodyState::from_node("NORMAL", Some(30), &[], &BTreeMap::new());
+    assert_eq!(done.status_line(), None, "a finished run leaves its last progress behind");
+    let busy = AgentBodyState::from_node("COMPUTING", Some(0), &[], &BTreeMap::new());
+    assert!(busy.running && state::is_running("COMPUTING"));
+    assert_eq!(busy.status_line().unwrap(), "Working…");
+    let share = AgentBodyState::from_node("COMPUTING", Some(40), &[], &BTreeMap::new());
+    assert_eq!(share.status_line().unwrap(), "Working · 40%");
     assert_eq!(idle.quick_actions()[0], ("Continue", RunAction::Continue));
+}
+
+#[test]
+fn an_agent_body_shows_what_the_agent_does_and_no_raw_data() {
+    let entry = |id: &str, role: Role, body: EntryBody| {
+        let entry = agent_ui::Entry { id: id.into(), role, at: None, body, pictures: vec![] };
+        serde_json::to_value(agent_ui::TranscriptEvent::Entry { entry }).unwrap()
+    };
+    let result = |is_error: bool| EntryBody::ToolResult {
+        call: "c".into(),
+        tool: "read_file".into(),
+        is_error,
+        content: Content::inline("{raw}"),
+    };
+    let mut frames = Vec::new();
+    let mut latest = |value: serde_json::Value| {
+        frames.push((agent_ui::TRANSCRIPT_PORT.to_string(), value));
+        AgentBodyState::from_node("COMPUTING", None, &frames, &BTreeMap::new()).latest
+    };
+    let words = EntryBody::Message { content: Content::inline("draw it"), citations: Vec::new() };
+    assert_eq!(latest(entry("1", Role::User, words)), "", "not the person's own words");
+    assert_eq!(latest(serde_json::json!("I'll ")), "I'll ");
+    assert_eq!(latest(serde_json::json!("look.")), "I'll look.");
+    let call =
+        EntryBody::ToolCall { call: "c".into(), tool: "read_file".into(), args: Content::inline("{}") };
+    assert_eq!(latest(entry("2", Role::Assistant, call)), "Calls read_file");
+    assert_eq!(latest(entry("3", Role::Tool, result(false))), "Calls read_file", "no raw result");
+    assert_eq!(latest(entry("4", Role::Tool, result(true))), "read_file failed");
+    assert_eq!(latest(serde_json::json!("Done.")), "Done.", "text after a call starts afresh");
+    assert_eq!(
+        latest(serde_json::json!(
+            " See `a`:\n\n```mermaid\nflowchart LR\n```\n\n## Next\n- **one**\n| x | y |"
+        )),
+        "Done. See a: Next one",
+        "running words, no marks and no code"
+    );
 }
 
 // ---------------------------------------------------------------- plan and fallbacks
@@ -464,6 +544,26 @@ fn registration_installs_docks_bodies_and_reports_fallbacks() {
     assert!(lines.iter().any(|l| l.contains("already draws this body")), "{lines:?}");
 }
 
+/// `plugins.list` names a kind with its set (`acme/agent:chat`); a node
+/// carries the bare name, and the body must be found by that one. It draws
+/// only on the nodes that stream a transcript.
+#[test]
+fn the_body_is_found_by_the_name_a_node_carries() {
+    let list = plugins_list("acme/agent", NS, &["agent_body"], &[], &["acme/agent:chat", "acme/agent:tool"]);
+    let mut registry = ExtensionRegistry::new();
+    weave_agent_ui::register_from_plugins_list(&mut registry, &list);
+    let node = |kind: &str, outputs: serde_json::Value| {
+        weave_view::NodeView::from_json(
+            &json!({"uid": "n1", "kind": kind, "title": "N", "state": "ok", "outputs": outputs}),
+        )
+    };
+    let chat = node("chat", json!([{"name": "transcript", "datatype": "list"}]));
+    let tool = node("tool", json!([{"name": "tools", "datatype": "list"}]));
+    assert_eq!(chat.outputs.len(), 1, "the test's node has its port");
+    assert!(registry.body_for(&chat).is_some());
+    assert!(registry.body_for(&tool).is_none(), "nothing to stream, so no body");
+}
+
 #[test]
 fn an_unknown_contract_is_refused_not_guessed() {
     let mut list = plugins_list("acme.agent", NS, &["transcript"], &[], &[]);
@@ -493,6 +593,7 @@ fn non_streaming_and_user_messages_stay_closed_for_live_deltas() {
         role: Role::User,
         at: None,
         body: EntryBody::Message { content: Content::inline("Question"), citations: Vec::new() },
+        pictures: Vec::new(),
     };
     binding.apply_delta(&TranscriptDelta::Event(TranscriptEvent::Entry { entry: user_entry }), &mut model);
     binding.apply_delta(&TranscriptDelta::Text("Answer".into()), &mut model);
@@ -503,6 +604,7 @@ fn non_streaming_and_user_messages_stay_closed_for_live_deltas() {
         role: Role::Assistant,
         at: None,
         body: EntryBody::Message { content: Content::inline("Done."), citations: Vec::new() },
+        pictures: Vec::new(),
     };
     binding.apply_delta(&TranscriptDelta::Event(TranscriptEvent::Entry { entry: done_entry }), &mut model);
     binding.apply_delta(&TranscriptDelta::Text("Next turn".into()), &mut model);

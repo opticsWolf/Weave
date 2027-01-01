@@ -341,11 +341,12 @@ impl<'a> ShapeSession<'a> {
         &mut self,
         id: NodeId,
         spec: &NodeSpec,
-        kernel: Box<dyn Kernel>,
+        mut kernel: Box<dyn Kernel>,
     ) -> Result<(), EngineError> {
         if self.topo.node(id)?.computing {
             return Err(EngineError::NoNode(id));
         }
+        kernel.placed(&self.topo.n(id).uid);
         let shape =
             Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
         self.apply_shape(id, shape, false);

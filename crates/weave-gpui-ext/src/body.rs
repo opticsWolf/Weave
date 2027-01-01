@@ -84,6 +84,13 @@ impl BodyCtx {
 pub trait BodyRenderer: Send + Sync + 'static {
     fn node_kind(&self) -> &str;
 
+    /// Whether this body has something to draw on *node*. A renderer
+    /// registered for a whole set's kinds says no on the ones it is not for,
+    /// and those nodes stay as they are.
+    fn draws(&self, _node: &NodeView) -> bool {
+        true
+    }
+
     fn placement(&self) -> BodyPlacement {
         BodyPlacement::BelowForm
     }

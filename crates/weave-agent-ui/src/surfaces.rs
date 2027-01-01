@@ -92,7 +92,9 @@ pub struct SurfacePlan {
     pub contract: String,
     pub surfaces: Vec<Planned>,
     pub controls: Vec<Planned>,
-    /// The set's kinds (bare or full names): where its agent body goes.
+    /// The set's kinds, by the bare names a node carries (`plugins.list`
+    /// puts the set before each, `publisher/set:kind`): where its agent body
+    /// goes.
     pub kinds: Vec<String>,
     pub report: Vec<ReportLine>,
 }
@@ -195,7 +197,10 @@ impl SurfacePlan {
             contract: contract.to_string(),
             surfaces,
             controls,
-            kinds: kinds.to_vec(),
+            kinds: kinds
+                .iter()
+                .map(|k| k.split_once(':').map_or(k.as_str(), |(_, bare)| bare).to_string())
+                .collect(),
             report,
         })
     }

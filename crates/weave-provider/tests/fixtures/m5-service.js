@@ -44,6 +44,8 @@ function describe(kind) {
                 {name: "pid", type: "int"},
                 {name: "count", type: "int"},
                 {name: "arg", type: "string"},
+                {name: "uid", type: "string"},
+                {name: "hook_uid", type: "string"},
             ],
         },
         controls: [],
@@ -64,6 +66,8 @@ function control(method, params, receive) {
 function rpcResult(id, result) {
     frame({op: "rpc_result", id, result});
 }
+
+let hookUid = "";
 
 function handle(request) {
     switch (request.op) {
@@ -97,6 +101,8 @@ function handle(request) {
                 ["pid", {int: process.pid}],
                 ["count", {int: count}],
                 ["arg", {text: grandchild ? String(grandchild.pid) : args[0]}],
+                ["uid", {text: request.params["$uid"] ?? ""}],
+                ["hook_uid", {text: hookUid}],
             ]});
             break;
         }
@@ -104,6 +110,7 @@ function handle(request) {
             process.exit(0);
             break;
         case "on_finished":
+            hookUid = request.params["$uid"] ?? "";
             frame({op: "hook_result", effects: []});
             break;
         case "cancel":

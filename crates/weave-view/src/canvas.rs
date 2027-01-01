@@ -1298,6 +1298,26 @@ impl<C: Client> CanvasView<C> {
         self.sync().map(|_| ())
     }
 
+    /// Press button *action* of node *uid*. What it runs runs in the
+    /// background (`graph.start`'s `press`) where the server has it, so the
+    /// window goes on; else `node.press`, which blocks until it has run.
+    pub fn press(&mut self, uid: &str, action: &str) -> Result<(), ViewError> {
+        let press = json!({"uid": uid, "action": action});
+        if self.background {
+            match self.client.call("graph.start", json!({"press": press})) {
+                Ok(r) => {
+                    if r["host"] == json!(true) {
+                        self.background = false;
+                    }
+                    return Ok(());
+                }
+                Err(e) if e.code == -32601 => self.background = false,
+                Err(e) => return Err(e),
+            }
+        }
+        self.client.call("node.press", press).map(|_| ())
+    }
+
     /// Evaluate the graph (or *roots*) on the server.
     pub fn evaluate(&mut self) -> Result<J, ViewError> {
         let out = self.client.call("graph.evaluate", json!({}))?;

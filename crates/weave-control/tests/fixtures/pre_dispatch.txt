@@ -157,6 +157,6 @@ app.request_relaunch {} => [begin,take_events] err -32601 app.request_relaunch i
 weave.handshake 1.0: 1104 bytes, sha256 48d9ec07b1c209a9759401196c9662db99f63b358e17263dbfa1efd13ec5f4c1
 weave.handshake 1.1-draft: 1567 bytes, sha256 3bd7ecf72521e18832425df6803519e8afd881e182cd78ea36f05a72aebd437f
 weave.methods 1.0: 11694 bytes, sha256 83c3e69754a8d480a1448ed27ec281df9b021ba5545b4d8e9f1a6b05063bc2bc
-weave.methods 1.0 + 1.1-draft: 28519 bytes, sha256 6c561be9fc83cfc0cfe82cb59295e3f78b4a96ae6e355784cd922e1eeca54960
+weave.methods 1.0 + 1.1-draft: 28837 bytes, sha256 fa545ac464c506b554ce015ebec53b513d6342a67f788701bf7922ad31f8c683
 mcp tools/list 1.0: 13321 bytes, sha256 2c34c36dda37c700db1b04912057b30a549b3cf3335c4c87aafc3d19c0b63ee2
-mcp tools/list 1.0 + 1.1-draft: 29918 bytes, sha256 30e3b9568e0ed845c29dafd235ba3127c7db18a418867fe92de62419667eaf9e
+mcp tools/list 1.0 + 1.1-draft: 30236 bytes, sha256 f6b0af908a3c71002e1cfde246b41fbbf2754845e04845c8a1f337487462fa66

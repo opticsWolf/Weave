@@ -11,7 +11,7 @@ use lace_widgets::agent::{self as lace, Decision, Submission};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
     self, Attachment, Content, DecisionListParams, DecisionPreview, DecisionRequest, DecisionResolve,
-    DecisionsEvent, GrantListParams, GrantRow, GrantSet, PromptCancel, PromptSubmit, RunAction,
+    DecisionsEvent, EntryBody, GrantListParams, GrantRow, GrantSet, PromptCancel, PromptSubmit, RunAction,
     RunActionParams, RunListParams, RunOutcome, RunRow, RunState, SubmitMode, Submitted, TranscriptDelta,
     Verdict,
 };
@@ -284,11 +284,14 @@ pub struct AgentBodyState {
     pub progress: Option<i32>,
     /// The node's state word (`ok`, `error`, `computing`, …).
     pub state: String,
-    /// The latest output: the tail of the text streamed in this run, or the
-    /// last entry's preview.
+    /// What the agent last said or did in this run: the tail of its text, or
+    /// one line on the tool it calls. Never the person's own prompt, and no
+    /// raw arguments or results.
     pub latest: String,
     /// Pending decisions for this node, from its `decisions` display.
     pub pending_decisions: usize,
+    /// The first pending decision, as the question it asks.
+    pub question: Option<String>,
     /// `transcript` frames seen in this run.
     pub frames: usize,
     /// Malformed `transcript` or `decisions` payloads skipped when reading
@@ -310,6 +313,56 @@ fn tail(text: &str, max: usize) -> &str {
     &text[start..]
 }
 
+/// What *entry* leaves in an agent's body: an answer's text, one line on a tool
+/// call or its failure, nothing of the person's prompt. `None` keeps the line
+/// that is there.
+fn entry_line(entry: &agent_ui::Entry) -> Option<String> {
+    match &entry.body {
+        EntryBody::Message { content, .. } => Some(match entry.role {
+            agent_ui::Role::Assistant => content.shown().to_string(),
+            _ => String::new(),
+        }),
+        EntryBody::ToolCall { tool, .. } => Some(format!("Calls {tool}")),
+        EntryBody::ToolResult { tool, is_error: true, .. } => Some(format!("{tool} failed")),
+        EntryBody::ToolResult { .. } => None,
+        EntryBody::Notice { text } => Some(text.clone()),
+    }
+}
+
+/// An answer in running words, for the few lines a node has: no code blocks,
+/// no Markdown marks, no line breaks.
+fn plain(text: &str) -> String {
+    if !text.contains(['\n', '*', '`', '#', '|']) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut code = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            code = !code;
+            continue;
+        }
+        // A table is no sentence, and neither is a rule.
+        if code || line.starts_with('|') || line.is_empty() || line.chars().all(|c| "-*_= ".contains(c)) {
+            continue;
+        }
+        let line = line.trim_start_matches('#').trim_start();
+        let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line);
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&line.replace("**", "").replace('`', ""));
+    }
+    out
+}
+
+/// Whether a node in *state* is at work. Weave writes the states in
+/// capitals (`COMPUTING`), a run's own are small (`running`, `queued`).
+pub fn is_running(state: &str) -> bool {
+    ["computing", "running", "queued"].iter().any(|s| state.eq_ignore_ascii_case(s))
+}
+
 impl AgentBodyState {
     /// The body of a node in *state* with these live frames and displays.
     pub fn from_node(
@@ -319,6 +372,8 @@ impl AgentBodyState {
         displays: &BTreeMap<String, J>,
     ) -> Self {
         let mut latest = String::new();
+        // Whether the next text continues what `latest` holds.
+        let mut open = false;
         let mut frames = 0;
         let mut skipped = 0;
         for (port, value) in streams {
@@ -328,6 +383,9 @@ impl AgentBodyState {
             frames += 1;
             match serde_json::from_value::<TranscriptDelta>(value.clone()) {
                 Ok(TranscriptDelta::Text(text)) => {
+                    if !std::mem::replace(&mut open, true) {
+                        latest.clear();
+                    }
                     latest.push_str(&text);
                     if latest.len() > 4 * LATEST_TAIL {
                         latest = tail(&latest, LATEST_TAIL).to_string();
@@ -338,49 +396,70 @@ impl AgentBodyState {
                         agent_ui::TranscriptEvent::Entry { entry }
                         | agent_ui::TranscriptEvent::Update { entry } => entry,
                     };
-                    if let Some(content) = entry.body.content() {
-                        latest = content.shown().to_string();
+                    if let Some(line) = entry_line(&entry) {
+                        latest = line;
+                        // An agent's message may go on as text.
+                        open = matches!(entry.body, EntryBody::Message { .. });
                     }
                 }
                 Err(_) => skipped += 1,
             }
         }
-        let pending_decisions = match displays.get(agent_ui::DECISIONS_DISPLAY) {
-            None => 0,
+        let pending = match displays.get(agent_ui::DECISIONS_DISPLAY) {
+            None => Vec::new(),
             Some(v) => match serde_json::from_value::<DecisionsEvent>(v.clone()) {
-                Ok(event) => event.pending.len(),
+                Ok(event) => event.pending,
                 Err(_) => {
                     skipped += 1;
-                    0
+                    Vec::new()
                 }
             },
         };
-        let running =
-            matches!(state, "computing" | "running" | "queued") || progress.is_some_and(|p| p < 100);
+        let question = pending.first().map(|ask| match (ask.tool.is_empty(), ask.reason.is_empty()) {
+            (false, _) => format!("allow {}?", ask.tool),
+            (true, false) => ask.reason.clone(),
+            (true, true) => "a decision".to_string(),
+        });
+        // Not by the progress: a node that never ran is described with 0, and
+        // a finished one keeps the last it reported.
+        let running = is_running(state);
         AgentBodyState {
             running,
             progress,
             state: state.to_string(),
-            latest: tail(&latest, LATEST_TAIL).to_string(),
-            pending_decisions,
+            latest: tail(&plain(&latest), LATEST_TAIL).to_string(),
+            pending_decisions: pending.len(),
+            question,
             frames,
             skipped,
         }
     }
 
-    /// The status line: state, progress and pending decisions.
-    pub fn status_line(&self) -> String {
-        let mut line = if self.running { "running".to_string() } else { self.state.clone() };
-        if let Some(p) = self.progress {
-            line.push_str(&format!(" · {p}%"));
-        }
-        if self.pending_decisions > 0 {
-            line.push_str(&format!(" · {} waiting on you", self.pending_decisions));
-        }
+    /// The status line: what it waits for, or that it works. `None` while
+    /// there is nothing to say: the node shows its own state above.
+    pub fn status_line(&self) -> Option<String> {
+        let mut line = match &self.question {
+            Some(question) => {
+                let more = match self.pending_decisions {
+                    0 | 1 => String::new(),
+                    n => format!(" (and {} more)", n - 1),
+                };
+                format!("Waiting for you: {question}{more}")
+            }
+            None if self.running => match self.progress.filter(|p| *p > 0) {
+                Some(p) => format!("Working · {p}%"),
+                None => "Working…".to_string(),
+            },
+            None if self.state.eq_ignore_ascii_case("error") => "Stopped with an error".to_string(),
+            None => String::new(),
+        };
         if self.skipped > 0 {
-            line.push_str(&format!(" · {} malformed", self.skipped));
+            if !line.is_empty() {
+                line.push_str(" · ");
+            }
+            line.push_str(&format!("{} unreadable", self.skipped));
         }
-        line
+        (!line.is_empty()).then_some(line)
     }
 
     /// The quick actions it offers, as the `run.action` each sends.

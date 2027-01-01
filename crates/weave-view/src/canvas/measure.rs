@@ -38,6 +38,19 @@ struct FormSizer<'a, C: Client> {
     m: Metrics,
 }
 
+impl<C: Client> CanvasView<C> {
+    /// How many tall rows field *f* of node *uid* shows: itself, or those in
+    /// its component. They share what a sized node has beyond its form.
+    pub fn tall_rows(&self, uid: &str, f: &Field) -> usize {
+        let sizer = FormSizer { view: self, m: self.metrics };
+        if sizer.has_renderer(f) || f.component.is_none() {
+            return usize::from(sizer.field_extent(f).0.is_tall());
+        }
+        let (Some(view), Some(form)) = (&f.component, self.form(uid)) else { return 0 };
+        sizer.measured(uid, &form, f, view, |measure| measure.tall_rows(view)).unwrap_or(0)
+    }
+}
+
 impl<C: Client> FormSizer<'_, C> {
     /// `(uid, form height, form width)` for every node, in the canvas's order.
     fn sizes(&self) -> Vec<(String, f64, f64)> {
@@ -122,7 +135,19 @@ impl<C: Client> FormSizer<'_, C> {
     /// How much room the component *f* of node *uid* takes: it depends on
     /// the values of the other controls and on what is open in it.
     fn component_extent(&self, uid: &str, form: &Form, f: &Field, view: &View) -> (f64, f64) {
-        let Some(node) = self.view.graph.nodes.get(uid) else { return (0.0, 0.0) };
+        self.measured(uid, form, f, view, |measure| measure.view(view)).unwrap_or((0.0, 0.0))
+    }
+
+    /// What *read* finds in component *f* of node *uid*, as it stands now.
+    fn measured<R>(
+        &self,
+        uid: &str,
+        form: &Form,
+        f: &Field,
+        view: &View,
+        read: impl FnOnce(&Measure<'_>) -> R,
+    ) -> Option<R> {
+        let node = self.view.graph.nodes.get(uid)?;
         let source = NodeSource { form, displays: &node.displays };
         let closed = State::new();
         let state = f.name.as_deref().and_then(|name| self.view.view_state(uid, name)).unwrap_or(&closed);
@@ -131,8 +156,9 @@ impl<C: Client> FormSizer<'_, C> {
             let (_, h, w) = self.field_extent(f);
             (h, w)
         };
-        Measure { form, env: &env, field_row: self.m.field_row, ch: self.m.form_char, field: &field }
-            .view(view)
+        let measure =
+            Measure { form, env: &env, field_row: self.m.field_row, ch: self.m.form_char, field: &field };
+        Some(read(&measure))
     }
 
     /// How tall one visible field's row is, and how wide its widget is: what

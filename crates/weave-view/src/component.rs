@@ -140,6 +140,30 @@ impl Measure<'_> {
         (h + FOOT * self.k(), w.max(view.min_width * self.k()))
     }
 
+    /// How many tall rows *view* shows now: they share a node's spare
+    /// height with the form's own.
+    pub fn tall_rows(&self, view: &View) -> usize {
+        self.tall_in(&[&view.root])
+    }
+
+    fn tall_in(&self, parts: &[&Part]) -> usize {
+        let shown = parts.iter().filter(|p| is_shown(p, self.form, self.env));
+        shown
+            .map(|p| match &p.kind {
+                PartKind::Field(name) => {
+                    usize::from(self.form.get(name).is_some_and(|f| f.row_size().is_tall()))
+                }
+                PartKind::Section { open, .. } if !self.env.is_on(open) => 0,
+                PartKind::Tabs { bind, pages } => pages
+                    .get(page_of(pages.len(), self.env, bind))
+                    .map_or(0, |(_, c)| self.tall_in(&c.iter().collect::<Vec<_>>())),
+                // Beside each other they stand in the same height.
+                PartKind::Row(_) => usize::from(self.tall_in(&p.children()) > 0),
+                _ => self.tall_in(&p.children()),
+            })
+            .sum()
+    }
+
     /// Parts under each other.
     fn stack(&self, parts: &[Part]) -> (f64, f64) {
         let mut height = 0.0_f64;

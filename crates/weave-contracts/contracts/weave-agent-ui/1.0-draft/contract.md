@@ -36,10 +36,10 @@ A set declares the surfaces in its manifest (weave-plugin 1.2 and later):
 | Surface | What it is | Bound to |
 |---|---|---|
 | `transcript` | Append-only, virtualized transcript with tool-call folding, citations, markdown and code | `detached` stream deltas plus `history.page` and `blob.get` |
-| `composer` | Multi-line input, submit modes, attachments, command history | `prompt.submit`, `prompt.cancel` |
+| `composer` | Multi-line input, submit modes, attachments, command history | `blob.put`, `prompt.submit`, `prompt.cancel` |
 | `decisions` | Pending approvals: allow, deny, always; diff and dry-run preview | `decision.list`, `decision.resolve`, the `decisions` event |
 | `run_queue` | Active and queued runs, stop and escalate, access and whitelist toggles | `run.list`, `run.action`, `grant.list`, `grant.set` |
-| `agent_body` | Compact live status, latest output, quick actions in a canvas node | node state, the node's live handle, `run.list`, `run.action` |
+| `agent_body` | Compact live status, latest output, quick actions in a canvas node; on the set's kinds with a `transcript` output | node state, the node's live handle, `run.list`, `run.action` |
 | `controls` | Generic form controls declared in plugin manifests | standard manifest form bindings; no methods |
 
 ## Methods
@@ -55,6 +55,7 @@ its call (`rpc_cancel`).
 |---|---|---|---|
 | `history.page` | yes | `{uid, session?, before?, limit?}` | `{session, entries, before?}` |
 | `blob.get` | yes | `{hash, offset, len}` | `{hash, offset, len, size, data}` |
+| `blob.put` | no | `{upload, mime, offset, size, data}` | `{received, blob?}` |
 | `prompt.submit` | no | `{uid, text, mode?, attachments?}` | `{run?, queued?}` |
 | `prompt.cancel` | no | `{uid, force?}` | `{}` |
 | `decision.list` | yes | `{uid?}` | `{decisions}` |
@@ -75,7 +76,7 @@ Methods answer with JSON-RPC errors in the weave-control server range:
 |---|---|---|
 | -32020 | `NOT_FOUND` | no such node, session, run, decision, grant or queue item |
 | -32021 | `UNKNOWN_BLOB` | a `blob.get` for a hash the plugin does not hold |
-| -32022 | `LIMIT` | a request over a bound (a chunk over 256 KiB, a zero-length chunk) |
+| -32022 | `LIMIT` | a request over a bound (a chunk over 256 KiB, a zero-length chunk, a picture over 5 MiB) |
 | -32023 | `REFUSED` | the plugin refused (a decision already resolved, nothing to stop) |
 
 ## Large content
@@ -106,6 +107,28 @@ Large content never rides an RPC by default.
   and `size` is the blob's full size. The view fetches further chunks as
   the user scrolls, caches chunks per hash, and drops them when it scrolls
   far away. The chunks concatenate byte for byte to the blob.
+
+## Pictures
+
+- **An entry names its pictures.** `pictures` is a list of `{name, mime,
+  size, width, height, blob}`, absent when there are none. The text of the
+  entry does not repeat them. `mime` is `image/png`, `image/jpeg`,
+  `image/gif`, `image/webp` or `image/svg+xml`; `width` and `height` are the
+  picture's own, so the view keeps its room before the bytes arrive, and 0
+  when they are not known. The bytes are read with `blob.get`, once the
+  picture is on screen.
+- **A view draws an SVG as a picture only**: no scripts, and nothing loaded
+  from outside the file.
+- **The composer sends a file with `blob.put`**, a picture or a text file
+  (`text/plain`). The pieces of an upload go in
+  order from offset 0, each at most 262144 bytes, all with the same `upload`,
+  `mime` and `size`; `size` is at most 5242880 (5 MiB). `received` counts the
+  bytes held so far, and the last piece answers with `blob`, the BLAKE3 hash.
+  The prompt then carries it as an attachment whose content is a blob with an
+  empty preview. A piece out of order is `LIMIT`; bytes that are not what
+  `mime` says are `REFUSED`.
+- **A plugin without `blob.put`** answers that it has no such method; the
+  composer then says that the plugin takes no files.
 
 ## Live output
 

@@ -1016,7 +1016,7 @@ impl<'a> MenuSnapshot<'a> {
         e
     }
 
-    /// The File menu, in Qt's order.
+    /// The File menu: what opens a file, a line, what writes one.
     fn file_rows(&self) -> Vec<Row> {
         let keys = crate::file::KEYS;
         let entry = |i: usize, item: MenuItem, id: &str, icon: &'static str| {
@@ -1024,8 +1024,7 @@ impl<'a> MenuSnapshot<'a> {
         };
         let mut out = vec![
             entry(0, MenuItem::NewSession, "new", "file-new"),
-            entry(2, MenuItem::SaveSession, "save", "file-save"),
-            entry(3, MenuItem::SaveSessionAs, "save-as", "file-save_as"),
+            entry(1, MenuItem::OpenSession, "open", "open"),
         ];
         if !self.recent.is_empty() {
             let recent = self
@@ -1038,9 +1037,10 @@ impl<'a> MenuSnapshot<'a> {
                 })
                 .collect();
             out.push(submenu("Recent Files", "menu:recent").icon("history").sub(recent));
-            out.push(Row::Separator);
         }
-        out.push(entry(1, MenuItem::OpenSession, "open", "open"));
+        out.push(Row::Separator);
+        out.push(entry(2, MenuItem::SaveSession, "save", "file-save"));
+        out.push(entry(3, MenuItem::SaveSessionAs, "save-as", "file-save_as"));
         out
     }
 

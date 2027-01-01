@@ -14,40 +14,51 @@
 //! repainted by both. [`prune_window`] gives a closed window's entries back;
 //! [`register`] hooks it to the registry's window-close.
 //!
-//! ## Live frames reach the docks through the body
+//! ## Live frames reach the docks through the window
 //!
-//! A dock is not handed a node; a body is. So the agent body records its
-//! node's new `transcript` frames, `decisions` display and state in a
-//! per-window, per-namespace buffer ([`Live`]); the docks of that namespace
-//! drain it when they build, and resync over RPC (`history.page`,
-//! `decision.list`, `run.list`) when they bind. The transcript and composer
-//! follow the agent node whose frames moved last (the *focus*).
+//! A dock is not handed a node. The window shows its graph to the hook
+//! [`register`] installs before it draws, and that records every agent node's
+//! new `transcript` frames, `decisions` display and state in a per-window,
+//! per-namespace buffer ([`Live`]), whether the node is on screen or not. (An
+//! agent body records its own node too, for a host without the hook.) The
+//! docks of that namespace drain it when they build, and resync over RPC
+//! (`history.page`, `decision.list`, `run.list`) when they bind. The
+//! transcript and composer show the buffer's *focus*.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::theme::ActiveTheme as _;
-use gpui_kit::gpui::{Context, Entity, Subscription, WeakEntity};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::gpui::{AnyWindowHandle, Context, Entity, Subscription, WeakEntity};
 use gpui_kit::{AnyElement, App, SharedString, Window, WindowId, div, prelude::*, px};
+use lace_gpui::dock_icons::DockIcon;
+use lace_widgets::ActiveStyle as _;
 use lace_widgets::agent::{
-    ChunkRequest, ComposerEvent, Decision, DecisionCard, PromptComposer, Submission, TranscriptEvent,
-    TranscriptView,
+    ChunkRequest, ComposerEvent, Decision, DecisionCard, Picture, PromptComposer, Submission,
+    TranscriptEvent, TranscriptView,
 };
-use lace_widgets::controls::PushButton;
+use lace_widgets::controls::{ComboBox, PushButton, ToolButton};
+use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use lace_widgets::views::{Column, Delegate, ItemModel, ItemView, Mode, ModelEvent, Value};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    self, DecisionList, DecisionListParams, DecisionResolve, GrantKind, GrantList, GrantListParams, GrantSet,
-    Method, PromptCancel, RunActionParams, RunList, RunListParams, Submitted, Surface, Verdict,
+    self, BlobGet, BlobHash, BlobStored, DecisionList, DecisionListParams, DecisionResolve, GrantKind,
+    GrantList, GrantListParams, GrantSet, Method, PromptCancel, RunActionParams, RunList, RunListParams,
+    Submitted, Surface, Verdict,
 };
 use weave_gpui_ext::{
     BodyCtx, BodyPlacement, BodyRenderer, CallGuard, CancelToken, DockCtx, DockExtension, DockSide,
     ExtensionHost, ExtensionRegistry, render_unknown_dock_fallback,
 };
-use weave_view::NodeView;
+use weave_view::{GraphModel, NodeView};
 
 use crate::client::{ClientError, decode_blob_response, decode_history_page};
+use crate::files::{self, Chips, Offer, Upload};
+pub use crate::live::{AgentChoice, AgentRow, Live, LiveNode, MAX_LIVE_FRAMES};
 use crate::state::{
     self, AgentBodyState, DecisionsState, RunQueueState, SUBMIT_MODES, outcome_label, run_state_label,
     submit_mode_label,
@@ -56,119 +67,6 @@ use crate::surfaces::{Placement, ReportLine, SurfacePlan};
 use crate::transcript::{Scrollback, TranscriptBinding, ViewSink};
 
 // ---------------------------------------------------------------- identity
-
-/// Maximum number of recent live stream frames kept per node in [`Live`].
-/// Older frames are dropped once delivered to `TranscriptBinding`, keeping
-/// thread-local memory bounded on very long runs.
-pub const MAX_LIVE_FRAMES: usize = 2_048;
-
-/// What an agent body last saw of its node, for the docks of its namespace.
-#[derive(Clone, Debug, Default)]
-pub struct LiveNode {
-    /// Recent `(port, value)` frames of the current run (capped at [`MAX_LIVE_FRAMES`]).
-    pub streams: Vec<(String, J)>,
-    /// Total frames already evicted from the front of `streams` in this run.
-    pub stream_base: usize,
-    /// Total frames seen in the current run (`stream_base + streams.len()`).
-    pub total_frames: usize,
-    /// Bumped whenever a run reset is detected (shrink, changed head or tail).
-    pub run_epoch: u64,
-    first_frame: Option<(String, J)>,
-    last_frame: Option<(String, J)>,
-    /// The node's `decisions` display, if any.
-    pub decisions: Option<J>,
-    pub state: String,
-}
-
-/// The live buffer of one namespace in one window.
-#[derive(Clone, Debug, Default)]
-pub struct Live {
-    pub nodes: BTreeMap<String, LiveNode>,
-    /// The agent node whose frames moved last.
-    pub focus: Option<String>,
-    /// Bumped when a node's state changes (the run queue re-reads).
-    pub generation: u64,
-}
-
-impl Live {
-    /// Record what a body (or a host event pump) sees of *node*. Returns
-    /// whether anything changed.
-    pub fn observe(
-        &mut self,
-        uid: &str,
-        state: &str,
-        streams: &[(String, J)],
-        displays: &BTreeMap<String, J>,
-    ) -> bool {
-        let node = self.nodes.entry(uid.to_string()).or_default();
-        let mut changed = false;
-        let reset = streams.len() < node.total_frames
-            || node.first_frame.as_ref().is_some_and(|first| streams.first().is_some_and(|cur| cur != first))
-            || (streams.len() == node.total_frames
-                && !streams.is_empty()
-                && node.last_frame.as_ref() != streams.last());
-        if reset {
-            node.streams.clear();
-            node.stream_base = 0;
-            node.total_frames = 0;
-            node.run_epoch += 1;
-            node.first_frame = streams.first().cloned();
-            node.last_frame = None;
-            changed = true;
-        }
-        if streams.len() > node.total_frames {
-            if node.first_frame.is_none() {
-                node.first_frame = streams.first().cloned();
-            }
-            node.streams.extend_from_slice(&streams[node.total_frames..]);
-            node.total_frames = streams.len();
-            node.last_frame = streams.last().cloned();
-            if node.streams.len() > MAX_LIVE_FRAMES {
-                let drop = node.streams.len() - MAX_LIVE_FRAMES;
-                node.streams.drain(..drop);
-                node.stream_base += drop;
-            }
-            changed = true;
-            self.focus = Some(uid.to_string());
-        }
-        let decisions = displays.get(agent_ui::DECISIONS_DISPLAY);
-        if node.decisions.as_ref() != decisions {
-            node.decisions = decisions.cloned();
-            changed = true;
-        }
-        if node.state != state {
-            node.state = state.to_string();
-            self.generation += 1;
-            changed = true;
-        }
-        if self.focus.is_none() {
-            self.focus = Some(uid.to_string());
-        }
-        changed
-    }
-
-    /// Record a `<namespace>.decisions` event even when no `agent_body` is
-    /// rendered for *event.uid*.
-    pub fn observe_decisions(&mut self, event: &weave_contracts::agent_ui::DecisionsEvent) -> bool {
-        let node = self.nodes.entry(event.uid.clone()).or_default();
-        let value = serde_json::to_value(event).ok();
-        if node.decisions != value {
-            node.decisions = value;
-            self.generation += 1;
-            if self.focus.is_none() {
-                self.focus = Some(event.uid.clone());
-            }
-            return true;
-        }
-        false
-    }
-
-    /// The focused node and its frames.
-    pub fn focused(&self) -> Option<(&str, &LiveNode)> {
-        let uid = self.focus.as_deref()?;
-        self.nodes.get(uid).map(|n| (uid, n))
-    }
-}
 
 thread_local! {
     static LIVE: RefCell<BTreeMap<String, Live>> = const { RefCell::new(BTreeMap::new()) };
@@ -251,6 +149,44 @@ pub fn clear_cached_views() {
         QUEUES.with(|c| std::mem::take(&mut *c.borrow_mut())),
     );
     drop(drained);
+}
+
+/// Record the agents of *graph*, nodes of *kinds* with a transcript, for the
+/// panes of *namespace* in *window_id*, and which one is *selected*.
+fn observe_graph(
+    window_id: WindowId,
+    namespace: &str,
+    kinds: &[String],
+    graph: &GraphModel,
+    selected: &BTreeSet<String>,
+) {
+    let agents: Vec<&NodeView> =
+        graph.nodes.values().filter(|n| kinds.contains(&n.kind) && has_transcript(n)).collect();
+    let key = window_key(window_id, namespace);
+    if agents.is_empty() && !LIVE.with(|c| c.borrow().contains_key(&key)) {
+        return;
+    }
+    let mut chosen = agents.iter().filter(|n| selected.contains(&n.uid));
+    // Several agents selected at once name none of them.
+    let one = chosen.next().filter(|_| chosen.next().is_none()).map(|n| n.uid.as_str());
+    let named: Vec<_> = agents.iter().map(|n| (n.uid.clone(), n.title.clone())).collect();
+    with_live(&key, |live| {
+        live.observe_graph(&named, |uid| graph.nodes.contains_key(uid), one);
+        for n in &agents {
+            live.observe(&n.uid, &n.state, &n.streams, &n.displays);
+        }
+    });
+}
+
+/// Whether *node* has a transcript to stream: a set's models, tools and
+/// loaders have no run to show.
+fn has_transcript(node: &NodeView) -> bool {
+    node.outputs.iter().any(|p| p.name == agent_ui::TRANSCRIPT_PORT)
+}
+
+/// Change the live buffer of *namespace* in *window_id*: pick or pin an agent.
+pub fn update_live<R>(window_id: WindowId, namespace: &str, f: impl FnOnce(&mut Live) -> R) -> R {
+    with_live(&window_key(window_id, namespace), f)
 }
 
 /// The live buffer of *namespace* in *window_id* (a copy).
@@ -495,6 +431,10 @@ fn muted_line(text: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 fn header(title: impl Into<SharedString>, cx: &App) -> gpui_kit::gpui::Div {
+    header_row(cx).child(title.into())
+}
+
+fn header_row(cx: &App) -> gpui_kit::gpui::Div {
     div()
         .flex()
         .items_center()
@@ -503,7 +443,71 @@ fn header(title: impl Into<SharedString>, cx: &App) -> gpui_kit::gpui::Div {
         .py(px(4.0))
         .text_sm()
         .text_color(cx.theme().muted_foreground)
-        .child(title.into())
+}
+
+/// The agents a pane can show, and the live buffer a pick goes to.
+#[derive(Clone, Debug, Default)]
+struct AgentList {
+    choice: AgentChoice,
+    live_key: String,
+}
+
+impl AgentList {
+    /// That a message being written stays with node *uid*.
+    fn stays_with(&self, uid: &str) -> Option<String> {
+        let row = &self.choice.rows[self.choice.index_of(uid)?];
+        Some(format!("Stays with {} while you write.", row.name))
+    }
+
+    fn of(live: &Live, live_key: &str) -> Self {
+        AgentList { choice: live.choice(), live_key: live_key.to_string() }
+    }
+
+    /// A pane's head: which agent it shows, *shown*, to change when there are
+    /// several, and a pin that keeps it. *pane* names the elements.
+    fn head(&self, pane: &str, shown: Option<&str>, cx: &App) -> gpui_kit::gpui::Div {
+        let Some(shown) = shown else { return header("No agent in this graph yet", cx) };
+        let rows = &self.choice.rows;
+        let at = self.choice.index_of(shown);
+        if rows.len() < 2 {
+            return header(at.map_or_else(|| shown.to_string(), |ix| rows[ix].label.clone()), cx);
+        }
+        let uids: Vec<String> = rows.iter().map(|row| row.uid.clone()).collect();
+        let (key, pin_key, pinned) = (self.live_key.clone(), self.live_key.clone(), self.choice.pinned);
+        let combo = ComboBox::new(
+            SharedString::from(format!("agent-ui-{pane}-agent")),
+            rows.iter().map(|row| row.label.clone()),
+        )
+        .selected(at)
+        .on_select(move |ix, window, _| {
+            if let Some(uid) = uids.get(ix) {
+                with_live(&key, |live| live.pick(uid));
+                window.refresh();
+            }
+        });
+        let k = cx.lace().font_scale;
+        let pin = ToolButton::new(SharedString::from(format!("agent-ui-{pane}-pin")), "Pin")
+            .icon(DockIcon::Pin.icon().size(px(14.0 * k)))
+            .auto_raise()
+            .checked(pinned)
+            .on_click(move |window, _| {
+                with_live(&pin_key, |live| live.set_pinned(!pinned));
+                window.refresh();
+            });
+        let tip = if pinned {
+            "Follow the agent selected on the canvas"
+        } else {
+            "Keep this agent, whatever is selected on the canvas"
+        };
+        let selector = format!("agent-ui.{pane}.agents");
+        header_row(cx).child(div().flex_1().min_w_0().debug_selector(move || selector).child(combo)).child(
+            div()
+                .id(SharedString::from(format!("agent-ui-{pane}-pin-tip")))
+                .flex_none()
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .child(pin),
+        )
+    }
 }
 
 // ---------------------------------------------------------------- transcript
@@ -513,9 +517,13 @@ pub struct TranscriptPanel {
     host: Rc<dyn ExtensionHost>,
     namespace: String,
     view: Entity<TranscriptView>,
+    agents: AgentList,
     binding: Option<TranscriptBinding>,
     pending_page: Option<CallGuard>,
     pending_chunks: BTreeMap<lace_widgets::agent::EntryId, CallGuard>,
+    pending_pictures: BTreeMap<SharedString, CallGuard>,
+    /// The window it is drawn in, for its file dialog.
+    window: Option<AnyWindowHandle>,
     visible_range: Option<std::ops::Range<usize>>,
     error: Option<String>,
     _subscription: Subscription,
@@ -531,18 +539,24 @@ impl TranscriptPanel {
             cx.new(|cx| TranscriptView::new("agent-ui-transcript", cx).markdown(cfg!(feature = "markdown")));
         // The only path a chunk is fetched on: the view asks (expand, "Load
         // more"), the panel answers from the cache or one `blob.get`.
-        let subscription = cx.subscribe(&view, |this, view, event: &TranscriptEvent, cx| {
-            if let TranscriptEvent::FetchChunk(request) = event {
-                this.fetch(view, request.clone(), cx);
+        let subscription = cx.subscribe(&view, |this, view, event: &TranscriptEvent, cx| match event {
+            TranscriptEvent::FetchChunk(request) => this.fetch(view, request.clone(), cx),
+            TranscriptEvent::FetchPicture(picture) => this.fetch_picture(picture.clone(), Vec::new(), cx),
+            TranscriptEvent::SavePicture { picture, bytes } => {
+                this.save_picture(picture, Arc::clone(bytes), cx)
             }
+            _ => {}
         });
         TranscriptPanel {
             host,
             namespace: namespace.into(),
             view,
+            agents: AgentList::default(),
             binding: None,
             pending_page: None,
             pending_chunks: BTreeMap::new(),
+            pending_pictures: BTreeMap::new(),
+            window: None,
             visible_range: None,
             error: None,
             _subscription: subscription,
@@ -646,6 +660,65 @@ impl TranscriptPanel {
         self.pending_chunks.insert(entry, guard);
     }
 
+    /// Fetch the rest of *picture* after *got*, piece by piece, and show it.
+    fn fetch_picture(&mut self, picture: Picture, mut got: Vec<u8>, cx: &mut Context<Self>) {
+        let refuse = |this: &mut Self, why: String, cx: &mut Context<Self>| {
+            this.view.update(cx, |v, cx| v.fail_picture(&picture.key, why, cx));
+        };
+        if picture.size > agent_ui::MAX_PICTURE_BYTES {
+            return refuse(self, "This picture is too large to show.".into(), cx);
+        }
+        let Ok(hash) = BlobHash::parse(&picture.key) else {
+            return refuse(self, "This picture has no valid address.".into(), cx);
+        };
+        let offset = got.len() as u64;
+        let Some(wanted) = BlobGet::chunks(&hash, offset, picture.size).next() else {
+            return self.view.update(cx, |v, cx| v.supply_picture(&picture.key, got, cx));
+        };
+        let Ok(params) = encode_params(&self.namespace, Method::BlobGet, &wanted) else { return };
+        let key = picture.key.clone();
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::BlobGet, params, cx, move |this, res, cx| {
+                this.pending_pictures.remove(&picture.key);
+                match res.and_then(|v| decode_blob_response(&this.namespace, &wanted, v)) {
+                    Ok(bytes) if !bytes.is_empty() => {
+                        got.extend(bytes);
+                        this.fetch_picture(picture, got, cx);
+                    }
+                    Ok(_) | Err(ClientError::Rpc { code: agent_ui::codes::UNKNOWN_BLOB, .. }) => {
+                        let why = "This picture is no longer stored.";
+                        this.view.update(cx, |v, cx| v.fail_picture(&picture.key, why, cx));
+                    }
+                    Err(e) => {
+                        let why = format!("This picture could not be loaded: {e}");
+                        this.view.update(cx, |v, cx| v.fail_picture(&picture.key, why, cx));
+                    }
+                }
+            });
+        self.pending_pictures.insert(key, guard);
+    }
+
+    /// Ask for a file, and write the picture there.
+    fn save_picture(&mut self, picture: &Picture, bytes: Arc<Vec<u8>>, cx: &mut Context<Self>) {
+        let Some(window) = self.window else { return };
+        let name = files::save_name(picture);
+        let ending = name.rsplit('.').next().unwrap_or("png").to_string();
+        let options = FileDialogOptions::save("Save As").name(name).filter("pictures", [ending]);
+        cx.spawn(async move |this, cx| {
+            let Ok(chosen) = window.update(cx, |_, window, cx| pick_path(options, window, cx)) else {
+                return;
+            };
+            let Some(path) = chosen.await else { return };
+            let to = path.clone();
+            let saved = cx.background_executor().spawn(async move { std::fs::write(&to, &*bytes) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.error = saved.err().map(|e| format!("Could not save {}: {e}", path.display()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Follow *uid* (scheduling one `history.page` the first time) and
     /// apply its frames not yet shown.
     pub fn sync(&mut self, uid: &str, streams: &[(String, J)], cx: &mut Context<Self>) {
@@ -664,6 +737,7 @@ impl TranscriptPanel {
         if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
             self.pending_page = None;
             self.pending_chunks.clear();
+            self.pending_pictures.clear();
             self.view.update(cx, |v, cx| v.clear(cx));
             self.binding = Some(TranscriptBinding::new(uid));
             self.error = None;
@@ -673,6 +747,12 @@ impl TranscriptPanel {
         self.view.update(cx, |v, cx| {
             binding.apply_stream_window(epoch, base, streams, &mut ViewSink { view: v, cx });
         });
+    }
+
+    /// The followed node is not running: its last message is complete.
+    pub fn settled(&mut self, cx: &mut Context<Self>) {
+        let Some(binding) = self.binding.as_mut() else { return };
+        self.view.update(cx, |v, cx| binding.finish_run(&mut ViewSink { view: v, cx }));
     }
 
     /// Page in the next older entries asynchronously.
@@ -701,6 +781,10 @@ impl TranscriptPanel {
                         }
                         this.error = None;
                     }
+                    // An agent that never ran has nothing to read yet.
+                    Err(ClientError::Rpc { code, .. }) if code == agent_ui::codes::NOT_FOUND => {
+                        this.error = None;
+                    }
                     Err(e) => this.error = Some(e.to_string()),
                 }
                 cx.notify();
@@ -711,14 +795,11 @@ impl TranscriptPanel {
 }
 
 impl Render for TranscriptPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = match &self.binding {
-            Some(b) => format!("Transcript — {}", b.uid),
-            None => "Transcript — no agent node yet".to_string(),
-        };
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let more = self.binding.as_ref().is_some_and(|b| !matches!(b.scrollback(), Scrollback::Start));
         let weak = cx.weak_entity();
-        let mut head = header(title, cx);
+        let mut head = self.agents.head("transcript", self.binding.as_ref().map(|b| b.uid.as_str()), cx);
         if more {
             head = head.child(PushButton::new("agent-ui-load-older", "Load older").on_click(move |_, cx| {
                 let _ = weak.update(cx, |p, cx| p.load_older(cx));
@@ -737,13 +818,25 @@ impl Render for TranscriptPanel {
 
 // ---------------------------------------------------------------- composer
 
+/// How often a prompt is sent to an agent the plugin has not met yet.
+const INTRODUCE_TRIES: u32 = 40;
+
 /// The `composer` dock: Lace's prompt composer on `prompt.submit` /
 /// `prompt.cancel`, for the focused agent node.
 pub struct ComposerPanel {
     host: Rc<dyn ExtensionHost>,
     namespace: String,
     uid: Option<String>,
+    agents: AgentList,
     composer: Entity<PromptComposer>,
+    chips: Chips,
+    /// The prompt on its way, given back if it does not arrive.
+    sending: Option<Submission>,
+    pending_upload: Option<CallGuard>,
+    /// The window it is drawn in, for its file dialog.
+    window: Option<AnyWindowHandle>,
+    /// It keeps its agent for what is written, while the focus is another.
+    held: bool,
     running: bool,
     /// A soft stop was sent this run; the next cancel forces.
     cancelled: bool,
@@ -764,17 +857,31 @@ impl ComposerPanel {
         let composer = cx.new(|cx| {
             PromptComposer::new("agent-ui-composer", window, cx)
                 .modes(SUBMIT_MODES.iter().map(|m| submit_mode_label(*m)))
+                .accept_files(true)
         });
         let subscription = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit(submission) => this.submit(submission, cx),
             ComposerEvent::Cancel => this.cancel(cx),
-            _ => {}
+            ComposerEvent::AttachRequested => this.choose_file(cx),
+            ComposerEvent::FilesOffered(paths) => this.attach_files(paths.clone(), cx),
+            ComposerEvent::PicturePasted(image) => {
+                let image = Arc::clone(image);
+                this.attach_read(move || vec![Offer::pasted(&image)], cx);
+            }
+            ComposerEvent::AttachmentRemoved(chip) => this.chips.remove(&chip.id),
+            ComposerEvent::ModeChanged(_) => {}
         });
         ComposerPanel {
             host,
             namespace: namespace.into(),
             uid: None,
+            agents: AgentList::default(),
             composer,
+            chips: Chips::default(),
+            sending: None,
+            pending_upload: None,
+            window: Some(window.window_handle()),
+            held: false,
             running: false,
             cancelled: false,
             pending_submit: None,
@@ -823,14 +930,132 @@ impl ComposerPanel {
         }
     }
 
+    /// Follow the live buffer's focus. While something is written here the
+    /// message stays with its agent: only a pick in a list moves it.
+    fn follow(&mut self, live: &Live, live_key: &str, cx: &mut Context<Self>) {
+        let agents = AgentList::of(live, live_key);
+        let picked = agents.choice.picks != self.agents.choice.picks;
+        let composer = self.composer.read(cx);
+        let written = !composer.text(cx).trim().is_empty() || !composer.model().attachments().is_empty();
+        // Files still on their way go where they were sent.
+        let writing = self.pending_upload.is_some() || (!picked && written);
+        let kept = self.uid.clone().filter(|uid| writing && live.nodes.contains_key(uid));
+        self.agents = agents;
+        let uid = kept.or_else(|| live.focus.clone());
+        let running = uid
+            .as_ref()
+            .and_then(|uid| live.nodes.get(uid))
+            .is_some_and(|node| state::is_running(&node.state));
+        self.held = uid != live.focus;
+        self.sync(uid.as_deref(), running, cx);
+    }
+
     fn submit(&mut self, submission: &Submission, cx: &mut Context<Self>) {
         let Some(uid) = self.uid.clone() else {
             self.status = Some("No agent node to send to.".into());
             cx.notify();
             return;
         };
-        let params = state::prompt_for(&uid, submission);
-        let Ok(json_params) = encode_params(&self.namespace, Method::PromptSubmit, &params) else { return };
+        self.sending = Some(submission.clone());
+        self.upload(self.chips.upload(&uid, submission), cx);
+    }
+
+    /// Send the files that do not go along with the prompt, piece by piece,
+    /// then the prompt itself.
+    fn upload(&mut self, mut upload: Upload, cx: &mut Context<Self>) {
+        let Some((name, piece)) = upload.next_piece() else {
+            let params = upload.prompt();
+            let Ok(json_params) = encode_params(&self.namespace, Method::PromptSubmit, &params) else {
+                return;
+            };
+            return self.send(params.uid, json_params, INTRODUCE_TRIES, cx);
+        };
+        let Ok(json_params) = encode_params(&self.namespace, Method::BlobPut, &piece) else { return };
+        self.status = Some(format!("Sending {name}…"));
+        cx.notify();
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::BlobPut, json_params, cx, move |this, res, cx| {
+                this.pending_upload = None;
+                let stored = res.and_then(|v| decode_as::<BlobStored>(&this.namespace, Method::BlobPut, v));
+                match files::taken(stored).and_then(|stored| upload.arrived(stored)) {
+                    Ok(()) => this.upload(upload, cx),
+                    Err(why) => this.not_sent(why, cx),
+                }
+            });
+        self.pending_upload = Some(guard);
+    }
+
+    /// The prompt did not go out: say why, and give it back unless something
+    /// new is written already.
+    fn not_sent(&mut self, why: String, cx: &mut Context<Self>) {
+        self.status = Some(why);
+        cx.notify();
+        let (Some(submission), Some(window)) = (self.sending.take(), self.window) else { return };
+        let composer = self.composer.clone();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                composer.update(cx, |c, cx| {
+                    if c.text(cx).trim().is_empty() {
+                        c.restore(submission, window, cx);
+                    }
+                });
+            });
+        });
+    }
+
+    /// The prompt went out: its files are no longer needed.
+    fn sent(&mut self) {
+        for chip in self.sending.take().into_iter().flat_map(|s| s.attachments) {
+            self.chips.remove(&chip.id);
+        }
+    }
+
+    fn choose_file(&mut self, cx: &mut Context<Self>) {
+        let Some(window) = self.window else { return };
+        let options = FileDialogOptions::open("Attach").accept("Attach");
+        cx.spawn(async move |this, cx| {
+            let Ok(chosen) = window.update(cx, |_, window, cx| pick_path(options, window, cx)) else {
+                return;
+            };
+            let Some(path) = chosen.await else { return };
+            let _ = this.update(cx, |this, cx| this.attach_files(vec![path], cx));
+        })
+        .detach();
+    }
+
+    /// Attach the files at *paths*.
+    pub fn attach_files(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        paths.truncate(files::MAX_FILES + 1);
+        self.attach_read(move || paths.iter().map(|path| Offer::read(path)).collect(), cx);
+    }
+
+    /// Attach what *read* gives, read beside the window's work.
+    fn attach_read(
+        &mut self,
+        read: impl FnOnce() -> Vec<Result<Offer, String>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let read = cx.background_executor().spawn(async move { read() });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let held = this.composer.read(cx).model().attachments().len();
+                let (chips, why) = this.chips.take(read, held);
+                this.status = why;
+                this.composer
+                    .update(cx, |c, cx| chips.into_iter().for_each(|chip| c.add_attachment(chip, cx)));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Send a prompt to node *uid*. A plugin only knows the nodes that have
+    /// called it, so the first message to an agent that never ran is not
+    /// found: run the node once to introduce it, then send again, at most
+    /// *tries* times.
+    fn send(&mut self, uid: String, json_params: J, tries: u32, cx: &mut Context<Self>) {
+        let again = json_params.clone();
         let guard = spawn_rpc(
             &self.host,
             &self.namespace,
@@ -843,37 +1068,63 @@ impl ComposerPanel {
                     res.and_then(|v| decode_as::<Submitted>(&this.namespace, Method::PromptSubmit, v));
                 match decoded {
                     Ok(done) => {
-                        match (done.run, done.queued) {
-                            (_, Some(item)) => this.status = Some(format!("Queued ({item}).")),
-                            (Some(run), None) => this.status = Some(format!("Started {run}.")),
-                            (None, None) => {
-                                // Silk H1: when `prompt.submit` returns no active
-                                // run or queue item, ask the host to start the node.
-                                this.status = Some("Sent.".into());
-                                let trigger = spawn_control_raw(
-                                    &this.host,
-                                    None,
-                                    "node.trigger".into(),
-                                    serde_json::json!({ "uid": uid }),
-                                    cx,
-                                    |this, trigger_res, cx| {
-                                        this.pending_trigger = None;
-                                        if let Err(e) = trigger_res {
-                                            this.status = Some(e.to_string());
-                                            cx.notify();
-                                        }
-                                    },
-                                );
-                                this.pending_trigger = Some(trigger);
-                            }
+                        this.sent();
+                        this.status = Some(sent_line(&done).into());
+                        if done == Submitted::default() {
+                            this.start(uid, cx);
                         }
                     }
-                    Err(e) => this.status = Some(e.to_string()),
+                    Err(ClientError::Rpc { code: agent_ui::codes::NOT_FOUND, .. }) if tries > 0 => {
+                        this.status = Some("Starting the agent…".into());
+                        this.introduce(uid, again, tries, cx);
+                    }
+                    Err(e) => this.not_sent(e.to_string(), cx),
                 }
                 cx.notify();
             },
         );
         self.pending_submit = Some(guard);
+    }
+
+    /// Ask the host to run node *uid*: the plugin has the prompt and no run
+    /// that takes it (Silk H1).
+    fn start(&mut self, uid: String, cx: &mut Context<Self>) {
+        let params = serde_json::json!({ "run": [uid] });
+        let guard = spawn_control_raw(&self.host, None, "graph.start".into(), params, cx, |this, res, cx| {
+            this.pending_trigger = None;
+            if let Err(e) = res {
+                this.status = Some(e.to_string());
+                cx.notify();
+            }
+        });
+        self.pending_trigger = Some(guard);
+    }
+
+    /// Run node *uid* (the first time only), then send its prompt again.
+    fn introduce(&mut self, uid: String, json_params: J, tries: u32, cx: &mut Context<Self>) {
+        if tries < INTRODUCE_TRIES {
+            let wait = cx.background_executor().timer(std::time::Duration::from_millis(150));
+            cx.spawn(async move |weak, cx| {
+                wait.await;
+                let _ = weak.update(cx, |this, cx| {
+                    if this.uid.as_deref() == Some(uid.as_str()) {
+                        this.send(uid, json_params, tries - 1, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        let params = serde_json::json!({ "run": [uid] });
+        let guard =
+            spawn_control_raw(&self.host, None, "graph.start".into(), params, cx, move |this, res, cx| {
+                this.pending_trigger = None;
+                match res {
+                    Ok(_) => this.send(uid, json_params, tries - 1, cx),
+                    Err(e) => this.not_sent(e.to_string(), cx),
+                }
+            });
+        self.pending_trigger = Some(guard);
     }
 
     /// Stop the node's run: a soft stop first, a force stop the second time.
@@ -893,17 +1144,8 @@ impl ComposerPanel {
             cx,
             move |this, res, cx| {
                 this.pending_cancel = None;
-                this.status = Some(match res {
-                    Ok(_) if force => {
-                        this.cancelled = true;
-                        "Force stop sent.".into()
-                    }
-                    Ok(_) => {
-                        this.cancelled = true;
-                        "Stop sent (cancel again to force).".into()
-                    }
-                    Err(e) => e.to_string(),
-                });
+                this.cancelled |= res.is_ok();
+                this.status = Some(stop_line(res, force));
                 cx.notify();
             },
         );
@@ -911,13 +1153,29 @@ impl ComposerPanel {
     }
 }
 
+/// Where a prompt went, in words.
+fn sent_line(done: &Submitted) -> &'static str {
+    match (&done.run, &done.queued) {
+        (Some(_), Some(_)) => "Sent to the running agent.",
+        (None, Some(_)) => "Queued for the next run.",
+        _ => "Sent.",
+    }
+}
+
+/// What a stop answered, in words.
+fn stop_line(res: Result<J, ClientError>, force: bool) -> String {
+    match res {
+        Ok(_) if force => "Force stop sent.".into(),
+        Ok(_) => "Stop sent (cancel again to force).".into(),
+        Err(e) => e.to_string(),
+    }
+}
+
 impl Render for ComposerPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = match &self.uid {
-            Some(uid) => format!("Prompt — {uid}"),
-            None => "Prompt — no agent node yet".into(),
-        };
-        let mut head = header(title, cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
+        let mut head = self.agents.head("composer", self.uid.as_deref(), cx);
+        let held = self.uid.as_deref().filter(|_| self.held).and_then(|uid| self.agents.stays_with(uid));
         if self.running {
             let weak = cx.weak_entity();
             let label = if self.cancelled { "Force stop" } else { "Stop" };
@@ -931,6 +1189,7 @@ impl Render for ComposerPanel {
             .size_full()
             .debug_selector(|| "agent-ui.composer".into())
             .child(head)
+            .children(held.map(|text| muted_line(text, cx)))
             .child(self.composer.clone())
             .children(self.status.clone().map(|s| muted_line(s, cx)))
     }
@@ -944,6 +1203,8 @@ pub struct DecisionsPanel {
     namespace: String,
     state: DecisionsState,
     bound: bool,
+    /// The task re-reading the list runs.
+    watching: bool,
     pending_list: Option<CallGuard>,
     pending_resolve: Option<CallGuard>,
     /// The `decisions` display last applied, per node.
@@ -962,6 +1223,9 @@ fn decision_of(verdict: Verdict) -> Decision {
     }
 }
 
+/// How often the list of open decisions is read again.
+const DECISIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl DecisionsPanel {
     pub fn new(host: Rc<dyn ExtensionHost>, namespace: impl Into<String>) -> Self {
         DecisionsPanel {
@@ -969,6 +1233,7 @@ impl DecisionsPanel {
             namespace: namespace.into(),
             state: DecisionsState::default(),
             bound: false,
+            watching: false,
             pending_list: None,
             pending_resolve: None,
             seen: BTreeMap::new(),
@@ -987,6 +1252,7 @@ impl DecisionsPanel {
         if !self.bound && self.pending_list.is_none() {
             self.refresh(cx);
         }
+        self.watch(cx);
         let mut changed = false;
         let stale: Vec<String> =
             self.seen.keys().filter(|uid| !live.nodes.contains_key(*uid)).cloned().collect();
@@ -1020,6 +1286,28 @@ impl DecisionsPanel {
         }
     }
 
+    /// Read the list again and again while the panel lives: a node that is no
+    /// agent (a gate) asks too, and has no body to tell the live buffer.
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.watching, true) {
+            return;
+        }
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor().timer(DECISIONS_EVERY).await;
+                let alive = weak.update(cx, |this, cx| {
+                    if this.pending_list.is_none() && this.pending_resolve.is_none() {
+                        this.refresh(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Ok(json_params) =
             encode_params(&self.namespace, Method::DecisionList, &DecisionListParams::default())
@@ -1029,6 +1317,8 @@ impl DecisionsPanel {
         let guard =
             spawn_rpc(&self.host, &self.namespace, Method::DecisionList, json_params, cx, |this, res, cx| {
                 this.pending_list = None;
+                let ids = |state: &DecisionsState| state.pending().map(|d| d.id.clone()).collect::<Vec<_>>();
+                let before = (this.bound, ids(&this.state), this.error.clone());
                 match res.and_then(|v| decode_as::<DecisionList>(&this.namespace, Method::DecisionList, v)) {
                     Ok(list) => {
                         this.bound = true;
@@ -1037,7 +1327,9 @@ impl DecisionsPanel {
                     }
                     Err(e) => this.error = Some(e.to_string()),
                 }
-                cx.notify();
+                if before != (this.bound, ids(&this.state), this.error.clone()) {
+                    cx.notify();
+                }
             });
         self.pending_list = Some(guard);
     }
@@ -1123,6 +1415,8 @@ pub struct RunQueuePanel {
     runs_view: Entity<ItemView>,
     grants: Entity<ItemModel>,
     grants_view: Entity<ItemView>,
+    /// The nodes' titles, as the live buffer had them.
+    titles: BTreeMap<String, String>,
     generation: Option<u64>,
     pending_runs: Option<CallGuard>,
     pending_grants: Option<CallGuard>,
@@ -1185,6 +1479,7 @@ impl RunQueuePanel {
             runs_view,
             grants,
             grants_view,
+            titles: BTreeMap::new(),
             generation: None,
             pending_runs: None,
             pending_grants: None,
@@ -1208,6 +1503,7 @@ impl RunQueuePanel {
         if live.focus.is_some() {
             self.state.focus = live.focus.clone();
         }
+        self.titles = live.titles.clone();
         self.refresh_for(Some(live.generation), cx);
     }
 
@@ -1382,7 +1678,10 @@ impl RunQueuePanel {
 impl Render for RunQueuePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
-        let focus = self.state.focus.clone().unwrap_or_else(|| "—".into());
+        let focus = match &self.state.focus {
+            Some(uid) => self.titles.get(uid).cloned().unwrap_or_else(|| uid.clone()),
+            None => "—".into(),
+        };
         div()
             .flex()
             .flex_col()
@@ -1475,15 +1774,23 @@ impl DockExtension for AgentUiDock {
             );
         };
         let key = view_key(window, &self.id);
-        let live = live_for(window.window_handle().window_id(), &self.namespace);
+        let live_key = view_key(window, &self.namespace);
+        // The frames are copied for the one agent whose transcript is shown.
+        let live = with_live(&live_key, |live| live.outline());
         let ns = self.namespace.clone();
         match surface {
             Surface::Transcript => {
                 let panel =
                     cached(&TRANSCRIPTS, &key, || cx.new(|cx| TranscriptPanel::new(ctx.host(), ns, cx)));
-                if let Some((uid, node)) = live.focused() {
+                let shown =
+                    with_live(&live_key, |live| live.focused().map(|(u, n)| (u.to_string(), n.clone())));
+                panel.update(cx, |p, _| p.agents = AgentList::of(&live, &live_key));
+                if let Some((uid, node)) = &shown {
                     panel.update(cx, |p, cx| {
-                        p.sync_window(uid, node.run_epoch, node.stream_base, &node.streams, cx)
+                        p.sync_window(uid, node.run_epoch, node.stream_base, &node.streams, cx);
+                        if !state::is_running(&node.state) {
+                            p.settled(cx);
+                        }
                     });
                 }
                 panel.into_any_element()
@@ -1491,11 +1798,7 @@ impl DockExtension for AgentUiDock {
             Surface::Composer => {
                 let panel =
                     cached(&COMPOSERS, &key, || cx.new(|cx| ComposerPanel::new(ctx.host(), ns, window, cx)));
-                let focus = live.focused().map(|(uid, node)| (uid.to_string(), is_running(&node.state)));
-                panel.update(cx, |p, cx| match &focus {
-                    Some((uid, running)) => p.sync(Some(uid), *running, cx),
-                    None => p.sync(None, false, cx),
-                });
+                panel.update(cx, |p, cx| p.follow(&live, &live_key, cx));
                 panel.into_any_element()
             }
             Surface::Decisions => {
@@ -1515,10 +1818,6 @@ impl DockExtension for AgentUiDock {
             ),
         }
     }
-}
-
-fn is_running(state: &str) -> bool {
-    matches!(state, "computing" | "running" | "queued")
 }
 
 // ---------------------------------------------------------------- agent body
@@ -1546,7 +1845,8 @@ impl AgentBodyRenderer {
         AgentBodyRenderer { kind: kind.into(), namespace: namespace.into() }
     }
 
-    pub const PREFERRED_HEIGHT: f64 = 96.0;
+    /// The status line, three lines of the latest output and the buttons.
+    pub const PREFERRED_HEIGHT: f64 = 136.0;
     pub const PREFERRED_WIDTH: f64 = 260.0;
 }
 
@@ -1577,6 +1877,11 @@ impl BodyRenderer for AgentBodyRenderer {
         &self.kind
     }
 
+    /// Only on a node with a transcript to stream.
+    fn draws(&self, node: &NodeView) -> bool {
+        has_transcript(node)
+    }
+
     fn placement(&self) -> BodyPlacement {
         BodyPlacement::BelowForm
     }
@@ -1593,6 +1898,9 @@ impl BodyRenderer for AgentBodyRenderer {
         let uid = ctx.node.uid.clone();
         let window_id = window.window_handle().window_id();
         with_live(&window_key(window_id, &self.namespace), |live| {
+            if live.titles.get(&uid) != Some(&ctx.node.title) {
+                live.titles.insert(uid.clone(), ctx.node.title.clone());
+            }
             live.observe(&uid, &ctx.node.state, ctx.streams(), ctx.displays())
         });
         let body = body_state(&view_key(window, &format!("{}/{uid}", self.namespace)), &ctx.node, ctx);
@@ -1618,13 +1926,14 @@ impl BodyRenderer for AgentBodyRenderer {
             .p(px(4.0))
             .min_w_0()
             .debug_selector(|| "agent-ui.body".into())
-            .child(div().text_xs().child(SharedString::from(body.status_line())))
+            .children(body.status_line().map(|line| div().text_xs().child(SharedString::from(line))))
             .when(!body.latest.is_empty(), |d| {
                 d.child(
                     div()
                         .text_xs()
                         .text_color(muted)
-                        .max_h(px(48.0))
+                        .line_clamp(2)
+                        .text_ellipsis()
                         .overflow_hidden()
                         .child(SharedString::from(body.latest.clone())),
                 )
@@ -1636,8 +1945,8 @@ impl BodyRenderer for AgentBodyRenderer {
 
 // ---------------------------------------------------------------- registration
 
-/// Register every plan's native docks and bodies, and the window-close hook
-/// that prunes their views. Returns the load-report lines: each plan's own
+/// Register every plan's native docks and bodies, the hook that reads their
+/// agents from the graph, and the window-close hook that prunes their views. Returns the load-report lines: each plan's own
 /// (unknown surfaces, opaque controls) and one for a kind whose body another
 /// extension already draws (that body is kept).
 pub fn register(registry: &mut ExtensionRegistry, plans: &[SurfacePlan]) -> Vec<ReportLine> {
@@ -1676,6 +1985,12 @@ pub fn register(registry: &mut ExtensionRegistry, plans: &[SurfacePlan]) -> Vec<
             }
         }
         report.extend(plan.report.iter().cloned());
+        if !plan.surfaces.is_empty() {
+            let (namespace, kinds) = (plan.namespace.clone(), plan.kinds.clone());
+            registry.register_graph_shown(move |window, graph, selected| {
+                observe_graph(window, &namespace, &kinds, graph, selected);
+            });
+        }
     }
     if !plans.is_empty() {
         registry.register_window_closed(prune_window);

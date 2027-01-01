@@ -266,8 +266,7 @@ impl<C: Client> CanvasView<C> {
             done = done.and_then(|()| self.client.call("param.set", set).map(|_| ()));
         }
         if let Some(action) = &choice.press {
-            let press = json!({"uid": uid, "action": action});
-            done = done.and_then(|()| self.client.call("node.press", press).map(|_| ()));
+            done = done.and_then(|()| self.press(uid, action));
         }
         if several {
             // Closed also when something was refused.

@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use gpui_kit::{Context, SharedString};
 use lace_widgets::agent::{
-    ChunkRequest, Citation, EntryId, EntryKind, Role, StatusKind, ToolOutput, ToolStatus, TranscriptError,
-    TranscriptModel, TranscriptView,
+    ChunkRequest, Citation, EntryId, EntryKind, Picture, Role, StatusKind, ToolOutput, ToolStatus,
+    TranscriptError, TranscriptModel, TranscriptView,
 };
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
@@ -37,6 +37,10 @@ pub trait TranscriptSink {
     fn prepend(&mut self, kinds: Vec<EntryKind>) -> Vec<EntryId>;
     fn append_delta(&mut self, id: EntryId, delta: &str) -> Result<usize, TranscriptError>;
     fn finish(&mut self, id: EntryId) -> Result<(), TranscriptError>;
+    /// Set when an entry happened, seconds since the Unix epoch.
+    fn set_time(&mut self, id: EntryId, at: Option<i64>) -> Result<(), TranscriptError>;
+    /// Set the pictures an entry shows.
+    fn set_pictures(&mut self, id: EntryId, pictures: Vec<Picture>) -> Result<(), TranscriptError>;
     fn set_tool_output(
         &mut self,
         id: EntryId,
@@ -70,6 +74,14 @@ impl TranscriptSink for TranscriptModel {
 
     fn finish(&mut self, id: EntryId) -> Result<(), TranscriptError> {
         TranscriptModel::finish(self, id)
+    }
+
+    fn set_time(&mut self, id: EntryId, at: Option<i64>) -> Result<(), TranscriptError> {
+        TranscriptModel::set_time(self, id, at)
+    }
+
+    fn set_pictures(&mut self, id: EntryId, pictures: Vec<Picture>) -> Result<(), TranscriptError> {
+        TranscriptModel::set_pictures(self, id, pictures)
     }
 
     fn set_tool_output(
@@ -149,6 +161,14 @@ impl TranscriptSink for ViewSink<'_, '_> {
 
     fn finish(&mut self, id: EntryId) -> Result<(), TranscriptError> {
         self.view.finish(id, self.cx)
+    }
+
+    fn set_time(&mut self, id: EntryId, at: Option<i64>) -> Result<(), TranscriptError> {
+        self.view.set_time(id, at, self.cx)
+    }
+
+    fn set_pictures(&mut self, id: EntryId, pictures: Vec<Picture>) -> Result<(), TranscriptError> {
+        self.view.set_pictures(id, pictures, self.cx)
     }
 
     fn set_tool_output(
@@ -337,6 +357,25 @@ fn role(role: agent_ui::Role) -> Role {
     }
 }
 
+/// When a wire entry was made, seconds since the Unix epoch.
+fn made_at(entry: &Entry) -> Option<i64> {
+    let at = entry.at.as_deref()?.parse::<jiff::Timestamp>().ok()?;
+    Some(at.as_second())
+}
+
+/// A wire entry's pictures as Lace shows them, by the hash of their bytes.
+fn pictures(entry: &Entry) -> Vec<Picture> {
+    let picture = |p: &agent_ui::Picture| Picture {
+        key: p.blob.as_str().to_string().into(),
+        name: p.name.clone().into(),
+        mime: p.mime.clone().into(),
+        size: p.size,
+        width: p.width,
+        height: p.height,
+    };
+    entry.pictures.iter().map(picture).collect()
+}
+
 /// A message body as Lace shows it: the text, or the preview with a note of
 /// what was left out (a message over 4 KiB is rare; tool results fold).
 fn message_text(content: &Content) -> String {
@@ -519,9 +558,12 @@ impl TranscriptBinding {
         // Build the rows first: a result whose call is in this page folds
         // under it before the page is inserted.
         let mut rows: Vec<EntryKind> = Vec::new();
+        let mut times: Vec<Option<i64>> = Vec::new();
         let mut wire_rows: Vec<(String, usize)> = Vec::new();
         let mut page_calls: BTreeMap<String, usize> = BTreeMap::new();
         let mut late_results: Vec<(EntryId, ToolOutput, ToolStatus)> = Vec::new();
+        let mut late_pictures: Vec<(EntryId, Vec<Picture>)> = Vec::new();
+        let mut shown: Vec<(usize, Vec<Picture>)> = Vec::new();
         for entry in entries {
             match map_entry(entry) {
                 Mapped::Rows(kinds) => {
@@ -529,6 +571,7 @@ impl TranscriptBinding {
                         page_calls.insert(call.to_string(), rows.len());
                     }
                     wire_rows.push((entry.id.clone(), rows.len()));
+                    shown.push((rows.len(), pictures(entry)));
                     rows.extend(kinds);
                 }
                 Mapped::Result { call, tool, output, status } => {
@@ -537,16 +580,19 @@ impl TranscriptBinding {
                             *o = Some(output);
                             *s = status;
                         }
+                        shown.push((ix, pictures(entry)));
                         wire_rows.push((entry.id.clone(), ix));
                     } else if let Some(&id) = self.calls.get(&call) {
                         // Its call is already shown (a newer page cannot
                         // hold an older result's call, but a live run can).
                         late_results.push((id, output, status));
+                        late_pictures.push((id, pictures(entry)));
                         self.by_wire.insert(entry.id.clone(), id);
                     } else {
                         // Its call is on an older page not loaded yet: show
                         // the result on its own row.
                         wire_rows.push((entry.id.clone(), rows.len()));
+                        shown.push((rows.len(), pictures(entry)));
                         rows.push(EntryKind::ToolCall {
                             name: SharedString::from(tool),
                             args: String::new(),
@@ -557,8 +603,21 @@ impl TranscriptBinding {
                     }
                 }
             }
+            // The rows it added are as old as it is.
+            times.resize(rows.len(), made_at(entry));
         }
         let ids = sink.prepend(rows);
+        for (id, at) in ids.iter().zip(times) {
+            if at.is_some() {
+                let _ = sink.set_time(*id, at);
+            }
+        }
+        late_pictures.extend(shown.into_iter().map(|(ix, pictures)| (ids[ix], pictures)));
+        for (id, pictures) in late_pictures {
+            if !pictures.is_empty() {
+                let _ = sink.set_pictures(id, pictures);
+            }
+        }
         for (wire, ix) in wire_rows {
             self.by_wire.insert(wire, ids[ix]);
         }
@@ -573,20 +632,25 @@ impl TranscriptBinding {
     /// Append one wire entry at the end (live).
     fn push_entry(&mut self, entry: &Entry, sink: &mut impl TranscriptSink) {
         self.close(sink);
+        let pictures = pictures(entry);
         match map_entry(entry) {
             Mapped::Rows(kinds) => {
-                let streaming =
-                    matches!(&entry.body, EntryBody::Message { content, .. } if content.shown().is_empty());
+                let streaming = pictures.is_empty()
+                    && matches!(&entry.body, EntryBody::Message { content, .. } if content.shown().is_empty());
                 let mut first = None;
                 for kind in kinds {
                     let is_message = matches!(kind, EntryKind::Message { .. });
                     let id = sink.push(kind, streaming && is_message);
+                    let _ = sink.set_time(id, made_at(entry));
                     first.get_or_insert(id);
                     if streaming && is_message {
                         self.open = Some(id);
                     }
                 }
                 if let Some(id) = first {
+                    if !pictures.is_empty() {
+                        let _ = sink.set_pictures(id, pictures);
+                    }
                     self.by_wire.insert(entry.id.clone(), id);
                     if let Some(call) = call_id(entry) {
                         self.calls.insert(call.to_string(), id);
@@ -607,11 +671,15 @@ impl TranscriptBinding {
                             },
                             false,
                         );
+                        let _ = sink.set_time(id, made_at(entry));
                         self.calls.insert(call, id);
                         id
                     }
                 };
                 let _ = sink.set_tool_output(id, output, status);
+                if !pictures.is_empty() {
+                    let _ = sink.set_pictures(id, pictures);
+                }
                 self.by_wire.insert(entry.id.clone(), id);
             }
         }
@@ -627,6 +695,10 @@ impl TranscriptBinding {
             self.push_entry(entry, sink);
             return;
         };
+        let pictures = pictures(entry);
+        if !pictures.is_empty() {
+            let _ = sink.set_pictures(id, pictures);
+        }
         match &entry.body {
             EntryBody::ToolResult { content, is_error, .. } => {
                 let status = if *is_error { ToolStatus::Failed } else { ToolStatus::Ok };
@@ -674,6 +746,8 @@ impl TranscriptBinding {
                     None => {
                         let id = sink
                             .push(EntryKind::Message { role: Role::Assistant, text: String::new() }, true);
+                        // Text carries no time of its own: it is written now.
+                        let _ = sink.set_time(id, Some(jiff::Timestamp::now().as_second()));
                         self.open = Some(id);
                         id
                     }
@@ -752,9 +826,14 @@ impl TranscriptBinding {
         n
     }
 
-    /// The run finished: the open message is complete.
+    /// The run finished: the open message is complete. Text of the same run
+    /// that is still on its way belongs to that message all the same.
     pub fn finish_run(&mut self, sink: &mut impl TranscriptSink) {
-        self.close(sink);
+        if let Some(id) = self.open
+            && sink.model().entry(id).is_some_and(|entry| entry.streaming)
+        {
+            let _ = sink.finish(id);
+        }
     }
 
     /// Answer *request* from the cache, or with one `blob.get`. Returns

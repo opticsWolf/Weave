@@ -143,6 +143,7 @@
         "debounce_ms": { "type": "integer", "minimum": 0 },
         "muted": { "type": "boolean" },
         "format": { "description": "A display's format; absent is plain.", "enum": ["plain", "markdown", "code", "diff", "table", "plot", "chart"] },
+        "label_above": { "description": "Whether a tall control (a list, a tree, a table, an editor) has its label above it, and so the whole width; absent is beside it.", "type": "boolean" },
         "lines": { "description": "A plain display's number of lines (1 to 4); absent is one.", "type": "integer", "minimum": 1, "maximum": 4 },
         "language": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" } },

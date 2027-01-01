@@ -51,6 +51,8 @@ pub const INLINE_LIMIT: usize = 4 * 1024;
 pub const PREVIEW_BYTES: usize = 4 * 1024;
 /// At most this many bytes in one `blob.get` chunk.
 pub const MAX_BLOB_CHUNK: u64 = 256 * 1024;
+/// Bytes in one picture, at most (5 MiB).
+pub const MAX_PICTURE_BYTES: u64 = 5 * 1024 * 1024;
 /// The host coalesces a detached run's text deltas to at most this many
 /// flushes per second per node (weave-node 1.4).
 pub const MAX_DELTA_HZ: u32 = 30;
@@ -138,7 +140,7 @@ impl Surface {
     pub fn methods(self) -> &'static [Method] {
         match self {
             Surface::Transcript => &[Method::HistoryPage, Method::BlobGet],
-            Surface::Composer => &[Method::PromptSubmit, Method::PromptCancel],
+            Surface::Composer => &[Method::BlobPut, Method::PromptSubmit, Method::PromptCancel],
             Surface::Decisions => &[Method::DecisionList, Method::DecisionResolve],
             Surface::RunQueue => &[Method::RunList, Method::RunAction, Method::GrantList, Method::GrantSet],
             Surface::AgentBody => &[Method::RunList, Method::RunAction],
@@ -152,6 +154,7 @@ kinds! {
     Method {
         HistoryPage = "history.page",
         BlobGet = "blob.get",
+        BlobPut = "blob.put",
         PromptSubmit = "prompt.submit",
         PromptCancel = "prompt.cancel",
         DecisionList = "decision.list",
@@ -369,6 +372,7 @@ pub enum Limit {
     ChunkTooLarge { bytes: u64 },
     EmptyChunk,
     BadChunkData,
+    PictureTooLarge { bytes: u64 },
 }
 
 impl fmt::Display for Limit {
@@ -392,6 +396,9 @@ impl fmt::Display for Limit {
             }
             Limit::EmptyChunk => f.write_str("a blob.get asks for zero bytes"),
             Limit::BadChunkData => f.write_str("a blob chunk's data is not base64 of its len bytes"),
+            Limit::PictureTooLarge { bytes } => {
+                write!(f, "a picture is {bytes} bytes; at most {MAX_PICTURE_BYTES}")
+            }
         }
     }
 }
@@ -457,6 +464,20 @@ impl EntryBody {
     }
 }
 
+/// A picture an entry shows. Its bytes are read with `blob.get`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub name: String,
+    /// `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/svg+xml`.
+    pub mime: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its own width and height in pixels, 0 when not known.
+    pub width: u32,
+    pub height: u32,
+    pub blob: BlobHash,
+}
+
 /// One transcript entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -467,6 +488,9 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
     pub body: EntryBody,
+    /// The pictures shown with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
 }
 
 /// `history.page` parameters: entries older than *before*, newest last.
@@ -586,6 +610,58 @@ impl BlobChunk {
     pub fn last(&self) -> bool {
         self.offset.checked_add(self.len).is_none_or(|end| end >= self.size)
     }
+}
+
+/// `blob.put` parameters: one piece of an upload, in order from offset 0.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobPut {
+    /// The upload its pieces belong to; the caller's choice.
+    pub upload: String,
+    pub mime: String,
+    pub offset: u64,
+    /// The whole upload's size, at most [`MAX_PICTURE_BYTES`].
+    pub size: u64,
+    /// The piece, standard base64 with padding, at most [`MAX_BLOB_CHUNK`] bytes.
+    pub data: String,
+}
+
+impl BlobPut {
+    /// The piece of *bytes* at *offset*.
+    pub fn piece(upload: &str, mime: &str, bytes: &[u8], offset: u64) -> BlobPut {
+        let from = (offset as usize).min(bytes.len());
+        let to = bytes.len().min(from + MAX_BLOB_CHUNK as usize);
+        BlobPut {
+            upload: upload.to_string(),
+            mime: mime.to_string(),
+            offset,
+            size: bytes.len() as u64,
+            data: base64::encode(&bytes[from..to]),
+        }
+    }
+
+    /// The piece's bytes, if it keeps the bounds.
+    pub fn bytes(&self) -> Result<Vec<u8>, Limit> {
+        if self.size > MAX_PICTURE_BYTES {
+            return Err(Limit::PictureTooLarge { bytes: self.size });
+        }
+        let bytes = base64::decode(&self.data).ok_or(Limit::BadChunkData)?;
+        match bytes.len() as u64 {
+            0 => Err(Limit::EmptyChunk),
+            len if len > MAX_BLOB_CHUNK => Err(Limit::ChunkTooLarge { bytes: len }),
+            len if self.offset.checked_add(len).is_none_or(|end| end > self.size) => Err(Limit::BadChunkData),
+            _ => Ok(bytes),
+        }
+    }
+}
+
+/// `blob.put` result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobStored {
+    /// The bytes held so far.
+    pub received: u64,
+    /// The blob's hash, once the last piece is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<BlobHash>,
 }
 
 /// A live transcript delta that is not plain text: the value of a detached

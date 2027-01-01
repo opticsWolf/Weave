@@ -460,8 +460,6 @@ pub struct Server {
     routed: HashMap<u64, RoutedRequest>,
     batches: HashMap<u64, RoutedBatch>,
     closed_input: std::collections::HashSet<u64>,
-    #[cfg(feature = "plugins")]
-    plugin_control: crate::plugin_control::PluginControl,
     next: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Whether a connection was ever opened (`serve` returns once all close).
     opened: bool,
@@ -483,8 +481,6 @@ impl Server {
             routed: HashMap::new(),
             batches: HashMap::new(),
             closed_input: Default::default(),
-            #[cfg(feature = "plugins")]
-            plugin_control: Default::default(),
             next: Default::default(),
             opened: false,
         }
@@ -685,7 +681,7 @@ impl Server {
         let previous = control.last_seq();
         let evaluated = control.tick(session);
         #[cfg(feature = "plugins")]
-        self.plugin_control.poll(control, session);
+        control.serve_plugins(session);
         if evaluated || control.last_seq() != previous {
             self.notify(control);
         }

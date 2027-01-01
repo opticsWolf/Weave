@@ -22,13 +22,17 @@ impl<'a> NodeMut<'a> {
 
     pub fn set_uid(&mut self, uid: &str) {
         self.0.uid = uid.to_string();
+        if let Some(kernel) = self.0.kernel.as_mut() {
+            kernel.placed(uid);
+        }
     }
 
     /// Give the node a new kernel. Refused while a job holds the old one.
-    pub fn set_kernel(&mut self, kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
+    pub fn set_kernel(&mut self, mut kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
         if self.0.computing {
             return Err(EngineError::NoNode(self.0.id));
         }
+        kernel.placed(&self.0.uid);
         self.0.hooks = kernel.hooks();
         self.0.kernel = Some(kernel);
         self.0.failed_unchanged = false;

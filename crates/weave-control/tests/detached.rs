@@ -708,3 +708,111 @@ fn flight_forwards_a_live_stream_to_a_downstream_reader_before_the_run_ends() {
         "the reader's display is an event the host reads: {events}"
     );
 }
+
+/// A node that failed only because the one above it had runs again when that
+/// one recovers, with no edit in between (an agent pressed a second time).
+#[test]
+fn a_node_below_a_recovered_one_runs_again_without_an_edit() {
+    let mut eng = Engine::new();
+    let good = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ok = good.clone();
+    let spec = NodeSpec::new("Moody").output("out", "string").manual(true);
+    let above = eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            if !ok.load(Ordering::SeqCst) {
+                return Err(KernelError::new("not today"));
+            }
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("fine"))])))
+        })),
+    );
+    let mut below = Vec::new();
+    for _ in 0..2 {
+        let id = eng.add_node(
+            &doubler_spec(),
+            Box::new(FnKernel(|inputs: &ValueMap, _: &mut Context| {
+                let text = inputs.get("in").and_then(Value::as_str).unwrap_or("nothing");
+                Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(format!("{text}+")))])))
+            })),
+        );
+        eng.connect(*below.last().unwrap_or(&above), "out", id, "in", true).unwrap();
+        below.push(id);
+    }
+    let mut flight = Flight::default();
+    let mut again = |eng: &mut Engine| {
+        flight.run(eng, above);
+        for _ in 0..200 {
+            flight.step(eng);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        below.iter().map(|&id| flight.waits(id)).collect::<Vec<_>>()
+    };
+    assert_eq!(again(&mut eng), [true, true], "both failed with the node above them");
+
+    good.store(true, Ordering::SeqCst);
+    assert_eq!(again(&mut eng), [false, false]);
+    assert_eq!(eng.node(*below.last().unwrap()).unwrap().cached("out"), Value::str("fine++"));
+}
+
+/// A node with a button that runs it, as an agent's Run button does.
+struct Pressed(Detacher);
+struct RunButton;
+
+impl Kernel for Pressed {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        self.0.compute(inputs, ctx)
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(RunButton))
+    }
+}
+
+impl Hooks for RunButton {
+    fn on_action(&self, _name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        ui.execute();
+        Ok(())
+    }
+}
+
+struct PressFactory(Record);
+
+impl NodeFactory for PressFactory {
+    fn make(&self, _class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        let kernel = Detacher {
+            steps: 2,
+            step_for: Duration::from_millis(5),
+            record: self.0.clone(),
+            state: Value::None,
+        };
+        Some((detacher_spec(true).param("go", Role::Action, Value::None), Box::new(Pressed(kernel))))
+    }
+}
+
+/// `node.press` waits for what the button runs, so a window that pressed it
+/// stood still for a whole agent run, and the run had nobody to ask.
+/// `graph.start`'s `press` starts it in the background instead.
+#[test]
+fn a_button_pressed_through_graph_start_runs_in_the_background() {
+    let record = Record::default();
+    let spec = detacher_spec(true).param("go", Role::Action, Value::None);
+    let factory = Arc::new(PressFactory(record.clone()));
+    let mut s = NativeSession::new(factory, vec![Declaration::from_spec("Detacher", &spec)]);
+    let mut c = Control::new().with_drafts(true);
+    let uid =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher"}))["uid"].as_str().unwrap().to_string();
+
+    let r = ok(&mut c, &mut s, "graph.start", json!({"press": {"uid": uid, "action": "go"}}));
+    assert_eq!(r["started"], json!([uid]), "it started, and the call came back: {r}");
+    until(&mut s, &mut c, |c, s| {
+        ok(c, s, "node.describe", json!({"uid": uid}))["displays"]["status_text"] == json!("run:done")
+    });
+    assert_eq!(record.computed.load(Ordering::SeqCst), 1, "once");
+
+    // The plain press still runs it before it answers.
+    ok(&mut c, &mut s, "node.press", json!({"uid": uid, "action": "go"}));
+    assert_eq!(record.computed.load(Ordering::SeqCst), 2);
+
+    let bad = call(&mut c, &mut s, "graph.start", json!({"press": {"uid": uid}})).unwrap_err();
+    assert_eq!(bad.code, RpcError::INVALID_PARAMS, "{bad}");
+    assert!(call(&mut c, &mut s, "graph.start", json!({"press": {"uid": "nope", "action": "go"}})).is_err());
+}

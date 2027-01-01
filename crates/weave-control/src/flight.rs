@@ -270,7 +270,13 @@ impl Flight {
     /// Apply the finished jobs, cancel the stale ones, start what is
     /// ready (see the module docs).
     pub fn step(&mut self, eng: &mut Engine) -> Step {
+        // What a finished node wakes (a `done` wired to the next node's `run`)
+        // starts below, in the background too.
+        eng.defer_runs(true);
         let (finished, live) = self.collect_with_live(eng);
+        for id in eng.defer_runs(false) {
+            self.run(eng, id);
+        }
         let mut out = Step { finished, live, ..Step::default() };
         for &id in self.running.keys() {
             if eng.node(id).map(|n| n.wants_rerun()).unwrap_or(false) {
@@ -412,6 +418,8 @@ impl Flight {
             .is_ok_and(|n| n.state() == NodeState::Error && n.last_error().is_some_and(|e| !e.cancelled))
         {
             self.failed.insert(frame.node);
+        } else {
+            self.recovered(eng, frame.node);
         }
         Some(run.uid)
     }
@@ -482,8 +490,23 @@ impl Flight {
                 .is_ok_and(|n| n.state() == NodeState::Error && n.last_error().is_some_and(|e| !e.cancelled))
         {
             self.failed.insert(id);
+        } else if !stale {
+            self.recovered(eng, id);
         }
         Some(active.uid)
+    }
+
+    /// Node *id* ended without an error: it waits for no edit any more, and
+    /// neither does what is below it and failed only because it had.
+    fn recovered(&mut self, eng: &Engine, id: NodeId) {
+        self.failed.remove(&id);
+        let mut stack: Vec<NodeId> = eng.graph().successors(id);
+        while let Some(below) = stack.pop() {
+            let followed = eng.node(below).is_ok_and(|n| n.last_error().is_some_and(|e| e.upstream));
+            if followed && self.failed.remove(&below) {
+                stack.extend(eng.graph().successors(below));
+            }
+        }
     }
 
     /// The nodes to start now: dirty, not disabled, not computing, not

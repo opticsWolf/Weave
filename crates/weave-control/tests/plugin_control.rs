@@ -95,6 +95,37 @@ impl Client {
     }
 }
 
+/// A window has no server: it answers its plugins itself, on its own tick, by
+/// the same grants.
+#[test]
+fn a_host_without_a_server_answers_its_plugins() {
+    let root = std::env::temp_dir().join(format!("weave-m5-window-{}", std::process::id()));
+    set(&root, "silk", "[capabilities]\ncontrol = [\"read\", \"edit\"]", "silk");
+    let mut control = Control::new().with_drafts(true);
+    let mut session = NativeSession::with_plugins(vec![root.clone()], None, true, None).unwrap();
+    control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    let rpc = weave_control::Session::plugin_rpc(&session, "silk").expect("the set answers calls");
+    let mut ask = |method: &str, params: J| {
+        let (rpc, params) = (rpc.clone(), json!({"method": method, "params": params}));
+        let asked = std::thread::spawn(move || {
+            rpc("silk.control", &params, &std::sync::atomic::AtomicBool::new(false)).unwrap()
+        });
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !asked.is_finished() {
+            assert!(Instant::now() < deadline, "{method}: the plugin still waits");
+            control.serve_plugins(&mut session);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        asked.join().unwrap()
+    };
+    let added = ask("node.add", json!({"kind": "weave.core.constant"}));
+    assert!(added["result"]["uid"].is_string(), "{added}");
+    let refused = ask("node.trigger", json!({"uid": added["result"]["uid"]}));
+    assert_eq!(refused["error"]["code"], -32001, "no plugin runs nodes: {refused}");
+    drop(session);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn plugin_edits_are_undoable_and_a_slow_cross_plugin_query_keeps_traffic_flowing() {
     let root = std::env::temp_dir().join(format!("weave-m5-control-{}", std::process::id()));

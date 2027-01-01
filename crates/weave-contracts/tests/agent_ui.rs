@@ -9,10 +9,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use weave_contracts::agent_ui::{
-    self, Ack, BlobChunk, BlobGet, BlobHash, Content, DecisionList, DecisionListParams, DecisionResolve,
-    DecisionsEvent, Entry, EntryBody, Event, GrantList, GrantListParams, GrantSet, HistoryPage,
-    HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit, Role, RunActionParams, RunList,
-    RunListParams, Submitted, Surface, TranscriptDelta, TranscriptEvent,
+    self, Ack, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content, DecisionList, DecisionListParams,
+    DecisionResolve, DecisionsEvent, Entry, EntryBody, Event, GrantList, GrantListParams, GrantSet,
+    HistoryPage, HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit, Role, RunActionParams,
+    RunList, RunListParams, Submitted, Surface, TranscriptDelta, TranscriptEvent,
 };
 use weave_contracts::{Binder, Policy, Status, bind_str, revisions};
 
@@ -65,6 +65,7 @@ fn methods_json_names_the_revision_and_its_bounds() {
     assert_eq!(limits["inline_limit"], agent_ui::INLINE_LIMIT);
     assert_eq!(limits["preview_bytes"], agent_ui::PREVIEW_BYTES);
     assert_eq!(limits["max_blob_chunk"], agent_ui::MAX_BLOB_CHUNK);
+    assert_eq!(limits["max_picture_bytes"], agent_ui::MAX_PICTURE_BYTES);
     assert_eq!(limits["max_delta_hz"], agent_ui::MAX_DELTA_HZ);
     assert_eq!(doc["stream"]["port"], agent_ui::TRANSCRIPT_PORT);
     assert_eq!(doc["events"][0]["display"], agent_ui::DECISIONS_DISPLAY);
@@ -153,6 +154,11 @@ fn every_example_reads_as_its_type_and_writes_back_as_itself() {
                 let chunk: BlobChunk = round_trip(result, name);
                 assert_eq!(chunk.bytes().unwrap(), b"line 9");
                 assert!(chunk.last());
+            }
+            Method::BlobPut => {
+                let piece: BlobPut = round_trip(params, name);
+                assert_eq!(piece.bytes().unwrap(), b"line 9");
+                round_trip::<BlobStored>(result, name);
             }
             Method::PromptSubmit => {
                 round_trip::<PromptSubmit>(params, name);
@@ -364,6 +370,7 @@ fn entry(i: usize, content: Content) -> Entry {
         role: Role::Assistant,
         at: None,
         body: EntryBody::Message { content, citations: vec![] },
+        pictures: vec![],
     }
 }
 
@@ -434,6 +441,22 @@ fn a_mebibyte_blob_comes_back_byte_exact_in_bounded_chunks() {
     let mut lying = BlobChunk::new(hash, 0, 3, b"abc");
     lying.len = 4;
     assert_eq!(lying.check(), Err(Limit::BadChunkData));
+}
+
+#[test]
+fn an_upload_goes_in_bounded_pieces() {
+    let bytes: Vec<u8> = (0..600_000u32).map(|n| (n % 251) as u8).collect();
+    let mut back = Vec::new();
+    while back.len() < bytes.len() {
+        let piece = BlobPut::piece("u", "image/png", &bytes, back.len() as u64);
+        back.extend(piece.bytes().unwrap());
+    }
+    assert_eq!(back, bytes);
+    let piece = BlobPut::piece("u", "image/png", &bytes, 0);
+    let huge = BlobPut { size: agent_ui::MAX_PICTURE_BYTES + 1, ..piece.clone() };
+    assert!(matches!(huge.bytes(), Err(Limit::PictureTooLarge { .. })));
+    assert_eq!(BlobPut { size: 10, ..piece.clone() }.bytes(), Err(Limit::BadChunkData));
+    assert_eq!(BlobPut { data: String::new(), ..piece }.bytes(), Err(Limit::EmptyChunk));
 }
 
 #[test]

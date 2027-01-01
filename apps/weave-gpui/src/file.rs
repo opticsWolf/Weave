@@ -1,8 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The session file, as the Qt canvas's File menu has it: New, Save, Save
-//! As, Recent Files, Open (Ctrl+N, Ctrl+S, Ctrl+Shift+S, Ctrl+O). The
+//! The session file and its File menu: New, Open, Recent Files, then Save
+//! and Save As (Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S). The
 //! window title names the file and marks unsaved changes (the history's
 //! clean mark: an undo back to the saved state is clean again), and New,
 //! Open and closing the window ask before unsaved changes are lost.

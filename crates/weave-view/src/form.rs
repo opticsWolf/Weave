@@ -326,6 +326,8 @@ pub struct Field {
     /// The form's caption ("Label:"), or `None` for a full-width row.
     pub caption: Option<String>,
     pub label: Option<String>,
+    /// The caption stands above a tall widget, which has the whole width.
+    pub label_above: bool,
     pub tooltip: String,
     pub role: String,
     pub datatype: String,
@@ -435,6 +437,7 @@ impl Field {
                 });
                 if tall { RowSize::Tall } else { RowSize::Field }
             }
+            _ if self.label_above => RowSize::TallLabelled,
             widget => widget.row_size(),
         }
     }
@@ -909,11 +912,14 @@ pub fn field(row: &J) -> Field {
         .get("show_when")
         .and_then(|s| Some((s.get("control")?.as_str()?.to_string(), s.get("values")?.as_array()?.clone())));
     let enabled = starts_enabled(&widget, row, ext);
+    let label_above =
+        flag(row, "label_above", false) && !ext && caption.is_some() && widget.row_size().is_tall();
     let mut f = Field {
         name,
         kind: kind.clone(),
         caption,
         label: label.map(str::to_string),
+        label_above,
         tooltip: st(row, "description"),
         role,
         datatype: row.get("datatype").and_then(J::as_str).unwrap_or("any").to_string(),
@@ -1411,9 +1417,11 @@ impl Field {
 
     /// Whether the row's caption sits in the form's caption column, as a
     /// `QFormLayout` label does; a row without one (a button, a heading, a
-    /// separator, a progress bar, an uncaptioned check box) spans the form.
+    /// separator, a progress bar, an uncaptioned check box) spans the form,
+    /// as one with its caption above it does.
     pub fn in_caption_column(&self) -> bool {
-        self.caption.as_deref().is_some_and(|c| !c.is_empty())
+        !self.label_above
+            && self.caption.as_deref().is_some_and(|c| !c.is_empty())
             && !matches!(
                 self.widget,
                 Widget::Action { .. } | Widget::Heading { .. } | Widget::Separator | Widget::Progress

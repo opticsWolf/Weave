@@ -10,6 +10,7 @@
     "editable": true,
     "kind": "list",
     "label": "Folders",
+    "label_above": true,
     "mode": "folder",
     "name": "folder_paths",
     "persisted": true,

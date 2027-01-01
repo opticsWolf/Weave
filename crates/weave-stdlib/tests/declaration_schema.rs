@@ -81,6 +81,7 @@ fn full() -> Declaration {
             kind: "tree".into(),
             name: Some("c".into()),
             label: Some("C".into()),
+            label_above: Some(true),
             description: Some(String::new()),
             role: Some("INTERNAL".into()),
             datatype: Some("string".into()),

@@ -29,6 +29,8 @@
 
 pub mod client;
 pub mod fake;
+pub mod files;
+pub mod live;
 pub mod state;
 pub mod surfaces;
 pub mod transcript;

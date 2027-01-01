@@ -27,7 +27,12 @@ impl Topology {
     // ── the node table ───────────────────────────────────────────
 
     /// A new node built from `spec`, with a fresh uid; dirty until it runs.
-    pub(super) fn add(&mut self, types: &TypeRegistry, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> NodeId {
+    pub(super) fn add(
+        &mut self,
+        types: &TypeRegistry,
+        spec: &NodeSpec,
+        mut kernel: Box<dyn Kernel>,
+    ) -> NodeId {
         let id = NodeId(self.nodes.len() as u32);
         let inputs = spec
             .inputs
@@ -49,10 +54,12 @@ impl Topology {
                 targets: Vec::new(),
             })
             .collect();
+        let uid = new_uid();
+        kernel.placed(&uid);
         let hooks = kernel.hooks();
         self.nodes.push(Some(Node {
             id,
-            uid: new_uid(),
+            uid,
             class_name: spec.class_name.clone(),
             title: spec.title.clone(),
             inputs,

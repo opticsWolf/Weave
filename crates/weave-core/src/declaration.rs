@@ -375,6 +375,10 @@ pub struct ControlDecl {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Whether a tall control has its label above it, and so the whole
+    /// width; none is beside it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_above: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// `BIDIRECTIONAL` (backs the input of the same name), `INTERNAL`,

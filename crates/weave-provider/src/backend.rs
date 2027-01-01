@@ -89,6 +89,12 @@ pub trait Backend: Send + Sync {
     fn release(&self, instance: u64) {
         let _ = instance;
     }
+    /// Whether calls carry the node's document uid as the parameter
+    /// [`UID_PARAM`](crate::kernel::UID_PARAM). True for a resident service: its panels and events
+    /// name nodes by document uid, so it has to know which node is calling.
+    fn wants_uid(&self) -> bool {
+        false
+    }
     /// Whether this backend supports `weave-node` 1.3+ / 2.0 interactive and dynamic hooks.
     fn supports_hooks(&self) -> bool {
         false

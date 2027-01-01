@@ -311,6 +311,12 @@ impl Local {
 #[cfg(feature = "local")]
 impl Client for Local {
     fn call(&mut self, method: &str, params: J) -> Result<J, ViewError> {
+        // The window's tick (`CanvasView::start`): no server runs here to
+        // answer what the session's plugins ask of their host.
+        #[cfg(feature = "plugins")]
+        if method == "graph.start" {
+            self.control.serve_plugins(self.session.as_mut());
+        }
         self.control
             .call(self.session.as_mut(), method, &params)
             .map_err(|e| ViewError::new(e.code, e.message))

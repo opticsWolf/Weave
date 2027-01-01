@@ -9,6 +9,7 @@
     "description": "Per-path decisions applied within the incoming grant.",
     "kind": "permission_tree",
     "label": "Access",
+    "label_above": true,
     "name": "ui_state",
     "persisted": true,
     "role": "INTERNAL"

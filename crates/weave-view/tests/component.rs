@@ -299,3 +299,44 @@ fn a_separator_above_a_section_is_not_drawn_and_one_below_it_is() {
     form.edit("a", json!(2.0));
     assert_eq!(lines(&form), (false, true), "a section's title has a line of its own");
 }
+
+#[test]
+fn a_label_above_a_list_gives_the_list_the_whole_width() {
+    let list = |above: bool| {
+        json!({"kind": "tree", "name": "tools", "label": "Tools", "label_above": above, "default": [],
+               "options": [{"label": "Read", "value": "read"}]})
+    };
+    let form = weave_view::Form::from_rows(&[
+        list(true),
+        // Only a tall row has room for it.
+        json!({"kind": "float", "name": "a", "label": "A", "label_above": true, "default": 1.0}),
+        json!({"kind": "bool", "name": "all", "text": "Every tool", "default": false}),
+    ]);
+    let (tools, a) = (form.get("tools").unwrap(), form.get("a").unwrap());
+    assert!(tools.label_above && !a.label_above);
+    assert!(!tools.in_caption_column() && a.in_caption_column());
+    let m = Metrics { field_row: 34.0, tall_row: 156.0, ..Metrics::default() };
+    let beside = weave_view::Form::from_rows(&[list(false)]);
+    let beside = beside.get("tools").unwrap();
+    assert!(beside.in_caption_column());
+    assert!(m.row_height(tools.row_size()) > m.row_height(beside.row_size()));
+
+    // In a section it takes a share of a node's spare height while it shows.
+    let view = weave_component::read(&json!({
+        "format": "weave-control-view-1",
+        "ui": { "open": false },
+        "root": { "section": { "title": "Tools", "open": "ui:open",
+                               "children": [{ "field": "all" }, { "field": "tools" }] } }
+    }))
+    .0
+    .unwrap();
+    let displays = Default::default();
+    let source = weave_view::component::NodeSource { form: &form, displays: &displays };
+    let field = |_: &weave_view::Field| (30.0, 80.0);
+    for (open, tall) in [(false, 0), (true, 1)] {
+        let state = State::from([("open".to_string(), json!(open))]);
+        let env = Env::new(&view, &source, &state, weave_view::component::Place::Node);
+        let measure = Measure { form: &form, env: &env, field_row: 34.0, ch: 7.0, field: &field };
+        assert_eq!(measure.tall_rows(&view), tall);
+    }
+}

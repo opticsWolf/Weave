@@ -63,6 +63,14 @@ fn xy() -> J {
 fn uids() -> J {
     json!({"type": "array", "items": {"type": "string"}})
 }
+fn press() -> J {
+    json!({
+        "type": "object",
+        "properties": {"uid": {"type": "string"}, "action": {"type": "string"}},
+        "required": ["uid", "action"],
+        "additionalProperties": false,
+    })
+}
 fn op() -> J {
     json!({"type": "object", "properties": {"op": {"type": "string", "enum": crate::ops::OP_KINDS}},
            "required": ["op"]})
@@ -610,10 +618,14 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
            `computing` event. A node that failed is not started again until an edit, and is described with \
            `\"waiting\": true` till then. The blocking evaluations \
            and a load wait for the jobs out. `run` names nodes to run once, manual or failed ones too (what is \
-           below them follows). A host whose canvas evaluates by itself answers `{\"host\": true}` and starts \
+           below them follows). `press` presses a node's button first, as node.press does, but what the \
+           button runs starts in the background. A host whose canvas evaluates by itself answers `{\"host\": true}` and starts \
            nothing; there `run` runs the nodes before it answers, as node.trigger does.",
             false,
-            &[("run", uids(), false, "nodes to run once now, manual ones too")],
+            &[
+                ("run", uids(), false, "nodes to run once now, manual ones too"),
+                ("press", press(), false, "a button to press: `{\"uid\", \"action\"}`"),
+            ],
         ),
         m(
             "node.state",

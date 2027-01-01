@@ -1629,7 +1629,7 @@ impl CanvasRenderer<'_> {
         {
             {
                 {
-                    let body_ext = self.extensions.body_arc(&node.kind);
+                    let body_ext = self.extensions.body_for(node);
                     let full_body = body_ext
                         .as_ref()
                         .is_some_and(|b| b.placement() == weave_gpui_ext::BodyPlacement::Full);
@@ -1682,18 +1682,8 @@ impl CanvasRenderer<'_> {
                     // A node sized taller than its form needs gives the
                     // room left to its tall rows (tables, editors, plots),
                     // shared evenly, so a table fills the node.
-                    let tall = fields
-                        .iter()
-                        .filter(|f| {
-                            f.has_row()
-                                && f.component.is_none()
-                                && self
-                                    .extensions
-                                    .control_arc(&f.kind)
-                                    .map_or_else(|| f.row_size(), |r| r.row_size(f))
-                                    == RowSize::Tall
-                        })
-                        .count();
+                    let tall: usize =
+                        fields.iter().filter(|f| f.has_row()).map(|f| self.canvas.tall_rows(&uid, f)).sum();
                     let extra = if tall > 0 { (spare.max(0.0) / tall as f64) as f32 } else { 0.0 };
                     let mut any = false;
                     for f in &fields {

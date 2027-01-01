@@ -5,6 +5,25 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Working with agents
+
+- **Transcript** and **Prompt** have a list of the graph's agents. They follow the selected agent, can be
+  pinned to one, and do not switch while a message is being written. The list shows who works and who waits
+  for an answer.
+- Messages are easier to tell apart: yours are tinted on the right, the agent's are neutral on the left, with
+  an icon and the time. A finished tool call folds to one line.
+- Prompt takes PNG, JPEG, GIF, WebP and SVG pictures and text files: with the paper clip, by drag and drop or
+  pasted. The transcript shows pictures, also those a tool answers with, and draws Mermaid diagrams. A click
+  enlarges a picture, and buttons copy or save it.
+- An agent node says in words what it does or what it waits for. The raw data under it is gone.
+- A plugin's node can put a control's label above it (`label_above`), for lists and trees.
+
+### Panels and menus
+
+- The status bar takes more lines when its text is long.
+- The button that folds a panel's side away has its icon again.
+- The File menu reads New, Open, Recent Files, then Save and Save As.
+
 ### Button galleries, and button colours that follow the theme
 
 - **Button Gallery** and **Icon Button Gallery** (**Demo / Utility**) are back: every button Weave has an

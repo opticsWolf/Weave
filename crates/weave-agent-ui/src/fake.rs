@@ -22,11 +22,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 use weave_contracts::agent_ui::{
-    Ack, BlobChunk, BlobGet, BlobHash, Content, DecisionList, DecisionListParams, DecisionRequest,
-    DecisionResolve, DecisionsEvent, Entry, EntryBody, GrantList, GrantListParams, GrantRow, GrantSet,
-    HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method, PromptCancel,
-    PromptSubmit, QueueItem, Role, RunAction, RunActionParams, RunList, RunListParams, RunOutcome, RunRow,
-    RunState, SubmitMode, Submitted, TranscriptDelta, TranscriptEvent, Verdict, codes,
+    Ack, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content, DecisionList, DecisionListParams,
+    DecisionRequest, DecisionResolve, DecisionsEvent, Entry, EntryBody, GrantList, GrantListParams, GrantRow,
+    GrantSet, HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method,
+    Picture, PromptCancel, PromptSubmit, QueueItem, Role, RunAction, RunActionParams, RunList, RunListParams,
+    RunOutcome, RunRow, RunState, SubmitMode, Submitted, TranscriptDelta, TranscriptEvent, Verdict, codes,
 };
 
 use crate::client::{AgentUiClient, ClientError};
@@ -44,6 +44,7 @@ pub struct Call {
 struct State {
     sessions: BTreeMap<String, (String, Vec<Entry>)>,
     blobs: HashMap<BlobHash, Vec<u8>>,
+    uploads: HashMap<String, Vec<u8>>,
     decisions: Vec<DecisionRequest>,
     resolved: Vec<(String, Verdict)>,
     runs: Vec<RunRow>,
@@ -171,12 +172,32 @@ impl FakeAgentPlugin {
 
     /// Append *body* to *uid*'s session; returns the entry.
     pub fn add_entry(&self, uid: &str, role: Role, body: EntryBody) -> Entry {
-        let entry = Entry { id: self.next_id("e"), role, at: None, body };
+        self.add_shown(uid, role, body, vec![])
+    }
+
+    /// [`Self::add_entry`] with pictures.
+    pub fn add_shown(&self, uid: &str, role: Role, body: EntryBody, pictures: Vec<Picture>) -> Entry {
+        let entry = Entry { id: self.next_id("e"), role, at: None, body, pictures };
         let mut s = self.state.borrow_mut();
         let session =
             s.sessions.entry(uid.to_string()).or_insert_with(|| (format!("conv-{uid}"), Vec::new()));
         session.1.push(entry.clone());
         entry
+    }
+
+    /// Hold *bytes* as a picture called *name*.
+    pub fn picture(&self, name: &str, bytes: &[u8]) -> Picture {
+        let info = lace_widgets::agent::read_picture(bytes);
+        let blob = blob_key(bytes);
+        self.state.borrow_mut().blobs.insert(blob.clone(), bytes.to_vec());
+        Picture {
+            name: name.into(),
+            mime: info.map_or("application/octet-stream", |i| i.mime).into(),
+            size: bytes.len() as u64,
+            width: info.map_or(0, |i| i.width),
+            height: info.map_or(0, |i| i.height),
+            blob,
+        }
     }
 
     pub fn add_message(&self, uid: &str, role: Role, text: &str) -> Entry {
@@ -338,6 +359,24 @@ impl FakeAgentPlugin {
                 let start = p.offset.min(size) as usize;
                 let end = (p.offset + p.len).min(size) as usize;
                 Ok(answer(&BlobChunk::new(p.hash.clone(), p.offset, size, &bytes[start..end])))
+            }
+            Method::BlobPut => {
+                let p: BlobPut = read(name, params)?;
+                let piece = p.bytes().map_err(|e| rpc(codes::LIMIT, e.to_string()))?;
+                let mut s = self.state.borrow_mut();
+                let held = s.uploads.entry(p.upload.clone()).or_default();
+                if held.len() as u64 != p.offset {
+                    return Err(rpc(codes::LIMIT, "a piece out of order"));
+                }
+                held.extend(piece);
+                let received = held.len() as u64;
+                if received < p.size {
+                    return Ok(answer(&BlobStored { received, blob: None }));
+                }
+                let bytes = s.uploads.remove(&p.upload).unwrap_or_default();
+                let key = blob_key(&bytes);
+                s.blobs.insert(key.clone(), bytes);
+                Ok(answer(&BlobStored { received, blob: Some(key) }))
             }
             Method::PromptSubmit => {
                 let p: PromptSubmit = read(name, params)?;

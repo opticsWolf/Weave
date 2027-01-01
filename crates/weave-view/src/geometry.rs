@@ -71,6 +71,8 @@ pub const TYPED_ROW: f64 = 32.0;
 pub const TEXT_ROW: f64 = 22.0;
 /// The height each further line adds to a multi-line [`TEXT_ROW`].
 pub const TEXT_LINE: f64 = 16.0;
+/// The line a tall control's label takes when it stands above it.
+pub const LABEL_LINE: f64 = 20.0;
 /// A heading row: bold text followed by a line, taking the place of a
 /// separator. It has more room above the text than below.
 pub const HEADING_ROW: f64 = 30.0;
@@ -566,6 +568,15 @@ pub enum RowSize {
     Separator,
     /// A Markdown editor or view: [`Metrics::tall_row`].
     Tall,
+    /// A tall row with its label on a line of its own above it.
+    TallLabelled,
+}
+
+impl RowSize {
+    /// Whether the row takes a share of a node's spare height.
+    pub fn is_tall(self) -> bool {
+        matches!(self, RowSize::Tall | RowSize::TallLabelled)
+    }
 }
 
 impl Metrics {
@@ -579,6 +590,9 @@ impl Metrics {
             RowSize::Lines(n) => self.text_row + self.text_line * f64::from(n.saturating_sub(1)),
             RowSize::Separator => self.separator_row,
             RowSize::Tall => self.tall_row.max(self.field_row),
+            RowSize::TallLabelled => {
+                self.tall_row.max(self.field_row) + LABEL_LINE * self.field_row / FIELD_ROW
+            }
         }
     }
 

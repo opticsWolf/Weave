@@ -30,6 +30,9 @@ pub(super) struct Effects {
     /// evaluates a dirty source, it serves the cache; and the host keeps
     /// the dirty flags (wiring does not dirty anything).
     pub(super) host_driven: bool,
+    /// While this is a list, a node a hook or a pulse wakes is put on it
+    /// instead of run ([`Engine::defer_runs`]).
+    pub(super) deferred: Option<Vec<NodeId>>,
     /// How many `on_stream` forwards are in flight (a wire cycle between
     /// stream readers stops at [`STREAM_HOPS`] instead of recursing).
     hops: usize,
@@ -342,12 +345,15 @@ impl Effects {
     /// Run the node now (`ui.execute()`, a pulse at a manual node). A node
     /// that is computing is only marked dirty, as in Python, where the
     /// evaluation guard turns the nested run away; a host-driven engine
-    /// asks its host to run it (`Event::Execute`).
+    /// asks its host to run it (`Event::Execute`), and one that defers runs
+    /// ([`Engine::defer_runs`]) notes it for its caller.
     fn wake(&mut self, eval: &mut Evaluator, ctx: &mut EvalCtx<'_>, id: NodeId) -> Result<(), EngineError> {
         if ctx.topo.n(id).computing {
             self.set_dirty(ctx.topo, id);
         } else if self.host_driven {
             self.emit(Event::Execute(id));
+        } else if let Some(deferred) = &mut self.deferred {
+            deferred.push(id);
         } else {
             eval.trigger(ctx, self, id)?;
         }

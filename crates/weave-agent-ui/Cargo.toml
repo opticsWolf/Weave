@@ -21,6 +21,10 @@ markdown = ["lace-widgets/markdown"]
 [dependencies]
 gpui-kit = { workspace = true, features = ["component", "assets", "gpui-fast"] }
 lace-gpui = { workspace = true, features = ["gpui-fast"] }
+# When a transcript entry was made (the contract's RFC 3339).
+jiff = "1"
+# A pasted bitmap (a screen print) is sent as a PNG.
+image = { version = "0.25", default-features = false, features = ["bmp", "png", "tiff"] }
 lace-widgets.workspace = true
 serde.workspace = true
 serde_json.workspace = true

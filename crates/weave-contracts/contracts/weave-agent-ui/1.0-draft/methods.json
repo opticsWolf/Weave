@@ -9,6 +9,7 @@
     "inline_limit": 4096,
     "preview_bytes": 4096,
     "max_blob_chunk": 262144,
+    "max_picture_bytes": 5242880,
     "max_delta_hz": 30
   },
   "surfaces": [
@@ -25,6 +26,7 @@
     {
       "name": "composer",
       "methods": [
+        "blob.put",
         "prompt.submit",
         "prompt.cancel"
       ]
@@ -95,7 +97,17 @@
                   "kind": "inline",
                   "text": "Summarise the log."
                 }
-              }
+              },
+              "pictures": [
+                {
+                  "name": "plot.png",
+                  "mime": "image/png",
+                  "size": 48211,
+                  "width": 640,
+                  "height": 480,
+                  "blob": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+              ]
             },
             {
               "id": "e-119",
@@ -175,6 +187,31 @@
       }
     },
     {
+      "name": "blob.put",
+      "surface": "composer",
+      "read_only": false,
+      "summary": "One piece of a file to attach, at most 256 KiB, in order from offset 0; the last piece answers with the blob's hash.",
+      "params": {
+        "$ref": "#/$defs/blob_put"
+      },
+      "result": {
+        "$ref": "#/$defs/blob_stored"
+      },
+      "example": {
+        "params": {
+          "upload": "u-1",
+          "mime": "image/png",
+          "offset": 262144,
+          "size": 262150,
+          "data": "bGluZSA5"
+        },
+        "result": {
+          "received": 262150,
+          "blob": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        }
+      }
+    },
+    {
       "name": "prompt.submit",
       "surface": "composer",
       "read_only": false,
@@ -196,6 +233,16 @@
               "content": {
                 "kind": "inline",
                 "text": "panicked at ..."
+              }
+            },
+            {
+              "name": "plot.png",
+              "content": {
+                "kind": "blob",
+                "preview": "",
+                "size": 262150,
+                "mime": "image/png",
+                "blob": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
               }
             }
           ]
@@ -697,6 +744,42 @@
         }
       ]
     },
+    "picture": {
+      "type": "object",
+      "description": "A picture an entry shows; its bytes are the blob's.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mime": {
+          "type": "string",
+          "description": "image/png, image/jpeg, image/gif, image/webp or image/svg+xml"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blob": {
+          "$ref": "#/$defs/blob_hash"
+        }
+      },
+      "required": [
+        "name",
+        "mime",
+        "size",
+        "width",
+        "height",
+        "blob"
+      ]
+    },
     "entry": {
       "type": "object",
       "properties": {
@@ -717,6 +800,12 @@
         },
         "body": {
           "$ref": "#/$defs/entry_body"
+        },
+        "pictures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/picture"
+          }
         }
       },
       "required": [
@@ -1367,6 +1456,53 @@
         "len",
         "size",
         "data"
+      ]
+    },
+    "blob_put": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "string",
+          "description": "names the upload its pieces belong to; the caller's choice"
+        },
+        "mime": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5242880
+        },
+        "data": {
+          "type": "string",
+          "description": "standard base64 with padding"
+        }
+      },
+      "required": [
+        "upload",
+        "mime",
+        "offset",
+        "size",
+        "data"
+      ]
+    },
+    "blob_stored": {
+      "type": "object",
+      "properties": {
+        "received": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blob": {
+          "$ref": "#/$defs/blob_hash"
+        }
+      },
+      "required": [
+        "received"
       ]
     },
     "prompt_submit": {

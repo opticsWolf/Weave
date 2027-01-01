@@ -491,3 +491,24 @@ fn check_orphan_processes(helper: &mut std::process::Child, direct: u32, grandch
     assert!(direct.unwrap(), "the service must exit with its host");
     assert!(!survived.unwrap(), "the plugin's own child keeps running");
 }
+
+/// The panels of a service name nodes by document uid, so every call says
+/// which node it is for, also after the node was deleted and brought back.
+#[test]
+fn a_service_is_told_the_document_uid_of_the_calling_node() {
+    let root = scratch("m5-uid");
+    fixture(&root);
+    let mut plugin_host = host();
+    let (mut components, report) = load(&mut plugin_host, std::slice::from_ref(&root));
+    assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+    let mut doc = Doc::new(&components.registry);
+    components.attach(doc.engine.clone());
+    let first = doc.add("M5Counter");
+    let second = doc.add("M5Second");
+    assert_eq!(doc.request(&first, "uid"), Value::str(&first));
+    set_dirty(&mut doc, &second);
+    assert_eq!(doc.request(&second, "uid"), Value::str(&second));
+    assert_eq!(doc.request(&second, "hook_uid"), Value::str(&first), "the first node's after-run hook");
+    assert!(doc.undo() && doc.redo(), "the second node goes and comes back");
+    assert_eq!(doc.request(&second, "uid"), Value::str(&second));
+}

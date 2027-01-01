@@ -904,6 +904,14 @@ impl Engine {
         self.sched.fx.host_driven = on;
     }
 
+    /// From now on, note the nodes a hook or a pulse wakes instead of
+    /// running them on the spot (*on*), or run them again. Returns the ones
+    /// noted since it was turned on, for the caller to run its own way: a
+    /// window queues them in the background, where it does not wait for them.
+    pub fn defer_runs(&mut self, on: bool) -> Vec<NodeId> {
+        std::mem::replace(&mut self.sched.fx.deferred, on.then(Vec::new)).unwrap_or_default()
+    }
+
     pub fn host_driven(&self) -> bool {
         self.sched.fx.host_driven
     }

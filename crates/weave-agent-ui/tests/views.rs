@@ -7,6 +7,7 @@
 //! client does.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -27,7 +28,7 @@ use weave_contracts::agent_ui::{
 use weave_gpui_ext::{
     BodyCtx, BodyPlace, BodyRenderer, DockCtx, DockExtension, ExtensionHost, ExtensionRegistry,
 };
-use weave_view::{NodeView, ViewError};
+use weave_view::{GraphModel, NodeView, ViewError};
 
 const NS: &str = "fakeagent";
 
@@ -364,7 +365,25 @@ fn the_agent_body_draws_from_its_node_and_feeds_the_live_buffer(cx: &mut TestApp
     assert!(plugin.calls().is_empty());
     let window = vcx.window_handle().window_id();
     assert_eq!(live_for(window, NS).nodes["n-review"].state, "ok");
+    assert_eq!(live_for(window, NS).name_of("n-review"), "Coder", "docks call it by its title");
     assert!(h.status.borrow().is_empty());
+}
+
+/// A gate is no agent: it has no body to feed the live buffer, and its
+/// question must reach the panel all the same.
+#[gpui_kit::test]
+fn a_decision_no_agent_node_shows_reaches_the_panel(cx: &mut TestAppContext) {
+    let asked = FakeAgentPlugin::fixture(NS).decisions_event("n-agent").pending.remove(0);
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let mut vcx = mount_all(cx, &plugin, Rc::new(RefCell::new(node("n-agent", "ok"))));
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let panel = views::decisions_panel(window, &dock_id(NS, "decisions")).unwrap();
+    assert_eq!(vcx.update(|_, cx| panel.read(cx).state().len()), 0);
+    plugin.add_decision(asked);
+    vcx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| panel.read(cx).state().len()), 1);
 }
 
 #[gpui_kit::test]
@@ -451,7 +470,7 @@ fn composer_submit_without_run_or_queue_triggers_node(cx: &mut TestAppContext) {
             if method == format!("{NS}.prompt.submit") {
                 return Ok(json!({}));
             }
-            if method == "node.trigger" {
+            if method == "graph.start" {
                 self.triggers.borrow_mut().push((method.to_string(), params));
                 return Ok(json!({}));
             }
@@ -474,7 +493,280 @@ fn composer_submit_without_run_or_queue_triggers_node(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     let recorded = triggers.borrow();
-    assert_eq!(recorded.len(), 1, "expected node.trigger for fresh run: {recorded:?}");
-    assert_eq!(recorded[0].0, "node.trigger");
-    assert_eq!(recorded[0].1, json!({ "uid": "n-fresh" }));
+    assert_eq!(recorded.len(), 1, "expected one start for a fresh run: {recorded:?}");
+    assert_eq!(recorded[0].0, "graph.start");
+    assert_eq!(recorded[0].1, json!({ "run": ["n-fresh"] }));
+}
+
+/// A plugin only knows nodes that have called it: the first message to an
+/// agent that never ran runs it once, then goes out again.
+#[gpui_kit::test]
+fn the_first_prompt_to_an_unknown_agent_introduces_it_and_is_sent_again(cx: &mut TestAppContext) {
+    struct ShyHost {
+        calls: Rc<RefCell<Vec<String>>>,
+        knows_after: usize,
+    }
+
+    impl ExtensionHost for ShyHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+        fn call_control(&self, method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            self.calls.borrow_mut().push(method.to_string());
+            let sent = self.calls.borrow().iter().filter(|m| m.ends_with("prompt.submit")).count();
+            if method.ends_with("prompt.submit") && sent <= self.knows_after {
+                return Err(ViewError { code: -32020, message: "no such node".into() });
+            }
+            Ok(json!({ "queued": "next" }))
+        }
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    init(cx);
+    for (knows_after, sends) in [(2, 3), (1000, 41)] {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let host: Rc<dyn ExtensionHost> = Rc::new(ShyHost { calls: Rc::clone(&calls), knows_after });
+        let (panel, vcx) = cx.add_window_view(|window, cx| views::ComposerPanel::new(host, NS, window, cx));
+        vcx.update(|_, cx| panel.update(cx, |p, cx| p.sync(Some("n1"), false, cx)));
+        let prompt = vcx.update(|_, cx| panel.read(cx).composer().clone());
+        vcx.update(|window, cx| {
+            prompt.update(cx, |c, cx| {
+                c.set_text("Hello", window, cx);
+                c.submit(window, cx);
+            });
+        });
+        for _ in 0..45 {
+            vcx.run_until_parked();
+            vcx.executor().advance_clock(std::time::Duration::from_millis(200));
+        }
+        vcx.run_until_parked();
+        let calls = calls.borrow();
+        assert_eq!(calls.iter().filter(|m| m.ends_with("prompt.submit")).count(), sends, "{calls:?}");
+        assert_eq!(calls.iter().filter(|m| *m == "graph.start").count(), 1, "{calls:?}");
+        let status = vcx.update(|_, cx| panel.read(cx).status().unwrap_or_default().to_string());
+        assert_eq!(status.contains("no such node"), knows_after > 9, "{status}");
+    }
+}
+
+/// Two agents and a note, as the window's graph.
+fn team(states: [&str; 2], frames: [Vec<(String, J)>; 2]) -> GraphModel {
+    let mut graph = GraphModel::new();
+    for ((uid, title), (state, frames)) in
+        [("n-1", "Writer"), ("n-2", "Checker")].into_iter().zip(states.into_iter().zip(frames))
+    {
+        let mut node = NodeView::from_json(&json!({
+            "uid": uid, "kind": "agent", "title": title, "state": state,
+            "outputs": [{"name": agent_ui::TRANSCRIPT_PORT, "type": "any"}],
+        }));
+        node.streams = frames;
+        graph.nodes.insert(uid.into(), node);
+    }
+    graph
+        .nodes
+        .insert("n-3".into(), NodeView::from_json(&json!({"uid": "n-3", "kind": "note", "title": "Note"})));
+    graph
+}
+
+/// The docks alone over a graph: no agent is on screen.
+fn mount_docks(
+    cx: &mut TestAppContext,
+    plugin: &Rc<FakeAgentPlugin>,
+    shown: Rc<RefCell<(GraphModel, BTreeSet<String>)>>,
+) -> VisualTestContext {
+    let registry = registry();
+    let host: Rc<dyn ExtensionHost> = host(plugin);
+    mount(cx, move |window, cx| {
+        let (graph, selected) = &*shown.borrow();
+        registry.notify_graph_shown(window.window_handle().window_id(), graph, selected);
+        let mut column = gpui_kit::div().flex().flex_col().size_full();
+        for surface in ["transcript", "composer"] {
+            let id = dock_id(NS, surface);
+            let ctx = DockCtx::new(id.clone(), host.clone());
+            let dock = registry.dock_arc(&id).unwrap().build(&ctx, window, cx);
+            column = column.child(gpui_kit::div().h(gpui_kit::px(200.0)).child(dock));
+        }
+        column.into_any_element()
+    })
+}
+
+/// The agents the Transcript and the Prompt show after a redraw.
+fn shown_agents(vcx: &mut VisualTestContext) -> (String, String) {
+    vcx.update(|window, _| window.refresh());
+    redraw(vcx);
+    let window = vcx.window_handle().window_id();
+    let transcript = views::transcript_panel(window, &dock_id(NS, "transcript")).unwrap();
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    vcx.update(|_, cx| {
+        (
+            transcript.read(cx).binding().map(|b| b.uid.clone()).unwrap_or_default(),
+            composer.read(cx).uid().unwrap_or_default().to_string(),
+        )
+    })
+}
+
+fn both(uid: &str) -> (String, String) {
+    (uid.into(), uid.into())
+}
+
+#[gpui_kit::test]
+fn the_panes_follow_the_agent_that_is_chosen(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let frames = |text: &str| FakeAgentPlugin::text_frames(text, 4);
+    let shown = Rc::new(RefCell::new((team(["idle", "idle"], [vec![], vec![]]), BTreeSet::new())));
+    let mut vcx = mount_docks(cx, &plugin, shown.clone());
+    let select = |uids: &[&str]| shown.borrow_mut().1 = uids.iter().map(|u| u.to_string()).collect();
+    let work = |states, frames| shown.borrow_mut().0 = team(states, frames);
+
+    // Nothing chosen: the first by name, then the one that starts to work.
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    assert!(vcx.debug_bounds("agent-ui.transcript.agents").is_some(), "two agents make a list");
+    work(["computing", "idle"], [frames("On it."), vec![]]);
+    assert_eq!(shown_agents(&mut vcx), both("n-1"), "an agent off screen is followed too");
+    // A second agent at work does not take the panes from the first.
+    work(["computing", "computing"], [frames("On it."), frames("Me too.")]);
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+
+    // One selected agent is shown; a note, or several agents, change nothing.
+    select(&["n-2"]);
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    select(&["n-3"]);
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    select(&["n-1", "n-2"]);
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+
+    // A pin holds against the selection, a pick in the list does not mind it.
+    let window = vcx.window_handle().window_id();
+    views::update_live(window, NS, |live| live.set_pinned(true));
+    select(&["n-1"]);
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    views::update_live(window, NS, |live| live.pick("n-1"));
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+
+    // The shown agent is deleted: the pin goes with it.
+    shown.borrow_mut().0.nodes.remove("n-1");
+    assert_eq!(shown_agents(&mut vcx), both("n-2"));
+    assert!(!live_for(window, NS).choice().pinned);
+    assert!(vcx.debug_bounds("agent-ui.transcript.agents").is_none(), "one agent needs no list");
+}
+
+#[gpui_kit::test]
+fn a_message_being_written_stays_with_its_agent(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let shown = Rc::new(RefCell::new((
+        team(["idle", "idle"], [vec![], vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks(cx, &plugin, shown.clone());
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+    let window = vcx.window_handle().window_id();
+    let panel = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    let prompt = vcx.update(|_, cx| panel.read(cx).composer().clone());
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| prompt.update(cx, |c, cx| c.set_text(text, window, cx)));
+    };
+    write(&mut vcx, "Shorten the second part");
+    shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
+    assert_eq!(shown_agents(&mut vcx), ("n-2".into(), "n-1".into()), "only the transcript moves");
+    write(&mut vcx, "");
+    assert_eq!(shown_agents(&mut vcx), both("n-2"), "and the prompt once it is empty");
+    // Picked in a list, it moves with its text.
+    write(&mut vcx, "Shorten the second part");
+    views::update_live(window, NS, |live| live.pick("n-1"));
+    assert_eq!(shown_agents(&mut vcx), both("n-1"));
+}
+
+/// Bytes that begin as a PNG of 640 × 480 does, *len* of them.
+fn png(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+    bytes.extend(b"IHDR");
+    bytes.extend([0, 0, 2, 128, 0, 0, 1, 224, 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend((bytes.len()..len).map(|n| (n % 251) as u8));
+    bytes
+}
+
+#[gpui_kit::test]
+fn a_picture_loads_in_pieces_once_it_is_shown(cx: &mut TestAppContext) {
+    init(cx);
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let picture = plugin.picture("plot.png", &png(600_000));
+    let gone = agent_ui::Picture { blob: agent_ui::BlobHash::from_bytes([7; 32]), ..picture.clone() };
+    let text = |text: &str| EntryBody::Message { content: Content::inline(text), citations: vec![] };
+    plugin.add_shown("n", Role::User, text(""), vec![picture.clone(), gone]);
+    plugin.add_tool_call("n", "c1", "view_file", "{}");
+    let result = EntryBody::ToolResult {
+        call: "c1".into(),
+        tool: "view_file".into(),
+        is_error: false,
+        content: Content::inline("plot.png"),
+    };
+    plugin.add_shown("n", Role::Tool, result, vec![picture.clone()]);
+    let host: Rc<dyn ExtensionHost> = host(&plugin);
+    let (panel, vcx) = cx.add_window_view(|_, cx| TranscriptPanel::new(host, NS, cx));
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.sync("n", &[], cx)));
+    redraw(vcx);
+    redraw(vcx);
+    let view = vcx.update(|_, cx| panel.read(cx).view().clone());
+    vcx.update(|_, cx| {
+        let view = view.read(cx);
+        let shown: Vec<usize> = view.model().iter().map(|e| e.pictures.len()).collect();
+        assert_eq!(shown, [2, 1], "the result's picture is under its call");
+        assert!(!view.model().get(0).unwrap().streaming, "a picture alone is a whole message");
+        assert!(view.has_picture(picture.blob.as_str()));
+    });
+    let gets = plugin.calls_to(Method::BlobGet);
+    let of = |hash: &str| gets.iter().filter(|c| c.params["hash"] == hash).count();
+    assert_eq!(of(picture.blob.as_str()), 3, "600 kB in pieces, once for all its cards");
+    assert_eq!(gets.len(), 4, "and one try for the picture that is gone");
+}
+
+#[gpui_kit::test]
+fn attached_files_go_with_the_prompt(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let shown = Rc::new(RefCell::new((
+        team(["idle", "idle"], [vec![], vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks(cx, &plugin, shown.clone());
+    let window = vcx.window_handle().window_id();
+    let panel = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    let prompt = vcx.update(|_, cx| panel.read(cx).composer().clone());
+    let folder = std::env::temp_dir().join(format!("weave-agent-ui-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let picture = png(300_000);
+    let paths = vec![
+        file("plot.dat", &picture),
+        file("short.txt", b"short"),
+        file("long.txt", &[b'x'; 5000]),
+        file("tool.exe", &[0, 1, 2]),
+    ];
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.attach_files(paths, cx)));
+    vcx.run_until_parked();
+    let status = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| panel.read(cx).status().unwrap_or_default().to_string())
+    };
+    assert!(status(&mut vcx).contains("tool.exe is neither"), "{}", status(&mut vcx));
+    // A prompt with files stays with its agent as a written one does.
+    shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
+    assert_eq!(shown_agents(&mut vcx), ("n-2".into(), "n-1".into()));
+
+    vcx.update(|window, cx| prompt.update(cx, |c, cx| c.submit(window, cx)));
+    vcx.run_until_parked();
+    let sent = plugin.submitted().pop().expect("the prompt");
+    assert_eq!((sent.uid.as_str(), sent.text.as_str()), ("n-1", ""));
+    let names: Vec<_> = sent.attachments.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["plot.dat", "short.txt", "long.txt"]);
+    let blob = |ix: usize| match &sent.attachments[ix].content {
+        Content::Blob(blob) => (blob.mime.clone(), plugin.blob(&blob.blob).expect("held")),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(blob(0), ("image/png".into(), picture), "a picture by its bytes, not its name");
+    assert_eq!(sent.attachments[1].content, Content::inline("short"));
+    assert_eq!(blob(2), ("text/plain".into(), vec![b'x'; 5000]));
+    assert_eq!(plugin.calls_to(Method::BlobPut).len(), 3);
+    assert!(vcx.update(|_, cx| prompt.read(cx).model().attachments().is_empty()));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

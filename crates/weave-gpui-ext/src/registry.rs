@@ -4,12 +4,12 @@
 //! Deterministic extension registry (`ExtensionRegistry`) and fallback
 //! resolution helpers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui_kit::{AnyElement, Hsla, WindowId};
 use serde_json::Value as J;
-use weave_view::NodeView;
+use weave_view::{GraphModel, NodeView};
 
 use crate::body::{BodyRenderer, render_unknown_body_fallback};
 use crate::control::{ControlRenderer, OpaqueFallback};
@@ -18,6 +18,7 @@ use crate::dock::{DockExtension, render_unknown_dock_fallback};
 /// What a [`ExtensionRegistry::register_window_closed`] hook is: told that a
 /// window closed, on the thread that owns the `App`, once the window is gone.
 type WindowClosedHook = Arc<dyn Fn(WindowId) + Send + Sync>;
+type GraphShownHook = Arc<dyn Fn(WindowId, &GraphModel, &BTreeSet<String>) + Send + Sync>;
 
 /// Registry of GPUI control renderers, node body renderers, and dock extensions.
 ///
@@ -31,6 +32,8 @@ pub struct ExtensionRegistry {
     docks: BTreeMap<String, Arc<dyn DockExtension>>,
     /// Told when a window closes, in registration order.
     window_closed: Arc<Vec<WindowClosedHook>>,
+    /// Shown the graph before a window draws it, in registration order.
+    graph_shown: Arc<Vec<GraphShownHook>>,
 }
 
 impl ExtensionRegistry {
@@ -84,6 +87,25 @@ impl ExtensionRegistry {
         self
     }
 
+    /// Register *on_graph* to see a window's graph and the uids of its
+    /// selected nodes before each frame: an extension whose panes follow
+    /// nodes reads them here, on screen or not. It runs every frame, so it
+    /// keeps to what moved.
+    pub fn register_graph_shown(
+        &mut self,
+        on_graph: impl Fn(WindowId, &GraphModel, &BTreeSet<String>) + Send + Sync + 'static,
+    ) -> &mut Self {
+        Arc::make_mut(&mut self.graph_shown).push(Arc::new(on_graph));
+        self
+    }
+
+    /// Show *graph* and its *selected* nodes to every such hook.
+    pub fn notify_graph_shown(&self, window_id: WindowId, graph: &GraphModel, selected: &BTreeSet<String>) {
+        for on_graph in self.graph_shown.iter() {
+            on_graph(window_id, graph, selected);
+        }
+    }
+
     /// Tell every window-close hook that *window_id* closed, in registration
     /// order.
     ///
@@ -129,6 +151,12 @@ impl ExtensionRegistry {
         self.bodies.get(node_kind).cloned()
     }
 
+    /// The body to draw on *node*: its kind's, unless that one says it has
+    /// nothing for this node ([`BodyRenderer::draws`]).
+    pub fn body_for(&self, node: &NodeView) -> Option<Arc<dyn BodyRenderer>> {
+        self.body_arc(&node.kind).filter(|body| body.draws(node))
+    }
+
     pub fn dock_extension(&self, id: &str) -> Option<&dyn DockExtension> {
         self.docks.get(id).map(Arc::as_ref)
     }
@@ -155,7 +183,7 @@ impl ExtensionRegistry {
         muted_color: Hsla,
         tooltip_id: &str,
     ) -> Result<Arc<dyn BodyRenderer>, AnyElement> {
-        match self.body_arc(&node.kind) {
+        match self.body_for(node) {
             Some(renderer) => Ok(renderer),
             None => Err(render_unknown_body_fallback(&node.kind, node, muted_color, tooltip_id)),
         }

@@ -544,6 +544,11 @@ pub trait Kernel: Send {
         false
     }
 
+    /// The node this kernel belongs to now has document uid *uid*: called
+    /// when the kernel joins a node, and again when the node's uid is set
+    /// (a load, an undo). The default ignores it.
+    fn placed(&mut self, _uid: &str) {}
+
     /// The node's main-thread half, if it has one: button handlers and
     /// the after-run hook. Asked once, when the kernel joins a node; the
     /// handle stays with the node while a job holds the kernel, so a
