@@ -807,6 +807,117 @@ mod scoped {
     }
 }
 
+/// A native kind with a tick list whose first entry has settings of its own.
+mod ticked {
+    use serde_json::json;
+    use weave_core::declaration::{ControlDecl, Declaration, OptionDecl, SETTINGS_KIND};
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "Ticked";
+
+    fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .output("out", "int")
+            .param("ticks", Role::Internal, Value::from_json(&json!(["log"])))
+            .param("kept", Role::Internal, Value::from_json(&json!({})))
+    }
+
+    struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|_: &ValueMap, _: &mut Context| Ok(KernelOutput::Scalar(Value::Int(1))));
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+
+    fn setting(kind: &str, name: &str, default: serde_json::Value) -> ControlDecl {
+        ControlDecl {
+            kind: kind.into(),
+            name: Some(name.into()),
+            default: Some(default),
+            ..Default::default()
+        }
+    }
+
+    pub fn local() -> weave_view::Local {
+        let mut d = Declaration::from_spec(KIND, &spec());
+        for c in &mut d.controls {
+            match c.name.as_deref() {
+                Some("ticks") => {
+                    c.kind = "tree".into();
+                    c.checkable = Some(true);
+                    c.settings_in = Some("kept".into());
+                    let budget = vec![
+                        ControlDecl { maximum: Some(50.0), ..setting("int", "max", json!(25)) },
+                        setting("bool", "strict", json!(false)),
+                        setting("list", "words", json!(["a"])),
+                    ];
+                    c.options = Some(vec![
+                        OptionDecl {
+                            label: "Budget".into(),
+                            value: json!("budget"),
+                            settings: budget,
+                            ..Default::default()
+                        },
+                        OptionDecl { label: "Log".into(), value: json!("log"), ..Default::default() },
+                    ]);
+                }
+                Some("kept") => c.kind = SETTINGS_KIND.into(),
+                _ => {}
+            }
+        }
+        weave_view::Local {
+            control: weave_control::Control::new().with_drafts(true),
+            session: Box::new(weave_control::native::NativeSession::new(
+                std::sync::Arc::new(Factory),
+                vec![d],
+            )),
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_pencil_of_a_tick_list_entry_opens_its_settings_and_ok_saves_what_differs(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(ticked::local()));
+    cx.update(weave_gpui::bind_keys);
+    let m = add(&mut s, ticked::KIND, [40.0, 40.0], json!({}));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:ticks:items"))).is_some(), "the list");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:kept"))).is_none(), "what keeps them: no row");
+    assert!(s.vcx.debug_bounds("option-edit:budget").is_some(), "a pencil for the entry with settings");
+    assert!(s.vcx.debug_bounds("option-edit:log").is_none(), "and none for the other");
+    let dialog = |s: &Shell| s.view.read_with(&s.vcx, |w, _| w.option_dialog.clone());
+
+    // Changed and given up: nothing is saved.
+    click(&mut s, "option-edit:budget".into());
+    assert!(s.vcx.debug_bounds("option-dialog").is_some(), "the dialog is open");
+    click(&mut s, "option-setting:strict".into());
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(dialog(&s).is_none(), "Escape closes it");
+    assert_eq!(param(&mut s, &m, "kept"), json!({}));
+
+    // OK keeps what differs from the defaults, and the ticks stay.
+    click(&mut s, "option-edit:budget".into());
+    let open_one = dialog(&s).expect("open again");
+    s.vcx.update(|_, cx| open_one.update(cx, |d, cx| d.set("strict", json!(true), cx)));
+    click(&mut s, "option:ok".into());
+    refresh(&mut s);
+    assert!(dialog(&s).is_none(), "OK closes it");
+    assert_eq!(param(&mut s, &m, "kept"), json!({"budget": {"strict": true}}));
+    assert_eq!(param(&mut s, &m, "ticks"), json!(["log"]));
+
+    // Reset goes back to the defaults: nothing is left to keep.
+    click(&mut s, "option-edit:budget".into());
+    click(&mut s, "option:reset".into());
+    click(&mut s, "option:ok".into());
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "kept"), json!({}));
+}
+
 #[gpui_kit::test]
 fn a_permission_tree_lists_through_the_host_and_cycles_a_paths_mode(cx: &mut TestAppContext) {
     use lace_widgets::controls::CheckState;

@@ -17,6 +17,9 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   enlarges a picture, and buttons copy or save it.
 - An agent node says in words what it does or what it waits for. The raw data under it is gone.
 - A plugin's node can put a control's label above it (`label_above`), for lists and trees.
+- An entry of a tick list can have settings of its own: a pencil beside it opens them in a small dialog. A
+  plugin declares them as the option's `settings`, and names the `x-weave.settings` control that keeps them in
+  `settings_in`.
 
 ### Panels and menus
 

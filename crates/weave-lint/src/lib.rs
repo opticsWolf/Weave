@@ -100,6 +100,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format or an invalid `lines`"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
+    ("WL143", Severity::Error, "option settings without a control that keeps them, or of a wrong kind"),
     ("WL142", Severity::Error, "a button's look on a control that is not an action, or an unknown tone"),
     ("WL139", Severity::Warning, "a port type name is registered by two different owners or crates"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
@@ -497,6 +498,7 @@ fn controls(cx: &mut Ctx<'_>) {
             cx.add("WL129", Severity::Error, &loc, format!("unknown display format {format:?}"));
             cx.fix(format!("one of {}", DISPLAY_FORMATS.join(", ")));
         }
+        option_settings(cx, i, c);
         if let Some(input_name) = c.columns_of.as_deref() {
             if !matches!(c.kind.as_str(), "text" | "list") {
                 cx.add(
@@ -615,6 +617,73 @@ fn role(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl, name: &str, inputs: &HashSe
             &loc,
             format!("a {} control that {why} is {}, not {role}", c.kind, expected.join(" or ")),
         );
+    }
+}
+
+/// A tree's option settings: kinds the dialog can edit, each name once, and a
+/// saved `x-weave.settings` control that keeps them.
+fn option_settings(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
+    use weave_core::declaration::{OptionDecl, SETTING_KINDS, SETTINGS_KIND};
+    fn walk<'a>(options: &'a [OptionDecl], out: &mut Vec<&'a OptionDecl>) {
+        for o in options {
+            out.extend((!o.settings.is_empty()).then_some(o));
+            walk(&o.children, out);
+        }
+    }
+    let mut set = Vec::new();
+    walk(c.options.as_deref().unwrap_or(&[]), &mut set);
+    if set.is_empty() && c.settings_in.is_none() {
+        return;
+    }
+    let loc = control_location(i, c);
+    if c.kind != "tree" {
+        cx.add(
+            "WL143",
+            Severity::Error,
+            &loc,
+            format!("only a tree's options have settings, not a {}", c.kind),
+        );
+        return;
+    }
+    match c.settings_in.as_deref() {
+        None => {
+            cx.add("WL143", Severity::Error, &loc, "its options have settings, but no settings_in");
+            cx.fix(format!("name a saved {SETTINGS_KIND} control"));
+        }
+        Some(store) => {
+            let found = cx.decl.controls.iter().find(|k| k.name.as_deref() == Some(store));
+            if !found.is_some_and(|k| k.kind == SETTINGS_KIND && k.persisted == Some(true)) {
+                cx.add(
+                    "WL143",
+                    Severity::Error,
+                    &loc,
+                    format!("settings_in names {store:?}, which is not a saved {SETTINGS_KIND} control"),
+                );
+            }
+        }
+    }
+    for o in set {
+        let mut names = HashSet::new();
+        for s in &o.settings {
+            if !SETTING_KINDS.contains(&s.kind.as_str()) {
+                cx.add(
+                    "WL143",
+                    Severity::Error,
+                    &loc,
+                    format!("option {:?} has a {} setting", o.label, s.kind),
+                );
+                cx.fix(format!("one of {}", SETTING_KINDS.join(", ")));
+            }
+            let name = s.name.as_deref().unwrap_or("");
+            if name.is_empty() || !names.insert(name) {
+                cx.add(
+                    "WL143",
+                    Severity::Error,
+                    &loc,
+                    format!("option {:?}: each setting needs a name of its own, not {name:?}", o.label),
+                );
+            }
+        }
     }
 }
 
@@ -2695,6 +2764,50 @@ mod tests {
         })
         .to_string();
         assert!(unknown_meta_fields(&good, &Options::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wl143_checks_option_settings_and_the_control_that_keeps_them() {
+        let setting = |kind: &str, name: &str| ControlDecl {
+            kind: kind.into(),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        let tree = |settings: Vec<ControlDecl>, store: Option<&str>| {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: "tree".into(),
+                name: Some("ticks".into()),
+                role: Some("INTERNAL".into()),
+                datatype: Some("list".into()),
+                persisted: Some(true),
+                default: Some(json!([])),
+                checkable: Some(true),
+                options: Some(vec![OptionDecl {
+                    label: "a".into(),
+                    value: json!("a"),
+                    settings,
+                    ..Default::default()
+                }]),
+                settings_in: store.map(str::to_string),
+                ..Default::default()
+            });
+            d.controls.push(ControlDecl {
+                kind: "x-weave.settings".into(),
+                name: Some("kept".into()),
+                role: Some("INTERNAL".into()),
+                datatype: Some("dict".into()),
+                persisted: Some(true),
+                default: Some(json!({})),
+                ..Default::default()
+            });
+            lint(&d, &Options::default()).iter().filter(|f| f.rule == "WL143").count()
+        };
+        assert_eq!(tree(vec![setting("int", "n"), setting("list", "l")], Some("kept")), 0);
+        assert_eq!(tree(vec![setting("int", "n")], None), 1, "nothing keeps them");
+        assert_eq!(tree(vec![setting("int", "n")], Some("ticks")), 1, "not a settings control");
+        assert_eq!(tree(vec![setting("tree", "t")], Some("kept")), 1, "a kind the dialog has no editor for");
+        assert_eq!(tree(vec![setting("int", "n"), setting("bool", "n")], Some("kept")), 1, "one name twice");
     }
 
     #[test]

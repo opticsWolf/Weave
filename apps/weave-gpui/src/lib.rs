@@ -100,6 +100,7 @@ pub mod inspector_pane;
 pub mod map;
 pub mod menu;
 mod menu_run;
+pub mod option_dialog;
 pub mod plugin_dialog;
 mod plugin_work;
 pub mod pulse;
@@ -333,6 +334,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     title::bind_title_keys(cx);
     file::bind_file_keys(cx);
     group_dialog::bind_group_dialog_keys(cx);
+    option_dialog::bind_option_dialog_keys(cx);
     plugin_dialog::bind_plugin_dialog_keys(cx);
     inspector_pane::bind_point_keys(cx);
 }
@@ -501,6 +503,8 @@ pub struct WeaveWindow {
     pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
     /// The Configure Group dialog, while it is open (tests read it).
     pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
+    /// The settings of a tick list's entry, while they are open.
+    pub option_dialog: Option<Entity<option_dialog::OptionDialog>>,
     /// The Plugins dialog, while it is open.
     pub plugin_dialog: Option<Entity<plugin_dialog::PluginDialog>>,
     /// How many installed plugins wait for a person's OK: a note says so.
@@ -913,6 +917,7 @@ impl WeaveWindow {
             docks: DockHost::default(),
             extensions: weave_gpui_ext::ExtensionRegistry::new(),
             group_dialog: None,
+            option_dialog: None,
             plugin_dialog: None,
             plugins_waiting: 0,
             relaunch: Relaunch::default(),
@@ -1206,6 +1211,49 @@ impl WeaveWindow {
         };
         self.group_dialog = None;
         report(&mut self.status, r);
+        self.focus_canvas(window, cx);
+        cx.notify();
+    }
+
+    /// Run what the settings dialog of a tick list's entry asks for
+    /// ([`option_dialog`]): open it on an entry, keep what was set, or close.
+    pub fn option_dialog_action(
+        &mut self,
+        action: option_dialog::OptionDialogAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use option_dialog::{OptionDialog, OptionDialogAction as A};
+        let store_of = |w: &Self, t: &option_dialog::OptionTarget| {
+            w.canvas.form(&t.uid).and_then(|f| f.get(&t.store).cloned())
+        };
+        match action {
+            A::Open(target) => {
+                let Some(store) = store_of(self, &target) else { return };
+                ensure_lace(&self.style.theme, cx);
+                let dialog = cx.new(|cx| OptionDialog::new(target, &store.value, window, cx));
+                cx.subscribe_in(&dialog, window, |w, _, a: &A, window, cx| {
+                    w.option_dialog_action(a.clone(), window, cx);
+                })
+                .detach();
+                window.focus(&dialog.focus_handle(cx), cx);
+                self.option_dialog = Some(dialog);
+                cx.notify();
+                return;
+            }
+            A::Apply { target, values } => {
+                // Over what is kept now, not what was when the dialog opened.
+                if let Some(store) = store_of(self, &target) {
+                    let key = weave_view::form::option_key(&target.item.value);
+                    let value = option_dialog::with_settings(&store.value, &key, values);
+                    if value != store.value {
+                        self.edit_field(&target.uid, &store, value, cx);
+                    }
+                }
+            }
+            A::Close => {}
+        }
+        self.option_dialog = None;
         self.focus_canvas(window, cx);
         cx.notify();
     }
@@ -1580,6 +1628,7 @@ impl Render for WeaveWindow {
         let dock = self.docks.sidebars.clone();
         let dialog = DockHost::layouts_dialog(&mut self.inspector, &self.style, cx);
         let group_dialog = self.group_dialog.clone();
+        let option_dialog = self.option_dialog.clone();
         let plugin_dialog = self.plugin_dialog.clone();
         // A dialog shades what is under the title bar: the window can still
         // be moved.
@@ -1595,6 +1644,7 @@ impl Render for WeaveWindow {
             .children(notes)
             .children(dialog)
             .children(group_dialog)
+            .children(option_dialog)
             .children(plugin_dialog);
         let mut root = div()
             .size_full()

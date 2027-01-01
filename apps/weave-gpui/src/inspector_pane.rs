@@ -20,6 +20,7 @@
 use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 
 use super::*;
+use crate::option_dialog::OptionTarget;
 
 mod component_pane;
 mod component_parts;
@@ -106,6 +107,12 @@ pub(crate) struct Emitter(gpui_kit::WeakEntity<WeaveWindow>);
 impl Emitter {
     pub(crate) fn of(cx: &Context<WeaveWindow>) -> Self {
         Emitter(cx.weak_entity())
+    }
+
+    /// Open the settings of a tick list's entry.
+    fn open_option(&self, target: OptionTarget, window: &mut Window, cx: &mut App) {
+        let action = crate::option_dialog::OptionDialogAction::Open(target);
+        let _ = self.0.update(cx, |w, cx| w.option_dialog_action(action, window, cx));
     }
 
     pub(crate) fn emit(&self, command: InspectorCommand, cx: &mut App) {
@@ -585,6 +592,42 @@ fn add_tree_items(m: &mut ItemModel, parent: Option<NodeId>, items: &[TreeItem],
     }
 }
 
+/// The width of a tick list's column of pencils, px at scale 1.
+const PENCIL_COLUMN: f32 = 34.0;
+
+/// The pencil beside each of *items* that has settings, by its row; *open* is
+/// given the entry. `None` when no entry has any.
+fn option_pencils(
+    items: &[TreeItem],
+    open: impl Fn(TreeItem, &mut Window, &mut App) + 'static,
+) -> Option<lace_widgets::views::Delegate> {
+    let mut all = Vec::new();
+    TreeItem::walk(items, &mut all);
+    let rows: Vec<Option<TreeItem>> =
+        all.into_iter().map(|i| (!i.settings.is_empty()).then(|| i.clone())).collect();
+    if rows.iter().all(Option::is_none) {
+        return None;
+    }
+    let open = Rc::new(open);
+    Some(lace_widgets::views::Delegate::custom(move |ctx, _, cx| {
+        let Some(Some(item)) = rows.get(ctx.node) else { return div().into_any_element() };
+        let id = format!("option-edit:{}", weave_view::form::option_key(&item.value));
+        let tip = SharedString::from(format!("Settings for {}", item.label));
+        let (open, item) = (open.clone(), item.clone());
+        let button = ToolButton::new(ElementId::Name(SharedString::from(format!("{id}:button"))), "");
+        let button = match ButtonIcon::new("pencil", weave_view::component::buttons::Tone::Neutral) {
+            Some(icon) => button.icon(icon.draw(cx.theme().foreground)),
+            None => button,
+        };
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(sel(id))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(button.on_click(move |window, cx| open(item.clone(), window, cx)))
+            .into_any_element()
+    }))
+}
+
 /// A table of *value*'s rows, each editable or not.
 fn table_model(value: &J, columns: &[String], editable: bool) -> ItemModel {
     let (columns, rows) = table_parts(value, columns);
@@ -633,6 +676,7 @@ fn new_item_view(
     mode: Mode,
     current: Option<usize>,
     read_only_table: bool,
+    pencils: Option<lace_widgets::views::Delegate>,
     cx: &mut App,
 ) -> (Entity<ItemModel>, Entity<ItemView>) {
     let header = mode == Mode::Table;
@@ -651,6 +695,10 @@ fn new_item_view(
                 };
                 v = v.column(ix, col.delegate(del.clone()));
             }
+        } else if let Some(pencils) = pencils {
+            v = v
+                .column(0, lace_widgets::views::Column::stretch())
+                .column(1, lace_widgets::views::Column::fixed(PENCIL_COLUMN).delegate(pencils));
         } else if let Some(ix) = last {
             v = v.column(ix, lace_widgets::views::Column::stretch());
         }
@@ -1688,8 +1736,21 @@ impl InspectorPanel {
         let spec = ViewSpec { src, live, follow };
         let read_only_table =
             matches!(target.f.widget, Widget::Display { format: DisplayFormat::Table { .. }, .. });
-        let (model, mode, current) = self.build_item_model(spec, &mut values);
-        let (model, view) = new_item_view(model, mode, current, read_only_table, paint.cx);
+        let (mut model, mode, current) = self.build_item_model(spec, &mut values);
+        let pencils = match (&target.f.widget, &target.f.settings_in) {
+            (Widget::Tree { items, .. }, Some(store)) if live => {
+                let (emit, uid, store) = (paint.ctx.emit.clone(), target.uid.to_string(), store.clone());
+                option_pencils(items, move |item, window, cx| {
+                    let target = OptionTarget { uid: uid.clone(), store: store.clone(), item };
+                    emit.open_option(target, window, cx);
+                })
+            }
+            _ => None,
+        };
+        if pencils.is_some() {
+            model.set_headers(["", ""]);
+        }
+        let (model, view) = new_item_view(model, mode, current, read_only_table, pencils, paint.cx);
         let watch = ViewWatch { emit: &paint.ctx.emit, slot: &slot, spec, model: &model, view: &view };
         self.watch_item_view(watch, paint.cx);
         let slot_state = ItemSlot {

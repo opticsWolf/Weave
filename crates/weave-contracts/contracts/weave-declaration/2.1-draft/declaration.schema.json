@@ -102,7 +102,8 @@
         "label": { "type": "string" },
         "value": { "description": "The stable value saved with the node (a choice token)." },
         "doc": { "description": "What the option means.", "type": "string" },
-        "children": { "description": "A tree item's children.", "type": "array", "items": { "$ref": "#/$defs/option" } }
+        "children": { "description": "A tree item's children.", "type": "array", "items": { "$ref": "#/$defs/option" } },
+        "settings": { "description": "A tree item's own settings, edited in a dialog: float, int, bool, choice, text and list controls. Their values are kept in the control the tree names in settings_in.", "type": "array", "items": { "$ref": "#/$defs/control" } }
       }
     },
     "control": {
@@ -149,6 +150,7 @@
         "columns": { "type": "array", "items": { "type": "string" } },
         "editable": { "type": "boolean" },
         "checkable": { "type": "boolean" },
+        "settings_in": { "description": "The x-weave.settings control that keeps what the settings of a tree's options are set to, as {option: {setting: value}}. It gets no row of its own.", "type": "string", "minLength": 1 },
         "columns_of": { "description": "Name of a table (or any) input whose columns populate this text or list control.", "type": "string", "minLength": 1 },
         "on_click": { "type": "string" },
         "effect": { "description": "What pressing an action does (recompute, run, ...).", "type": "string" },

@@ -507,6 +507,28 @@ fn tree_rows_pick_or_tick_and_table_rows_hold_padded_rows() {
 }
 
 #[test]
+fn a_tree_option_has_settings_and_what_keeps_them_has_no_row() {
+    let options = json!([{"label": "Budget", "value": "budget", "doc": "Stops at a number.",
+                          "settings": [{"kind": "int", "name": "max", "default": 25}]},
+                         {"label": "Log", "value": "log"}]);
+    let rows = vec![
+        json!({"kind": "tree", "name": "hooks", "checkable": true, "options": options, "default": ["log"],
+               "settings_in": "hook_settings"}),
+        json!({"kind": "x-weave.settings", "name": "hook_settings", "role": "INTERNAL", "persisted": true,
+               "datatype": "dict", "default": {}}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let Widget::Tree { items, .. } = &form.get("hooks").unwrap().widget else { panic!("a tree") };
+    assert_eq!((items[0].settings.len(), items[1].settings.len()), (1, 0));
+    assert_eq!(items[0].doc, "Stops at a number.");
+    let kept = form.get("hook_settings").unwrap();
+    assert!(kept.is_value() && !kept.has_row(), "saved, but not a row");
+    assert!(form.get("hooks").unwrap().has_row());
+    let value = json!({"budget": {"max": 3}});
+    assert_eq!(form.edit("hook_settings", value.clone()), Some(value), "kept as it is");
+}
+
+#[test]
 fn plot_rows_draw_each_series_against_x_or_its_index() {
     use weave_view::form::plot_series;
     let rows = vec![

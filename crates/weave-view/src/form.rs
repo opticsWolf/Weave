@@ -179,7 +179,16 @@ pub enum DisplayFormat {
 pub struct TreeItem {
     pub label: String,
     pub value: J,
+    /// What it means.
+    pub doc: String,
     pub children: Vec<TreeItem>,
+    /// Its own settings, as control rows.
+    pub settings: Vec<J>,
+}
+
+/// The name option *value* has in the control that keeps its settings.
+pub fn option_key(value: &J) -> String {
+    value.as_str().map_or_else(|| py_str(value), str::to_string)
 }
 
 impl TreeItem {
@@ -192,7 +201,8 @@ impl TreeItem {
         let value = row.get("value").cloned().unwrap_or_else(|| J::String(label.clone()));
         let children =
             row.get("children").and_then(J::as_array).map(|c| c.iter().map(TreeItem::parse).collect());
-        TreeItem { label, value, children: children.unwrap_or_default() }
+        let settings = row.get("settings").and_then(J::as_array).cloned().unwrap_or_default();
+        TreeItem { label, value, doc: st(row, "doc"), children: children.unwrap_or_default(), settings }
     }
 
     /// As a schema row (a leaf has no `children`).
@@ -200,6 +210,9 @@ impl TreeItem {
         let mut o = json!({"label": self.label, "value": self.value});
         if !self.children.is_empty() {
             o["children"] = J::Array(self.children.iter().map(TreeItem::to_json).collect());
+        }
+        if !self.settings.is_empty() {
+            o["settings"] = J::Array(self.settings.clone());
         }
         o
     }
@@ -345,6 +358,8 @@ pub struct Field {
     pub column_choices: Option<Arc<Vec<ColumnChoice>>>,
     /// Precomputed set of column names for O(1) missing-column checks.
     pub column_name_set: Option<Arc<HashSet<String>>>,
+    /// The control that keeps the settings of this tree's options.
+    pub settings_in: Option<String>,
     /// Full control-schema row for `x-<vendor>.<kind>` extension controls.
     pub schema: Option<J>,
     /// How an extension control is drawn from the node's other controls,
@@ -932,6 +947,7 @@ pub fn field(row: &J) -> Field {
         columns_of: row.get("columns_of").and_then(J::as_str).filter(|s| !s.is_empty()).map(str::to_string),
         column_choices: None,
         column_name_set: None,
+        settings_in: row.get("settings_in").and_then(J::as_str).filter(|s| !s.is_empty()).map(str::to_string),
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
@@ -951,6 +967,11 @@ pub struct Form {
 impl Form {
     pub fn from_rows(rows: &[J]) -> Form {
         let mut form = Form { fields: rows.iter().map(field).collect() };
+        // What keeps the settings of a tree's options is edited there.
+        let kept: Vec<String> = form.fields.iter().filter_map(|f| f.settings_in.clone()).collect();
+        for f in &mut form.fields {
+            f.owned |= f.name.as_ref().is_some_and(|n| kept.contains(n));
+        }
         form.add_status_line();
         form.apply_visibility();
         form

@@ -93,6 +93,12 @@ pub const VALUE_KINDS: [&str; 12] = [
     "permission_tree",
 ];
 
+/// The kinds a setting of a `tree` option can have.
+pub const SETTING_KINDS: [&str; 6] = ["float", "int", "bool", "choice", "text", "list"];
+
+/// The control kind that keeps option settings (`ControlDecl::settings_in`).
+pub const SETTINGS_KIND: &str = "x-weave.settings";
+
 /// The access modes of a `permission_tree` rule (`{"path", "mode"}`), from
 /// least to most access.
 pub const ACCESS_MODES: [&str; 3] = ["blocked", "read", "read_write"];
@@ -452,6 +458,11 @@ pub struct ControlDecl {
     /// rather than picked (its value: the one picked).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkable: Option<bool>,
+    /// The control that keeps what the `settings` of a `tree`'s options are
+    /// set to, as `{"<option>": {"<setting>": value}}`. It gets no row of its
+    /// own. Needed when an option has settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_in: Option<String>,
     /// Name of a table (or `any`) input whose columns populate a `text` or
     /// `list` control. Values stay a string or a list of strings.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -516,6 +527,10 @@ pub struct OptionDecl {
     /// A `tree` item's children.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<OptionDecl>,
+    /// A `tree` item's own settings, edited in a dialog: control rows of the
+    /// kinds in [`SETTING_KINDS`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<ControlDecl>,
 }
 
 /// Show a control only while `control` holds one of `values`.

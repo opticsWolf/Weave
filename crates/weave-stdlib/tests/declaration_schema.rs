@@ -99,6 +99,11 @@ fn full() -> Declaration {
                 value: json!("a"),
                 doc: Some("the a option".into()),
                 children: vec![OptionDecl { label: "b".into(), value: json!("b"), ..Default::default() }],
+                settings: vec![ControlDecl {
+                    kind: "int".into(),
+                    name: Some("n".into()),
+                    ..Default::default()
+                }],
             }]),
             placeholder: Some("p".into()),
             multiline: Some(true),
@@ -114,6 +119,7 @@ fn full() -> Declaration {
             columns_of: Some("t".into()),
             editable: Some(true),
             checkable: Some(true),
+            settings_in: Some("s".into()),
             on_click: Some("go".into()),
             effect: Some("recompute".into()),
             enabled: Some(true),
