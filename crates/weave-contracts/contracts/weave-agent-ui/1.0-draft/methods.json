@@ -521,7 +521,11 @@
       },
       "example": {
         "params": {
-          "uid": "n-agent"
+          "uid": "n-agent",
+          "kind": "silk.acp_agent",
+          "settings": {
+            "agent": "opencode"
+          }
         },
         "result": {
           "options": [
@@ -1950,6 +1954,18 @@
       "properties": {
         "uid": {
           "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            }
+          },
+          "required": []
         }
       },
       "required": [

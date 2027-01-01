@@ -28,6 +28,7 @@
 //! optional fields, methods, surfaces and enum values a reader may meet as
 //! unknown.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -1069,9 +1070,16 @@ pub struct RunActionParams {
 // -------------------------------------------------------------- sessions
 
 /// `agent.options` parameters.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentOptionsParams {
     pub uid: String,
+    /// The node's kind, for a node that has not run yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The node's choices by control name, for a node that has not run yet.
+    /// A plugin never starts a program one of these names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, String>,
 }
 
 /// `agent.options` result.

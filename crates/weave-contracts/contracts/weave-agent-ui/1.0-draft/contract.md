@@ -64,7 +64,7 @@ its call (`rpc_cancel`).
 | `run.action` | no | `{uid, action}` | `{}` |
 | `grant.list` | yes | `{uid?}` | `{grants}` |
 | `grant.set` | no | `{id, enabled, uid?}` | `{}` |
-| `agent.options` | yes | `{uid}` | `{options}` |
+| `agent.options` | yes | `{uid, kind?, settings?}` | `{options}` |
 | `session.tree` | yes | `{uid}` | `{current, branches}` |
 | `session.edit` | no | `{uid, edit}` | `{tree, draft?}` |
 
@@ -204,8 +204,12 @@ reads it. A row leaves out what the agent has not said.
 `{id, label, value, choices}` with choices `{value, label, note?}`; `id` is
 `model` or `effort` where the agent has them. The row carries what is known
 without asking; `agent.options` asks the agent, which may have to start
-first. `set_option` holds from the next turn on, and an empty value goes
-back to the node's own settings.
+first. For a node that has not run yet, `kind` and `settings` (its choices
+by control name) say which agent to ask. The plugin starts only programs it
+knows itself, never one that `settings` names: that is `REFUSED` until the
+node has run. `set_option` holds from the next turn on, and an empty value
+goes back to the node's own settings. For a node that has not run yet, it is
+kept for the first run.
 
 `grant.list` returns access and whitelist rows:
 `{id, kind, subject, scope, group?, uid?, granted_by?, expires?, floor?, enabled}`,
@@ -220,8 +224,10 @@ them, oldest first: `{id, label, parent?, shared?, at?}`, and names the
 `current` one, which the next prompt continues and `history.page` reads
 when `session` is absent. `shared` is the last entry a branch has in common
 with the current one, so a view knows where its line leaves. Entries that
-branches have in common have the same ids in all of them, and an entry keeps
-its id: live, in `history.page`, and after the plugin started again.
+branches have in common have the same ids in all of them, and an entry of
+`history.page` keeps its id, also after the plugin started again. A live
+entry may have another id: once the run finished, a view reads the newest
+page again and takes the ids and times from there.
 
 `session.edit` takes `{uid, edit}`, `edit` tagged by `op`:
 
