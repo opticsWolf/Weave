@@ -545,6 +545,16 @@ def baseline_of(found: Dict[str, List[Tuple[str, str, str]]], sccs: List[List[st
     }
 
 
+def with_remarks(current: dict, path: Path) -> dict:
+    """*current* with the `review_later` remarks of the file at *path* whose class is still listed."""
+    try:
+        remarks = json.loads(path.read_text(encoding="utf-8")).get("review_later", {})
+    except (OSError, ValueError):
+        remarks = {}
+    kept = {name: why for name, why in remarks.items() if name in current["god_classes"]}
+    return {"review_later": kept, **current} if kept else current
+
+
 def baseline_problems(current: dict, baseline: dict) -> List[str]:
     """What breaks the ratchet: anything new, and anything fixed but still listed.
 
@@ -609,6 +619,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return report_drift(drift)
     current = baseline_of(found, sccs)
     if args.write_baseline:
+        current = with_remarks(current, args.write_baseline)
         args.write_baseline.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
         print(f"\nbaseline written: {args.write_baseline}")
         return 0

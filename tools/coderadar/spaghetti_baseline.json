@@ -1,8 +1,14 @@
 {
+  "review_later": {
+    "crates/weave-agent-ui/src/views.rs::ComposerPanel": "On the list since 2027-01-01. To be looked at again in a future version: decide whether it stays or gets split.",
+    "crates/weave-agent-ui/src/views.rs::TranscriptPanel": "On the list since 2027-01-01. To be looked at again in a future version: decide whether it stays or gets split."
+  },
   "god_classes": [
     "apps/weave-gpui/src/dock.rs::DockHost",
     "apps/weave-gpui/src/inspector_pane.rs::InspectorPanel",
     "apps/weave-gpui/src/lib.rs::WeaveWindow",
+    "crates/weave-agent-ui/src/views.rs::ComposerPanel",
+    "crates/weave-agent-ui/src/views.rs::TranscriptPanel",
     "crates/weave-array/src/array.rs::Array",
     "crates/weave-control/src/server.rs::Server",
     "crates/weave-core/src/bindings.rs::Bindings",
