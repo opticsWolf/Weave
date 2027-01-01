@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use lace_widgets::agent::{self as lace, Decision, Submission};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    self, Attachment, Content, DecisionListParams, DecisionPreview, DecisionRequest, DecisionResolve,
-    DecisionsEvent, EntryBody, GrantListParams, GrantRow, GrantSet, PromptCancel, PromptSubmit, RunAction,
-    RunActionParams, RunListParams, RunOutcome, RunRow, RunState, SubmitMode, Submitted, TranscriptDelta,
-    Verdict,
+    self, AgentOption, Attachment, Content, ContextUse, DecisionListParams, DecisionPreview, DecisionRequest,
+    DecisionResolve, DecisionsEvent, EntryBody, GrantListParams, GrantRow, GrantSet, PromptCancel,
+    PromptSubmit, RunAction, RunActionParams, RunListParams, RunOutcome, RunRow, RunState, SubmitMode,
+    Submitted, TranscriptDelta, Verdict,
 };
 
 use crate::client::{AgentUi, AgentUiClient, ClientError};
@@ -52,6 +52,23 @@ pub fn prompt_for(uid: &str, submission: &Submission) -> PromptSubmit {
             })
             .collect(),
     }
+}
+
+/// A message as a Markdown quote for the composer: ten lines at most, then
+/// an ellipsis and an empty line before whatever was already written.
+pub fn reply_quote(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut out = String::new();
+    for line in lines.by_ref().take(10) {
+        out.push_str("> ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    if lines.next().is_some() {
+        out.push_str("> …\n");
+    }
+    out.push('\n');
+    out
 }
 
 /// Submit *submission* for *uid*.
@@ -224,6 +241,103 @@ pub fn outcome_label(outcome: Option<&RunOutcome>) -> String {
     }
 }
 
+fn tenths(value: u128, suffix: &str) -> String {
+    if value % 10 == 0 {
+        format!("{}{suffix}", value / 10)
+    } else {
+        format!("{}.{}{suffix}", value / 10, value % 10)
+    }
+}
+
+/// A token count in the short form the panels share. Rounding can carry into
+/// the next unit: 999,600 tokens are `1M`, not `1000k`.
+pub fn format_tokens(tokens: u64) -> String {
+    let n = tokens as u128;
+    if n < 1_000 {
+        return n.to_string();
+    }
+    if n < 1_000_000 {
+        let thousands = (n + 500) / 1_000;
+        return if thousands < 1_000 { format!("{thousands}k") } else { "1M".into() };
+    }
+    if n < 1_000_000_000 {
+        let value = (n + 50_000) / 100_000;
+        return if value < 10_000 { tenths(value, "M") } else { "1G".into() };
+    }
+    if n < 1_000_000_000_000 {
+        let value = (n + 50_000_000) / 100_000_000;
+        return if value < 10_000 { tenths(value, "G") } else { "1T".into() };
+    }
+    tenths((n + 50_000_000_000) / 100_000_000_000, "T")
+}
+
+/// The used share of a model's context, when its size is known and nonzero.
+pub fn context_ratio(context: &ContextUse) -> Option<f64> {
+    context.size.filter(|size| *size > 0).map(|size| context.used as f64 / size as f64)
+}
+
+/// The context text used by the Prompt, the run queue and the agent body.
+pub fn context_text(context: &ContextUse) -> String {
+    let used = format_tokens(context.used);
+    let Some(size) = context.size.filter(|size| *size > 0) else {
+        return used;
+    };
+    let ratio = context.used as f64 / size as f64;
+    let rounded = (ratio * 100.0).round() as u64;
+    let percent = if ratio > 0.0 && rounded == 0 { "<1 %".to_string() } else { format!("{rounded} %") };
+    format!("{used} / {} · {percent}", format_tokens(size))
+}
+
+/// Row options with the answer to `agent.options` filling only what the row
+/// leaves empty. Row order and explicit nonempty values win.
+pub fn merged_options(row: Option<&RunRow>, asked: Option<&[AgentOption]>) -> Vec<AgentOption> {
+    let mut options = row.map(|row| row.options.clone()).unwrap_or_default();
+    for option in asked.unwrap_or_default() {
+        match options.iter_mut().find(|current| current.id == option.id) {
+            Some(current) => {
+                if current.label.is_empty() {
+                    current.label = option.label.clone();
+                }
+                if current.value.is_empty() {
+                    current.value = option.value.clone();
+                }
+                if current.choices.is_empty() {
+                    current.choices = option.choices.clone();
+                }
+            }
+            None => options.push(option.clone()),
+        }
+    }
+    options
+}
+
+fn option_value<'a>(row: &'a RunRow, id: &str) -> Option<&'a str> {
+    row.options
+        .iter()
+        .find(|option| option.id == id)
+        .map(|option| option.value.as_str())
+        .filter(|value| !value.is_empty())
+}
+
+/// The model, effort and context line an agent body shows, with unknown parts
+/// left out.
+pub fn run_summary(row: Option<&RunRow>) -> String {
+    let Some(row) = row else { return String::new() };
+    let mut parts = Vec::new();
+    if let Some(model) =
+        row.model.as_deref().filter(|model| !model.is_empty()).or_else(|| option_value(row, "model"))
+    {
+        parts.push(model.to_string());
+    }
+    if let Some(effort) = option_value(row, "effort") {
+        parts.push(effort.to_string());
+    }
+    if let Some(context) = &row.context {
+        parts.push(context_text(context));
+    }
+    parts.join(" · ")
+}
+
 impl RunQueueState {
     pub fn refresh<C: AgentUiClient>(&mut self, api: &AgentUi<C>) -> Result<(), ClientError> {
         self.runs = api.run_list(&RunListParams::default())?.runs;
@@ -280,6 +394,8 @@ impl RunQueueState {
 pub struct AgentBodyState {
     /// Running, from the node's state (or a live progress value).
     pub running: bool,
+    /// The shared run row's model, effort and context summary.
+    pub detail: String,
     pub progress: Option<i32>,
     /// The node's state word (`ok`, `error`, `computing`, …).
     pub state: String,
@@ -424,6 +540,7 @@ impl AgentBodyState {
         let running = is_running(state);
         AgentBodyState {
             running,
+            detail: String::new(),
             progress,
             state: state.to_string(),
             latest: tail(&plain(&latest), LATEST_TAIL).to_string(),

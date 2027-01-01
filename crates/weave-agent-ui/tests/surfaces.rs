@@ -738,3 +738,190 @@ fn a_conversation_forks_rewinds_and_switches() {
     let left = edit(SessionOp::Remove { session: forked.tree.current }).unwrap();
     assert_eq!(left.tree.branches.len(), 1);
 }
+
+#[test]
+fn context_options_summaries_and_reply_quotes_are_plain_testable_data() {
+    use weave_agent_ui::fake::option;
+    use weave_contracts::agent_ui::{AgentOption, ContextUse, RunRow};
+
+    for (tokens, want) in
+        [(950, "950"), (30_802, "31k"), (1_000_000, "1M"), (1_250_000, "1.3M"), (999_600, "1M")]
+    {
+        assert_eq!(state::format_tokens(tokens), want, "{tokens}");
+    }
+    let context = ContextUse { used: 30_802, size: Some(1_000_000) };
+    assert_eq!(state::context_text(&context), "31k / 1M · 3 %");
+    assert_eq!(state::context_text(&ContextUse { used: 30_802, size: None }), "31k");
+    assert_eq!(state::context_ratio(&ContextUse { used: 1, size: None }), None);
+    assert_eq!(state::context_text(&ContextUse { used: 1, size: Some(1_000_000) }), "1 / 1M · <1 %");
+    assert_eq!(state::context_text(&ContextUse { used: 0, size: Some(1_000_000) }), "0 / 1M · 0 %");
+
+    let mut row = RunRow {
+        options: vec![AgentOption {
+            id: "model".into(),
+            label: String::new(),
+            value: String::new(),
+            choices: Vec::new(),
+        }],
+        ..RunRow::default()
+    };
+    let asked = vec![option("model", "Model", &["Large", "Small"]), option("effort", "Effort", &["High"])];
+    row.options = state::merged_options(Some(&row), Some(&asked));
+    assert_eq!(row.options[0].label, "Model");
+    assert_eq!(row.options[0].value, "large");
+    assert_eq!(row.options[0].choices.len(), 2);
+    assert_eq!(row.options[1].id, "effort");
+    row.model = Some("Large".into());
+    row.context = Some(context);
+    assert_eq!(state::run_summary(Some(&row)), "Large · high · 31k / 1M · 3 %");
+    assert_eq!(state::run_summary(None), "");
+
+    let lines: Vec<String> = (1..=12).map(|line| line.to_string()).collect();
+    assert_eq!(
+        state::reply_quote(&lines.join("\n")),
+        "> 1\n> 2\n> 3\n> 4\n> 5\n> 6\n> 7\n> 8\n> 9\n> 10\n> …\n\n"
+    );
+    assert_eq!(state::reply_quote("one\ntwo"), "> one\n> two\n\n");
+}
+
+fn wire_message(id: &str, at: Option<&str>, text: &str) -> agent_ui::Entry {
+    agent_ui::Entry {
+        id: id.into(),
+        role: Role::Assistant,
+        at: at.map(str::to_string),
+        body: EntryBody::Message { content: Content::inline(text), citations: Vec::new() },
+        pictures: Vec::new(),
+    }
+}
+
+#[test]
+fn finished_pages_restore_ids_and_times_without_reapplying_frames() {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let user = agent_ui::Entry {
+        role: Role::User,
+        ..wire_message("final-u", Some("1970-01-01T00:01:40Z"), "Question")
+    };
+    let call = agent_ui::Entry {
+        id: "final-call".into(),
+        role: Role::Assistant,
+        at: Some("1970-01-01T00:01:41Z".into()),
+        body: EntryBody::ToolCall { call: "c1".into(), tool: "fs.read".into(), args: Content::inline("{}") },
+        pictures: Vec::new(),
+    };
+    let result = agent_ui::Entry {
+        id: "final-result".into(),
+        role: Role::Tool,
+        at: Some("1970-01-01T00:01:42Z".into()),
+        body: EntryBody::ToolResult {
+            call: "c1".into(),
+            tool: "fs.read".into(),
+            is_error: false,
+            content: Content::inline("result\n"),
+        },
+        pictures: Vec::new(),
+    };
+    let answer = wire_message("final-a", Some("1970-01-01T00:01:43Z"), "Answer");
+    for entry in [user, call, result, answer] {
+        plugin.add_stored("n", entry);
+    }
+    let api = AgentUi::new(plugin.clone(), NS);
+    let page = api
+        .history_page(&agent_ui::HistoryPageParams {
+            uid: "n".into(),
+            session: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+
+    let live_user = agent_ui::Entry { role: Role::User, ..wire_message("live-u", None, "Question  ") };
+    let live_call = agent_ui::Entry {
+        id: "live-call".into(),
+        role: Role::Assistant,
+        at: None,
+        body: EntryBody::ToolCall { call: "c1".into(), tool: "fs.read".into(), args: Content::inline("{}") },
+        pictures: Vec::new(),
+    };
+    let live_result = agent_ui::Entry {
+        id: "live-result".into(),
+        role: Role::Tool,
+        at: None,
+        body: EntryBody::ToolResult {
+            call: "c1".into(),
+            tool: "fs.read".into(),
+            is_error: false,
+            content: Content::inline("result"),
+        },
+        pictures: Vec::new(),
+    };
+    let mut frames = vec![
+        FakeAgentPlugin::entry_frame(live_user),
+        FakeAgentPlugin::entry_frame(live_call),
+        FakeAgentPlugin::entry_frame(live_result),
+    ];
+    frames.extend(FakeAgentPlugin::text_frames("Answer", 3));
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n");
+    binding.apply_streams(&frames, &mut model);
+    binding.finish_run(&mut model);
+    assert_eq!(model.len(), 3, "the result folds under its call");
+    let call_row = model.get(1).unwrap().id;
+    model.set_folded(call_row, false).unwrap();
+
+    assert!(binding.reconcile_finished(&page, &mut model), "all ends match");
+    assert_eq!(model.len(), 3);
+    assert!(
+        !match &model.get(1).unwrap().kind {
+            EntryKind::ToolCall { folded, .. } => *folded,
+            _ => true,
+        },
+        "reconciliation does not refold the row"
+    );
+    let times: Vec<Option<i64>> = model.iter().map(|entry| entry.at).collect();
+    assert_eq!(times, [Some(100), Some(101), Some(103)]);
+    assert_eq!(binding.wire_for_message(model.get(0).unwrap().id), Some("final-u"));
+    assert_eq!(binding.wire_for_message(model.get(2).unwrap().id), Some("final-a"));
+    assert_eq!(binding.entry_for("final-result"), Some(call_row));
+
+    // Clearing for an edit keeps the stream position: old frames do not come
+    // back onto the reloaded page, and the next run still arrives.
+    binding.clear_history();
+    model.clear();
+    binding.apply_page(&page, &mut model);
+    binding.apply_stream_window(0, 0, &frames, &mut model);
+    assert_eq!(model.len(), 3, "no frame is applied twice");
+    let next = FakeAgentPlugin::text_frames("Next", 2);
+    binding.apply_stream_window(1, 0, &next, &mut model);
+    assert_eq!(model.len(), 4);
+    assert_eq!(message_text(&model, 3), "Next");
+}
+
+#[test]
+fn a_finished_page_that_does_not_match_asks_for_a_reload() {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    plugin.add_stored("n", wire_message("final-1", None, "one"));
+    plugin.add_stored("n", wire_message("final-2", None, "two"));
+    let api = AgentUi::new(plugin.clone(), NS);
+    let page = api
+        .history_page(&agent_ui::HistoryPageParams {
+            uid: "n".into(),
+            session: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n");
+    binding.apply_delta(
+        &TranscriptDelta::Event(agent_ui::TranscriptEvent::Entry {
+            entry: wire_message("live-2", None, "two"),
+        }),
+        &mut model,
+    );
+    assert!(!binding.reconcile_finished(&page, &mut model), "one entry never arrived live");
+    assert_eq!(
+        binding.wire_for_message(model.get(0).unwrap().id),
+        Some("live-2"),
+        "no partial match is applied"
+    );
+}

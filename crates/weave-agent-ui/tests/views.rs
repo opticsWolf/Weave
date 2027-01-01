@@ -10,13 +10,13 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui_kit::gpui::ListOffset;
+use gpui_kit::gpui::{Focusable, ListOffset};
 use gpui_kit::{
     AnyElement, App, Render, TestAppContext, VisualTestContext, Window, WindowHandle, prelude::*,
 };
-use lace_widgets::agent::{EntryKind, TranscriptView};
+use lace_widgets::agent::{EntryKind, MessageAction, TranscriptView};
 use serde_json::{Value as J, json};
-use weave_agent_ui::fake::{FakeAgentPlugin, plugins_list};
+use weave_agent_ui::fake::{FakeAgentPlugin, option, plugins_list};
 use weave_agent_ui::surfaces::dock_id;
 use weave_agent_ui::views::{
     self, AgentBodyRenderer, AgentUiDock, TranscriptPanel, cached_views_for, clear_cached_views, live_for,
@@ -24,7 +24,8 @@ use weave_agent_ui::views::{
 };
 use weave_agent_ui::{AgentUiClient, ClientError};
 use weave_contracts::agent_ui::{
-    self, Content, EntryBody, MAX_BLOB_CHUNK, Method, PREVIEW_BYTES, Role, Surface,
+    self, Abilities, Content, EntryBody, MAX_BLOB_CHUNK, Method, PREVIEW_BYTES, Role, RunRow, RunState,
+    Surface,
 };
 use weave_gpui_ext::{
     BodyCtx, BodyPlace, BodyRenderer, DockCtx, DockExtension, ExtensionHost, ExtensionRegistry,
@@ -244,6 +245,12 @@ fn every_surface_draws_and_binds_over_its_namespace(cx: &mut TestAppContext) {
         assert!(!plugin.calls_to(method).is_empty(), "{method:?} was called on bind");
     }
     let window = vcx.window_handle().window_id();
+    assert_eq!(
+        plugin.calls_to(Method::RunList).len(),
+        1,
+        "all surfaces share one read; generation {}",
+        live_for(window, NS).generation
+    );
     let live = live_for(window, NS);
     assert_eq!(live.focus.as_deref(), Some("n-agent"));
 
@@ -472,8 +479,9 @@ fn the_agent_body_draws_from_its_node_and_feeds_the_live_buffer(cx: &mut TestApp
     redraw(&mut vcx);
     let bounds = vcx.debug_bounds("agent-ui.body").expect("the body draws");
     assert!(bounds.size.width > gpui_kit::px(0.0));
-    // The body itself makes no call: it draws from the node.
-    assert!(plugin.calls().is_empty());
+    // The body shares the window's run-list read for its model/context line.
+    assert_eq!(plugin.calls_to(Method::RunList).len(), 1);
+    assert_eq!(plugin.calls().len(), 1);
     let window = vcx.window_handle().window_id();
     assert_eq!(live_for(window, NS).nodes["n-review"].state, "ok");
     assert_eq!(live_for(window, NS).name_of("n-review"), "Coder", "docks call it by its title");
@@ -683,8 +691,15 @@ fn mount_docks(
     plugin: &Rc<FakeAgentPlugin>,
     shown: Rc<RefCell<(GraphModel, BTreeSet<String>)>>,
 ) -> VisualTestContext {
+    mount_docks_with_host(cx, shown, host(plugin))
+}
+
+fn mount_docks_with_host(
+    cx: &mut TestAppContext,
+    shown: Rc<RefCell<(GraphModel, BTreeSet<String>)>>,
+    host: Rc<dyn ExtensionHost>,
+) -> VisualTestContext {
     let registry = registry();
-    let host: Rc<dyn ExtensionHost> = host(plugin);
     mount(cx, move |window, cx| {
         let (graph, selected) = &*shown.borrow();
         registry.notify_graph_shown(window.window_handle().window_id(), graph, selected);
@@ -880,4 +895,339 @@ fn attached_files_go_with_the_prompt(cx: &mut TestAppContext) {
     assert_eq!(plugin.calls_to(Method::BlobPut).len(), 3);
     assert!(vcx.update(|_, cx| prompt.read(cx).model().attachments().is_empty()));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[gpui_kit::test]
+fn prompt_options_context_and_body_use_the_shared_run_row(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let shared = Rc::new(RefCell::new(node("n-agent", "computing")));
+    let mut vcx = mount_all(cx, &plugin, shared);
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options().len()), 2);
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).row().and_then(|row| row.context).unwrap().used), 30_802);
+    assert!(vcx.debug_bounds("agent-ui.context").is_some());
+    assert!(vcx.debug_bounds("agent-ui.body.detail").is_some());
+
+    vcx.update(|_, cx| composer.update(cx, |panel, cx| panel.set_option("model", "small", cx)));
+    vcx.run_until_parked();
+    redraw(&mut vcx);
+    let actions = plugin.actions();
+    assert!(actions.iter().any(|action| matches!(
+        &action.action,
+        agent_ui::RunAction::SetOption { option, value } if option == "model" && value == "small"
+    )));
+    let value = vcx.update(|_, cx| composer.read(cx).row().unwrap().options[0].value.clone());
+    assert_eq!(value, "small", "the shared refresh shows the new value");
+
+    vcx.update(|_, cx| composer.update(cx, |panel, cx| panel.set_option("missing", "x", cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| composer.read(cx).status().unwrap_or_default().contains("no option")));
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).row().unwrap().options[0].value.clone()), "small");
+}
+
+#[gpui_kit::test]
+fn an_agent_that_has_not_run_is_asked_once_for_each_settings(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    plugin.set_agent_options("n-1", vec![option("model", "Model", &["Large"])]);
+    let shown = Rc::new(RefCell::new((
+        team(["idle", "idle"], [vec![], vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks(cx, &plugin, shown.clone());
+    redraw(&mut vcx);
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options().len()), 1);
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "large");
+    let calls = plugin.calls_to(Method::AgentOptions);
+    assert_eq!(calls.len(), 1, "an unchanged graph does not ask again");
+    assert_eq!(calls[0].params["uid"], "n-1");
+    assert_eq!(calls[0].params["kind"], "agent");
+
+    shown.borrow_mut().0.nodes.get_mut("n-1").unwrap().params = vec![weave_view::graph::ParamView {
+        name: "model".into(),
+        role: "input".into(),
+        value: json!("node"),
+        enabled: true,
+        backs_input: false,
+        recent: None,
+    }];
+    vcx.update(|window, _| window.refresh());
+    redraw(&mut vcx);
+    redraw(&mut vcx);
+    let calls = plugin.calls_to(Method::AgentOptions);
+    assert_eq!(calls.len(), 2, "new settings are a new question");
+    assert_eq!(calls[1].params["settings"]["model"], "node");
+}
+
+#[gpui_kit::test]
+fn node_settings_survives_an_older_options_answer(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    plugin.set_agent_options("n-1", vec![option("model", "Model", &["Large"])]);
+    let shown = Rc::new(RefCell::new((
+        team(["idle", "idle"], [vec![], vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks(cx, &plugin, shown);
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "large");
+
+    vcx.update(|_, cx| composer.update(cx, |panel, cx| panel.set_option("model", "", cx)));
+    vcx.run_until_parked();
+    redraw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "");
+    assert_eq!(plugin.calls_to(Method::AgentOptions).len(), 1, "the old answer is not asked again");
+}
+
+#[gpui_kit::test]
+fn a_late_options_answer_never_lands_in_another_agents_prompt(cx: &mut TestAppContext) {
+    use std::sync::{Arc, Mutex};
+
+    struct LateHost {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ExtensionHost for LateHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+        fn call_control(&self, _method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            Ok(json!({}))
+        }
+        fn plugin_rpc(&self, _prefix: &str) -> Option<weave_view::AsyncRpc> {
+            let calls = self.calls.clone();
+            Some(Arc::new(move |method, params, _flag| {
+                if method.ends_with("run.list") {
+                    return Ok(json!({"runs": []}));
+                }
+                if method.ends_with("history.page") {
+                    return Err(ViewError::new(agent_ui::codes::NOT_FOUND, "no history"));
+                }
+                if method.ends_with("session.tree") {
+                    return Ok(json!({"current": "conv", "branches": []}));
+                }
+                if method.ends_with("agent.options") {
+                    let uid = params["uid"].as_str().unwrap_or_default().to_string();
+                    calls.lock().unwrap().push(uid.clone());
+                    if uid == "n-2" {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    let value = if uid == "n-1" { "first" } else { "second" };
+                    return Ok(json!({"options": [{
+                        "id": "model",
+                        "label": "Model",
+                        "value": value,
+                        "choices": [{"value": value, "label": value}],
+                    }]}));
+                }
+                Ok(json!({}))
+            }))
+        }
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let host: Rc<dyn ExtensionHost> = Rc::new(LateHost { calls: calls.clone() });
+    let shown = Rc::new(RefCell::new((
+        team(["idle", "idle"], [vec![], vec![]]),
+        BTreeSet::from(["n-1".to_string()]),
+    )));
+    let mut vcx = mount_docks_with_host(cx, shown.clone(), host);
+    let window = vcx.window_handle().window_id();
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "first");
+
+    // Start the slow second question with one draw, then go back before it
+    // answers. run_until_parked lets that late answer arrive under n-1.
+    shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
+    vcx.update(|window, _| window.refresh());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    shown.borrow_mut().1 = BTreeSet::from(["n-1".to_string()]);
+    vcx.update(|window, _| window.refresh());
+    redraw(&mut vcx);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    vcx.executor().advance_clock(std::time::Duration::from_millis(20));
+    redraw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "first");
+
+    shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
+    vcx.update(|window, _| window.refresh());
+    redraw(&mut vcx);
+    let state = vcx.update(|_, cx| {
+        (
+            composer.read(cx).uid().map(str::to_string),
+            composer.read(cx).options().first().map(|option| option.value.clone()),
+            composer.read(cx).options_loading(),
+        )
+    });
+    let log = calls.lock().unwrap().clone();
+    assert_eq!(state.1.as_deref(), Some("second"), "state: {state:?}; calls: {log:?}");
+    assert_eq!(log.iter().filter(|uid| *uid == "n-2").count(), 1, "the answer is reused, not asked again");
+}
+
+fn conversation_row(state: RunState) -> RunRow {
+    RunRow {
+        uid: "n-agent".into(),
+        label: "Coder".into(),
+        state,
+        options: vec![option("model", "Model", &["Large"])],
+        abilities: Abilities { fork: true, rewind: true, as_text: false },
+        ..RunRow::default()
+    }
+}
+
+fn conversation_plugin(state: RunState) -> Rc<FakeAgentPlugin> {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    for (role, text) in
+        [(Role::User, "one"), (Role::Assistant, "first"), (Role::User, "two"), (Role::Assistant, "second")]
+    {
+        plugin.add_message("n-agent", role, text);
+    }
+    plugin.set_runs(vec![conversation_row(state)]);
+    plugin
+}
+
+#[gpui_kit::test]
+fn message_actions_fork_switch_rewind_reply_and_refuse_while_running(cx: &mut TestAppContext) {
+    let plugin = conversation_plugin(RunState::Idle);
+    let shared = Rc::new(RefCell::new(node("n-agent", "ok")));
+    let mut vcx = mount_all(cx, &plugin, shared.clone());
+    redraw(&mut vcx);
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            redraw(vcx);
+        }
+    };
+    let window = vcx.window_handle().window_id();
+    let panel = views::transcript_panel(window, &dock_id(NS, "transcript")).unwrap();
+    let view = vcx.update(|_, cx| panel.read(cx).view().clone());
+    let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
+    let prompt = vcx.update(|_, cx| composer.read(cx).composer().clone());
+    let actions = vcx.update(|_, cx| panel.read(cx).message_actions());
+    assert!(actions.copy && actions.reply && actions.fork && actions.rewind);
+    let wire_at = |vcx: &mut VisualTestContext, ix: usize| {
+        let entry = vcx.update(|_, cx| view.read(cx).model().get(ix).unwrap().id);
+        vcx.update(|_, cx| panel.read(cx).binding().unwrap().wire_for_message(entry).unwrap().to_string())
+    };
+
+    let forked = wire_at(&mut vcx, 2);
+    let entry = vcx.update(|_, cx| view.read(cx).model().get(2).unwrap().id);
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.message_action(entry, MessageAction::Fork, cx)));
+    settle(&mut vcx);
+    assert!(matches!(
+        &plugin.edits().last().unwrap().edit,
+        agent_ui::SessionOp::Fork { entry } if *entry == forked
+    ));
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 2, "the new branch is shown");
+    assert_eq!(vcx.update(|_, cx| view.read(cx).branches().len()), 2);
+    assert_eq!(vcx.update(|_, cx| prompt.read(cx).text(cx)), "two", "the cut user text fills Prompt");
+
+    let switch = vcx
+        .update(|_, cx| view.read(cx).branches().iter().find(|branch| !branch.current).unwrap().id.clone());
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.branch_clicked(switch.clone(), cx)));
+    settle(&mut vcx);
+    assert!(matches!(
+        &plugin.edits().last().unwrap().edit,
+        agent_ui::SessionOp::Switch { session } if *session == switch
+    ));
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 4, "the first branch is back");
+
+    let entry = vcx.update(|_, cx| view.read(cx).model().get(1).unwrap().id);
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.message_action(entry, MessageAction::Rewind, cx)));
+    settle(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 2);
+    assert_eq!(
+        vcx.update(|_, cx| panel.read(cx).message().unwrap_or_default().to_string()),
+        "The agent forgot what came after. Files it changed stay as they are."
+    );
+
+    vcx.update(|window, cx| prompt.update(cx, |prompt, cx| prompt.set_text("", window, cx)));
+    let entry = vcx.update(|_, cx| view.read(cx).model().get(1).unwrap().id);
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.message_action(entry, MessageAction::Reply, cx)));
+    vcx.run_until_parked();
+    let immediate =
+        vcx.update(|_, cx| (prompt.read(cx).text(cx), panel.read(cx).message().map(str::to_string)));
+    assert_eq!(immediate.0, "> first\n\n", "reply message: {:?}", immediate.1);
+    settle(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| prompt.read(cx).text(cx)), "> first\n\n");
+    assert!(vcx.update(|window, cx| prompt.read(cx).focus_handle(cx).is_focused(window)));
+
+    plugin.set_runs(vec![conversation_row(RunState::Running)]);
+    shared.borrow_mut().state = "computing".into();
+    vcx.update(|window, _| window.refresh());
+    redraw(&mut vcx);
+    let actions = vcx.update(|_, cx| panel.read(cx).message_actions());
+    assert!(actions.copy && actions.reply && !actions.fork && !actions.rewind);
+    let switch = vcx
+        .update(|_, cx| view.read(cx).branches().iter().find(|branch| !branch.current).unwrap().id.clone());
+    let edits = plugin.edits().len();
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.branch_clicked(switch, cx)));
+    assert_eq!(
+        vcx.update(|_, cx| panel.read(cx).message().unwrap_or_default().to_string()),
+        "Stop the agent to change to another fork."
+    );
+    assert_eq!(plugin.edits().len(), edits, "a running branch switch is not sent");
+
+    let entry = vcx.update(|_, cx| view.read(cx).model().get(0).unwrap().id);
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.message_action(entry, MessageAction::Fork, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| panel.read(cx).message().unwrap_or_default().contains("running")));
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 2, "an error clears nothing");
+    assert_eq!(plugin.edits().len(), edits, "the fake plugin refuses the edit");
+}
+
+#[gpui_kit::test]
+fn settling_takes_final_ids_and_times_once_without_reloading_matching_rows(cx: &mut TestAppContext) {
+    init(cx);
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let stored = |id: &str, role: Role, text: &str, at: u64| agent_ui::Entry {
+        id: id.into(),
+        role,
+        at: Some(format!("1970-01-01T00:{:02}:{:02}Z", at / 60, at % 60)),
+        body: EntryBody::Message { content: Content::inline(text), citations: Vec::new() },
+        pictures: Vec::new(),
+    };
+    plugin.add_stored("n", stored("final-old", Role::User, "old", 100));
+    let host: Rc<dyn ExtensionHost> = host(&plugin);
+    let (panel, vcx) = cx.add_window_view(|_, cx| TranscriptPanel::new(host, NS, cx));
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync("n", &[], cx)));
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_running(true, cx)));
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| panel.read(cx).view().clone());
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 1);
+
+    let live = agent_ui::Entry {
+        id: "live-new".into(),
+        role: Role::Assistant,
+        at: None,
+        body: EntryBody::Message { content: Content::inline("new"), citations: Vec::new() },
+        pictures: Vec::new(),
+    };
+    let frames = vec![FakeAgentPlugin::entry_frame(live)];
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync("n", &frames, cx)));
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 2);
+    plugin.add_stored("n", stored("final-new", Role::Assistant, "new", 101));
+    let before = plugin.calls_to(Method::HistoryPage).len();
+
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_running(false, cx)));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 2, "matching rows stay in place");
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().get(1).unwrap().at), Some(101));
+    let entry = vcx.update(|_, cx| view.read(cx).model().get(1).unwrap().id);
+    let wire =
+        vcx.update(|_, cx| panel.read(cx).binding().unwrap().wire_for_message(entry).map(str::to_string));
+    assert_eq!(wire.as_deref(), Some("final-new"));
+    assert_eq!(plugin.calls_to(Method::HistoryPage).len(), before + 1);
+
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_running(false, cx)));
+    redraw(vcx);
+    assert_eq!(plugin.calls_to(Method::HistoryPage).len(), before + 1, "only the transition reads");
+    let next = FakeAgentPlugin::text_frames("next", 2);
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_running(true, cx)));
+    vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.sync_window("n", 1, 0, &next, cx)));
+    assert_eq!(vcx.update(|_, cx| view.read(cx).model().len()), 3, "the next run still arrives");
 }

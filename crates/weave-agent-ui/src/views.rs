@@ -33,22 +33,23 @@ use std::sync::Arc;
 
 use gpui_kit::component::theme::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::gpui::{AnyWindowHandle, Context, Entity, Subscription, WeakEntity};
+use gpui_kit::gpui::{AnyWindowHandle, Context, Entity, Focusable, Subscription, WeakEntity};
 use gpui_kit::{AnyElement, App, SharedString, Window, WindowId, div, prelude::*, px};
 use lace_gpui::dock_icons::DockIcon;
 use lace_widgets::ActiveStyle as _;
 use lace_widgets::agent::{
-    ChunkRequest, ComposerEvent, Decision, DecisionCard, Picture, PromptComposer, Submission,
-    TranscriptEvent, TranscriptView,
+    BranchLine, ChunkRequest, ComposerEvent, Decision, DecisionCard, EntryId, MessageAction, MessageActions,
+    Picture, PromptComposer, Submission, TranscriptEvent, TranscriptView,
 };
-use lace_widgets::controls::{ComboBox, PushButton, ScrollArea, ToolButton};
+use lace_widgets::controls::{ComboBox, ProgressBar, PushButton, ScrollArea, ToolButton};
 use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use lace_widgets::views::{Column, Delegate, ItemModel, ItemView, Mode, ModelEvent, Value};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    self, BlobGet, BlobHash, BlobStored, DecisionList, DecisionListParams, DecisionResolve, GrantKind,
-    GrantList, GrantListParams, GrantSet, Method, PromptCancel, RunActionParams, RunList, RunListParams,
-    Submitted, Surface, Verdict,
+    self, AgentOption, AgentOptions, AgentOptionsParams, BlobGet, BlobHash, BlobStored, DecisionList,
+    DecisionListParams, DecisionResolve, GrantKind, GrantList, GrantListParams, GrantSet, HistoryPageParams,
+    Method, PromptCancel, RunAction, RunActionParams, RunList, RunRow, SessionEdit, SessionEdited, SessionOp,
+    SessionTree, SessionTreeParams, Submitted, Surface, Verdict,
 };
 use weave_gpui_ext::{
     BodyCtx, BodyPlacement, BodyRenderer, CallGuard, CancelToken, DockCtx, DockExtension, DockSide,
@@ -58,7 +59,7 @@ use weave_view::{GraphModel, NodeView};
 
 use crate::client::{ClientError, decode_blob_response, decode_history_page};
 use crate::files::{self, Chips, Offer, Upload};
-pub use crate::live::{AgentChoice, AgentRow, Live, LiveNode, MAX_LIVE_FRAMES};
+pub use crate::live::{AgentChoice, AgentRow, AgentSettings, Live, LiveNode, MAX_LIVE_FRAMES};
 use crate::state::{
     self, AgentBodyState, DecisionsState, RunQueueState, SUBMIT_MODES, outcome_label, run_state_label,
     submit_mode_label,
@@ -68,6 +69,17 @@ use crate::transcript::{Scrollback, TranscriptBinding, ViewSink};
 
 // ---------------------------------------------------------------- identity
 
+/// One shared `run.list` read for a window and plugin namespace.
+#[derive(Default)]
+struct RunRequest {
+    pending: Option<CallGuard>,
+    /// The graph generation the in-flight read was asked for.
+    requested: Option<u64>,
+    completed: Option<u64>,
+    /// A state change or an explicit refresh arrived while a read was running.
+    again: bool,
+}
+
 thread_local! {
     static LIVE: RefCell<BTreeMap<String, Live>> = const { RefCell::new(BTreeMap::new()) };
     static BODIES: RefCell<BTreeMap<String, (BodySig, AgentBodyState)>> = const { RefCell::new(BTreeMap::new()) };
@@ -75,6 +87,7 @@ thread_local! {
     static COMPOSERS: RefCell<BTreeMap<String, Entity<ComposerPanel>>> = const { RefCell::new(BTreeMap::new()) };
     static DECISIONS: RefCell<BTreeMap<String, Entity<DecisionsPanel>>> = const { RefCell::new(BTreeMap::new()) };
     static QUEUES: RefCell<BTreeMap<String, Entity<RunQueuePanel>>> = const { RefCell::new(BTreeMap::new()) };
+    static RUN_REQUESTS: RefCell<BTreeMap<String, RunRequest>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// The key a view is cached under: the window drawing it, then its own key.
@@ -116,6 +129,7 @@ pub fn prune_window(window_id: WindowId) {
         drain_window(&COMPOSERS, &prefix),
         drain_window(&DECISIONS, &prefix),
         drain_window(&QUEUES, &prefix),
+        drain_window(&RUN_REQUESTS, &prefix),
     );
     drop(drained);
 }
@@ -147,6 +161,7 @@ pub fn clear_cached_views() {
         COMPOSERS.with(|c| std::mem::take(&mut *c.borrow_mut())),
         DECISIONS.with(|c| std::mem::take(&mut *c.borrow_mut())),
         QUEUES.with(|c| std::mem::take(&mut *c.borrow_mut())),
+        RUN_REQUESTS.with(|c| std::mem::take(&mut *c.borrow_mut())),
     );
     drop(drained);
 }
@@ -170,8 +185,19 @@ fn observe_graph(
     // Several agents selected at once name none of them.
     let one = chosen.next().filter(|_| chosen.next().is_none()).map(|n| n.uid.as_str());
     let named: Vec<_> = agents.iter().map(|n| (n.uid.clone(), n.title.clone())).collect();
+    let settings: BTreeMap<String, AgentSettings> = agents
+        .iter()
+        .map(|node| {
+            let settings = node
+                .params
+                .iter()
+                .map(|param| (param.name.clone(), weave_view::form::py_str(&param.value)))
+                .collect();
+            (node.uid.clone(), AgentSettings { kind: node.kind.clone(), settings })
+        })
+        .collect();
     with_live(&key, |live| {
-        live.observe_graph(&named, |uid| graph.nodes.contains_key(uid), one);
+        live.observe_graph_with_settings(&named, |uid| graph.nodes.contains_key(uid), one, &settings);
         for n in &agents {
             live.observe(&n.uid, &n.state, &n.streams, &n.displays);
         }
@@ -352,6 +378,155 @@ fn spawn_control_raw<T: 'static>(
     guard
 }
 
+/// Ask for the shared run rows when the graph moved, or when *force* names an
+/// action that changed them. One read flies per window and namespace; a change
+/// during a read schedules exactly one more afterwards.
+fn pump_run_list(
+    key: String,
+    host: Rc<dyn ExtensionHost>,
+    namespace: String,
+    window: AnyWindowHandle,
+    generation: u64,
+    force: bool,
+    cx: &mut App,
+) {
+    let start = RUN_REQUESTS.with(|cell| {
+        let mut requests = cell.borrow_mut();
+        let state = requests.entry(key.clone()).or_default();
+        if state.pending.is_some() {
+            if force || state.requested != Some(generation) {
+                state.again = true;
+            }
+            return false;
+        }
+        if !force && !state.again && state.completed == Some(generation) {
+            return false;
+        }
+        state.requested = Some(generation);
+        state.again = false;
+        true
+    });
+    if !start {
+        return;
+    }
+    let token = CancelToken::new();
+    let guard = CallGuard::new(token.clone());
+    RUN_REQUESTS.with(|cell| {
+        cell.borrow_mut().entry(key.clone()).or_default().pending = Some(guard);
+    });
+    let full = Method::RunList.qualified(&namespace);
+    let params = serde_json::json!({});
+    if let Some(rpc) = host.plugin_rpc(&namespace) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let flag = token.flag();
+        let full_bg = full.clone();
+        let spawned = std::thread::Builder::new().name("agent-ui-runs".into()).spawn(move || {
+            let result = rpc(&full_bg, params, &flag)
+                .map_err(|e| ClientError::Rpc { code: e.code, message: e.message });
+            let _ = tx.send(result);
+        });
+        cx.spawn(async move |cx| {
+            let result = match spawned {
+                Err(e) => Err(ClientError::Rpc {
+                    code: -32603,
+                    message: format!("cannot start plugin RPC thread: {e}"),
+                }),
+                Ok(_) => loop {
+                    if token.is_cancelled() {
+                        return;
+                    }
+                    match rx.try_recv() {
+                        Ok(result) => break result,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            break Err(ClientError::Rpc {
+                                code: -32603,
+                                message: "plugin RPC thread exited".into(),
+                            });
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+                        }
+                    }
+                },
+            };
+            if !token.is_cancelled() {
+                cx.update(|cx| finish_run_list(key, host, namespace, window, generation, result, cx));
+            }
+        })
+        .detach();
+    } else {
+        cx.spawn(async move |cx| {
+            if token.is_cancelled() {
+                return;
+            }
+            let result = cx.update(|cx| {
+                host.call_control(&full, params, cx)
+                    .map_err(|e| ClientError::Rpc { code: e.code, message: e.message })
+            });
+            if !token.is_cancelled() {
+                cx.update(|cx| finish_run_list(key, host, namespace, window, generation, result, cx));
+            }
+        })
+        .detach();
+    }
+}
+
+fn finish_run_list(
+    key: String,
+    host: Rc<dyn ExtensionHost>,
+    namespace: String,
+    window: AnyWindowHandle,
+    generation: u64,
+    result: Result<J, ClientError>,
+    cx: &mut App,
+) {
+    let decoded = result.and_then(|value| decode_as::<RunList>(&namespace, Method::RunList, value));
+    let current = with_live(&key, |live| {
+        match decoded {
+            Ok(list) => live.observe_runs(list.runs, None),
+            Err(e) => live.run_error = Some(e.to_string()),
+        }
+        live.generation
+    });
+    let again = RUN_REQUESTS.with(|cell| {
+        let mut requests = cell.borrow_mut();
+        let state = requests.entry(key.clone()).or_default();
+        state.pending = None;
+        state.completed = Some(generation);
+        state.again |= current != generation;
+        state.again
+    });
+    let _ = window.update(cx, |_, window, _| window.refresh());
+    if again {
+        pump_run_list(key, host, namespace, window, current, false, cx);
+    }
+}
+
+fn sync_run_rows(
+    window: &mut Window,
+    host: &Rc<dyn ExtensionHost>,
+    namespace: &str,
+    live: &Live,
+    cx: &mut App,
+) {
+    let key = window_key(window.window_handle().window_id(), namespace);
+    pump_run_list(
+        key,
+        Rc::clone(host),
+        namespace.to_string(),
+        window.window_handle(),
+        live.generation,
+        false,
+        cx,
+    );
+}
+
+fn refresh_run_rows(window: AnyWindowHandle, host: &Rc<dyn ExtensionHost>, namespace: &str, cx: &mut App) {
+    let key = window_key(window.window_id(), namespace);
+    let generation = with_live(&key, |live| live.generation);
+    pump_run_list(key, Rc::clone(host), namespace.to_string(), window, generation, true, cx);
+}
+
 fn decode_as<R: serde::de::DeserializeOwned>(
     namespace: &str,
     method: Method,
@@ -526,6 +701,19 @@ impl AgentList {
 
 // ---------------------------------------------------------------- transcript
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewestReason {
+    Settled,
+    RetryAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditKind {
+    Fork,
+    Rewind,
+    Switch,
+}
+
 /// The `transcript` dock: Lace's transcript over a [`TranscriptBinding`].
 pub struct TranscriptPanel {
     host: Rc<dyn ExtensionHost>,
@@ -533,7 +721,17 @@ pub struct TranscriptPanel {
     view: Entity<TranscriptView>,
     agents: AgentList,
     binding: Option<TranscriptBinding>,
+    row: Option<RunRow>,
+    running: bool,
+    tree: Option<SessionTree>,
+    pending_tree: Option<CallGuard>,
+    pending_newest: Option<CallGuard>,
+    newest_reason: Option<NewestReason>,
+    retry_action: Option<(EntryId, MessageAction)>,
+    pending_edit: Option<CallGuard>,
     pending_page: Option<CallGuard>,
+    prompt_mark: u64,
+    live_key: String,
     /// The last page did not arrive.
     page_failed: bool,
     pending_chunks: BTreeMap<lace_widgets::agent::EntryId, CallGuard>,
@@ -562,6 +760,8 @@ impl TranscriptPanel {
             TranscriptEvent::SavePicture { picture, bytes } => {
                 this.save_picture(picture, Arc::clone(bytes), cx)
             }
+            TranscriptEvent::Message { entry, action } => this.message_action(*entry, *action, cx),
+            TranscriptEvent::BranchClicked(id) => this.branch_clicked(id.clone(), cx),
             _ => {}
         });
         TranscriptPanel {
@@ -570,7 +770,17 @@ impl TranscriptPanel {
             view,
             agents: AgentList::default(),
             binding: None,
+            row: None,
+            running: false,
+            tree: None,
+            pending_tree: None,
+            pending_newest: None,
+            newest_reason: None,
+            retry_action: None,
+            pending_edit: None,
             pending_page: None,
+            prompt_mark: 0,
+            live_key: String::new(),
             page_failed: false,
             pending_chunks: BTreeMap::new(),
             pending_pictures: BTreeMap::new(),
@@ -593,6 +803,60 @@ impl TranscriptPanel {
 
     pub fn binding(&self) -> Option<&TranscriptBinding> {
         self.binding.as_ref()
+    }
+
+    pub fn row(&self) -> Option<&RunRow> {
+        self.row.as_ref()
+    }
+
+    pub fn tree(&self) -> Option<&SessionTree> {
+        self.tree.as_ref()
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn message_actions(&self) -> MessageActions {
+        let abilities = self.row.as_ref().map(|row| row.abilities).unwrap_or_default();
+        MessageActions {
+            copy: true,
+            reply: true,
+            fork: abilities.fork && !self.running,
+            rewind: abilities.rewind && !self.running,
+        }
+    }
+
+    fn apply_actions(&mut self, cx: &mut Context<Self>) {
+        let actions = self.message_actions();
+        self.view.update(cx, |view, cx| view.set_actions(actions, cx));
+    }
+
+    /// Follow the shared row and clear an edit's notice when a new prompt was
+    /// submitted in this window.
+    pub fn sync_live(&mut self, live: &Live, live_key: &str, cx: &mut Context<Self>) {
+        self.live_key = live_key.to_string();
+        if self.prompt_mark != live.prompt_generation {
+            self.prompt_mark = live.prompt_generation;
+            self.error = None;
+        }
+        let uid = self.binding.as_ref().map(|binding| binding.uid.clone()).or_else(|| live.focus.clone());
+        self.row = uid.as_ref().and_then(|uid| live.runs.get(uid)).cloned();
+        self.apply_actions(cx);
+    }
+
+    /// Follow the node's running state, reconciling ids and times only on the
+    /// change from running to settled.
+    pub fn sync_running(&mut self, running: bool, cx: &mut Context<Self>) {
+        if self.running == running {
+            return;
+        }
+        if running {
+            self.running = true;
+            self.apply_actions(cx);
+        } else {
+            self.settled(cx);
+        }
     }
 
     fn fetch(&mut self, view: Entity<TranscriptView>, request: ChunkRequest, cx: &mut Context<Self>) {
@@ -754,24 +1018,42 @@ impl TranscriptPanel {
     ) {
         if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
             self.pending_page = None;
+            self.pending_tree = None;
+            self.pending_newest = None;
+            self.pending_edit = None;
+            self.newest_reason = None;
+            self.retry_action = None;
             self.page_failed = false;
             self.pending_chunks.clear();
             self.pending_pictures.clear();
+            self.tree = None;
+            self.row = None;
+            self.running = false;
             self.view.update(cx, |v, cx| v.clear(cx));
             self.binding = Some(TranscriptBinding::new(uid));
             self.error = None;
             self.load_older(cx);
+            self.read_tree(cx);
         }
         let Some(binding) = self.binding.as_mut() else { return };
         self.view.update(cx, |v, cx| {
             binding.apply_stream_window(epoch, base, streams, &mut ViewSink { view: v, cx });
         });
+        self.apply_actions(cx);
     }
 
-    /// The followed node is not running: its last message is complete.
+    /// The followed node stopped running: finish its open message, then take
+    /// final ids and times from the newest page. Repeated syncs do nothing.
     pub fn settled(&mut self, cx: &mut Context<Self>) {
-        let Some(binding) = self.binding.as_mut() else { return };
-        self.view.update(cx, |v, cx| binding.finish_run(&mut ViewSink { view: v, cx }));
+        if !std::mem::replace(&mut self.running, false) {
+            return;
+        }
+        self.apply_actions(cx);
+        if let Some(binding) = self.binding.as_mut() {
+            self.view.update(cx, |v, cx| binding.finish_run(&mut ViewSink { view: v, cx }));
+        }
+        self.read_newest(NewestReason::Settled, cx);
+        self.read_tree(cx);
     }
 
     /// Page in the next older entries asynchronously: the first page, then
@@ -788,6 +1070,7 @@ impl TranscriptPanel {
             json_params,
             cx,
             move |this, res, cx| {
+                let had_error = this.page_failed;
                 this.pending_page = None;
                 this.page_failed = false;
                 if this.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid.as_str()) {
@@ -801,11 +1084,16 @@ impl TranscriptPanel {
                                 v.set_older(matches!(binding.scrollback(), Scrollback::More(_)), cx);
                             });
                         }
-                        this.error = None;
+                        if had_error {
+                            this.error = None;
+                        }
+                        this.update_branches(cx);
                     }
                     // An agent that never ran has nothing to read yet.
                     Err(ClientError::Rpc { code, .. }) if code == agent_ui::codes::NOT_FOUND => {
-                        this.error = None;
+                        if had_error {
+                            this.error = None;
+                        }
                     }
                     Err(e) => {
                         this.page_failed = true;
@@ -816,6 +1104,343 @@ impl TranscriptPanel {
             },
         );
         self.pending_page = Some(guard);
+    }
+}
+
+impl TranscriptPanel {
+    /// Read the conversation tree for the shown agent. Unknown methods and
+    /// missing agents simply have no branch lines.
+    fn read_tree(&mut self, cx: &mut Context<Self>) {
+        if self.pending_tree.is_some() {
+            return;
+        }
+        let Some(uid) = self.binding.as_ref().map(|binding| binding.uid.clone()) else { return };
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::SessionTree, &SessionTreeParams { uid: uid.clone() })
+        else {
+            return;
+        };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::SessionTree,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_tree = None;
+                if this.binding.as_ref().map(|binding| binding.uid.as_str()) != Some(uid.as_str()) {
+                    return;
+                }
+                match res.and_then(|v| decode_as::<SessionTree>(&this.namespace, Method::SessionTree, v)) {
+                    Ok(tree) => this.tree = Some(tree),
+                    Err(ClientError::Rpc { code: agent_ui::codes::NOT_FOUND | -32601, .. }) => {
+                        this.tree = None;
+                    }
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                this.update_branches(cx);
+                cx.notify();
+            },
+        );
+        self.pending_tree = Some(guard);
+    }
+
+    fn branch_lines(&self) -> Vec<BranchLine> {
+        let Some(tree) = &self.tree else { return Vec::new() };
+        if tree.branches.len() < 2 {
+            return Vec::new();
+        }
+        tree.branches
+            .iter()
+            .map(|branch| {
+                let current = branch.id == tree.current;
+                let shared = if current {
+                    None
+                } else {
+                    branch
+                        .shared
+                        .as_ref()
+                        .and_then(|wire| self.binding.as_ref().and_then(|binding| binding.entry_for(wire)))
+                };
+                BranchLine {
+                    id: SharedString::from(branch.id.clone()),
+                    label: SharedString::from(if branch.label.is_empty() {
+                        branch.id.clone()
+                    } else {
+                        branch.label.clone()
+                    }),
+                    current,
+                    shared,
+                }
+            })
+            .collect()
+    }
+
+    /// Recompute the lines after a tree or a page arrives: a shared entry
+    /// older than the loaded pages stays `None` until its page is shown.
+    fn update_branches(&mut self, cx: &mut Context<Self>) {
+        let lines = self.branch_lines();
+        self.view.update(cx, |view, cx| view.set_branches(lines, cx));
+    }
+
+    /// Read the newest page after a run, or before retrying an action whose
+    /// live row did not have a stored wire id yet.
+    fn read_newest(&mut self, reason: NewestReason, cx: &mut Context<Self>) {
+        if self.pending_newest.is_some() {
+            self.newest_reason = Some(reason);
+            return;
+        }
+        let Some(binding) = self.binding.as_ref() else { return };
+        let uid = binding.uid.clone();
+        let epoch = binding.stream_epoch();
+        let params = HistoryPageParams { uid: uid.clone(), session: None, before: None, limit: None };
+        let Ok(json_params) = encode_params(&self.namespace, Method::HistoryPage, &params) else { return };
+        self.newest_reason = Some(reason);
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::HistoryPage,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_newest = None;
+                let reason = this.newest_reason.take().unwrap_or(NewestReason::Settled);
+                let current = this
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.uid == uid && binding.stream_epoch() == epoch);
+                if !current || (this.running && reason == NewestReason::Settled) {
+                    return;
+                }
+                match res.and_then(|v| decode_history_page(&this.namespace, v)) {
+                    Ok(page) => {
+                        this.apply_newest(page, cx);
+                        this.update_branches(cx);
+                        if reason == NewestReason::RetryAction
+                            && let Some((entry, action)) = this.retry_action.take()
+                        {
+                            this.message_action_inner(entry, action, false, cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.retry_action = None;
+                        this.error = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            },
+        );
+        self.pending_newest = Some(guard);
+    }
+
+    /// Apply a newest page in place when its end matches the live rows, or
+    /// replace the shown conversation when it does not. In both cases the
+    /// binding keeps its applied stream position.
+    fn apply_newest(&mut self, page: weave_contracts::agent_ui::HistoryPage, cx: &mut Context<Self>) {
+        let Some(binding) = self.binding.as_mut() else { return };
+        let mut matched = false;
+        self.view.update(cx, |view, cx| {
+            matched = binding.reconcile_finished(&page, &mut ViewSink { view, cx });
+            view.set_older(matches!(binding.scrollback(), Scrollback::More(_)), cx);
+        });
+        if matched {
+            return;
+        }
+        binding.clear_history();
+        self.view.update(cx, |view, cx| {
+            view.clear(cx);
+            binding.apply_page(&page, &mut ViewSink { view, cx });
+            view.set_older(matches!(binding.scrollback(), Scrollback::More(_)), cx);
+        });
+    }
+}
+
+impl TranscriptPanel {
+    /// A Lace message button. Copy is already done by Lace itself; the other
+    /// actions need the stored wire id of the message itself.
+    pub fn message_action(&mut self, entry: EntryId, action: MessageAction, cx: &mut Context<Self>) {
+        self.message_action_inner(entry, action, true, cx);
+    }
+
+    fn message_action_inner(
+        &mut self,
+        entry: EntryId,
+        action: MessageAction,
+        read_if_missing: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if action == MessageAction::Copy {
+            return;
+        }
+        let wire =
+            self.binding.as_ref().and_then(|binding| binding.wire_for_message(entry)).map(str::to_string);
+        let Some(wire) = wire else {
+            if read_if_missing {
+                self.retry_action = Some((entry, action));
+                self.read_newest(NewestReason::RetryAction, cx);
+            } else {
+                self.error = Some("The message has no stored id yet.".into());
+                cx.notify();
+            }
+            return;
+        };
+        let uid = self.binding.as_ref().map(|binding| binding.uid.clone()).unwrap_or_default();
+        match action {
+            MessageAction::Copy => {}
+            MessageAction::Reply => {
+                let text = self.view.read(cx).model().entry(entry).and_then(|found| match &found.kind {
+                    lace_widgets::agent::EntryKind::Message { text, .. } => Some(text.clone()),
+                    _ => None,
+                });
+                if let Some(text) = text {
+                    self.reply_in_prompt(&uid, text, cx);
+                }
+            }
+            MessageAction::Fork => self.start_edit(SessionOp::Fork { entry: wire }, EditKind::Fork, cx),
+            MessageAction::Rewind => self.start_edit(SessionOp::Rewind { entry: wire }, EditKind::Rewind, cx),
+        }
+    }
+
+    /// The Prompt of the same window and namespace, created if it has not
+    /// been drawn yet, so a reply or an edit's draft is not lost.
+    fn prompt_composer(&mut self, cx: &mut Context<Self>) -> Option<Entity<ComposerPanel>> {
+        let window = self.window?;
+        let key = window_key(window.window_id(), &crate::surfaces::dock_id(&self.namespace, "composer"));
+        if let Some(panel) = COMPOSERS.with(|cell| cell.borrow().get(&key).cloned()) {
+            return Some(panel);
+        }
+        let host = Rc::clone(&self.host);
+        let namespace = self.namespace.clone();
+        window
+            .update(cx, move |_, window, cx| {
+                cached(&COMPOSERS, &key, || cx.new(|cx| ComposerPanel::new(host, namespace, window, cx)))
+            })
+            .ok()
+    }
+
+    fn reply_in_prompt(&mut self, uid: &str, text: String, cx: &mut Context<Self>) {
+        let Some(window) = self.window else {
+            self.error = Some("Prompt is not available.".into());
+            return;
+        };
+        // Lace emits the action while its window is borrowed. Defer the Prompt
+        // write until that update is over, just as a failed submission does.
+        let weak = cx.weak_entity();
+        let uid = uid.to_string();
+        let quote = state::reply_quote(&text);
+        let key = window_key(window.window_id(), &crate::surfaces::dock_id(&self.namespace, "composer"));
+        let host = Rc::clone(&self.host);
+        let namespace = self.namespace.clone();
+        cx.defer(move |cx| {
+            let result = window.update(cx, move |_, window, cx| {
+                let composer =
+                    cached(&COMPOSERS, &key, || cx.new(|cx| ComposerPanel::new(host, namespace, window, cx)));
+                composer.update(cx, |panel, cx| panel.reply_to(&uid, quote, window, cx))
+            });
+            let _ = weak.update(cx, |this, cx| {
+                this.error = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(why)) => Some(why),
+                    Err(_) => Some("Prompt is not available.".into()),
+                };
+                cx.notify();
+            });
+        });
+    }
+
+    fn put_draft(&mut self, uid: &str, draft: String, cx: &mut Context<Self>) -> Result<(), String> {
+        let window = self.window.ok_or_else(|| "Prompt is not available.".to_string())?;
+        let composer = self.prompt_composer(cx).ok_or_else(|| "Prompt is not available.".to_string())?;
+        let uid = uid.to_string();
+        match window.update(cx, |_, window, cx| {
+            composer.update(cx, |panel, cx| panel.restore_draft(&uid, draft, window, cx))
+        }) {
+            Ok(result) => result,
+            Err(_) => Err("Prompt is not available.".into()),
+        }
+    }
+
+    /// Send one conversation edit. The shown rows stay untouched unless the
+    /// plugin answers with the new tree.
+    fn start_edit(&mut self, edit: SessionOp, kind: EditKind, cx: &mut Context<Self>) {
+        let Some(uid) = self.binding.as_ref().map(|binding| binding.uid.clone()) else { return };
+        self.error = None;
+        self.retry_action = None;
+        let params = SessionEdit { uid: uid.clone(), edit };
+        let Ok(json_params) = encode_params(&self.namespace, Method::SessionEdit, &params) else { return };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::SessionEdit,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_edit = None;
+                if this.binding.as_ref().map(|binding| binding.uid.as_str()) != Some(uid.as_str()) {
+                    return;
+                }
+                match res.and_then(|v| decode_as::<SessionEdited>(&this.namespace, Method::SessionEdit, v)) {
+                    Ok(edited) => {
+                        if let Some(window) = this.window {
+                            refresh_run_rows(window, &this.host, &this.namespace, cx);
+                        }
+                        this.after_edit(edited, kind, cx);
+                    }
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            },
+        );
+        self.pending_edit = Some(guard);
+    }
+
+    /// Clear and read the new current session, restore its branches and put
+    /// the cut user message back into an empty Prompt.
+    fn after_edit(&mut self, edited: SessionEdited, kind: EditKind, cx: &mut Context<Self>) {
+        let SessionEdited { tree, draft } = edited;
+        let Some(uid) = self.binding.as_ref().map(|binding| binding.uid.clone()) else { return };
+        self.pending_page = None;
+        self.pending_newest = None;
+        self.pending_tree = None;
+        self.page_failed = false;
+        self.newest_reason = None;
+        self.retry_action = None;
+        if let Some(binding) = self.binding.as_mut() {
+            binding.clear_history();
+            binding.session = Some(tree.current.clone());
+        }
+        self.view.update(cx, |view, cx| view.clear(cx));
+        self.tree = Some(tree);
+        self.update_branches(cx);
+        let as_text = self.row.as_ref().is_some_and(|row| row.abilities.as_text);
+        let mut notes = Vec::new();
+        if kind == EditKind::Rewind {
+            notes.push("The agent forgot what came after. Files it changed stay as they are.".to_string());
+        }
+        if as_text && kind != EditKind::Switch {
+            notes.push("It starts a new session and gets the conversation so far as text.".to_string());
+        }
+        if let Some(draft) = draft
+            && let Err(why) = self.put_draft(&uid, draft, cx)
+        {
+            notes.push(why);
+        }
+        self.error = (!notes.is_empty()).then(|| notes.join(" "));
+        self.load_older(cx);
+        self.read_tree(cx);
+        cx.notify();
+    }
+
+    pub fn branch_clicked(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        if self.tree.as_ref().is_some_and(|tree| tree.current == id) {
+            return;
+        }
+        if self.running {
+            self.error = Some("Stop the agent to change to another fork.".into());
+            cx.notify();
+            return;
+        }
+        self.start_edit(SessionOp::Switch { session: id.to_string() }, EditKind::Switch, cx);
     }
 }
 
@@ -847,6 +1472,8 @@ impl Render for TranscriptPanel {
 /// How often a prompt is sent to an agent the plugin has not met yet.
 const INTRODUCE_TRIES: u32 = 40;
 
+type OptionsKey = (String, AgentSettings);
+
 /// The `composer` dock: Lace's prompt composer on `prompt.submit` /
 /// `prompt.cancel`, for the focused agent node.
 pub struct ComposerPanel {
@@ -869,6 +1496,15 @@ pub struct ComposerPanel {
     pending_submit: Option<CallGuard>,
     pending_trigger: Option<CallGuard>,
     pending_cancel: Option<CallGuard>,
+    /// The shared run row and the options it and `agent.options` know.
+    row: Option<RunRow>,
+    options: Vec<AgentOption>,
+    options_key: Option<OptionsKey>,
+    options_asked: BTreeSet<OptionsKey>,
+    options_pending: BTreeMap<OptionsKey, CallGuard>,
+    options_answers: BTreeMap<OptionsKey, Vec<AgentOption>>,
+    pending_option: Option<CallGuard>,
+    live_key: String,
     status: Option<String>,
     _subscription: Subscription,
 }
@@ -914,6 +1550,14 @@ impl ComposerPanel {
             pending_submit: None,
             pending_trigger: None,
             pending_cancel: None,
+            row: None,
+            options: Vec::new(),
+            options_key: None,
+            options_asked: BTreeSet::new(),
+            options_pending: BTreeMap::new(),
+            options_answers: BTreeMap::new(),
+            pending_option: None,
+            live_key: String::new(),
             status: None,
             _subscription: subscription,
         }
@@ -935,6 +1579,18 @@ impl ComposerPanel {
     /// The last submit or cancel's outcome, as shown under the composer.
     pub fn status(&self) -> Option<&str> {
         self.status.as_deref()
+    }
+
+    pub fn row(&self) -> Option<&RunRow> {
+        self.row.as_ref()
+    }
+
+    pub fn options(&self) -> &[AgentOption] {
+        &self.options
+    }
+
+    pub fn options_loading(&self) -> bool {
+        self.options_key.as_ref().is_some_and(|key| self.options_pending.contains_key(key))
     }
 
     /// Follow *uid* and its running state.
@@ -968,13 +1624,189 @@ impl ComposerPanel {
         let writing = self.pending_upload.is_some() || (!picked && written);
         let kept = self.uid.clone().filter(|uid| writing && live.nodes.contains_key(uid));
         self.agents = agents;
+        self.live_key = live_key.to_string();
         let uid = kept.or_else(|| live.focus.clone());
         let running = uid
             .as_ref()
             .and_then(|uid| live.nodes.get(uid))
             .is_some_and(|node| state::is_running(&node.state));
         self.held = uid != live.focus;
+        self.row = uid.as_ref().and_then(|uid| live.runs.get(uid)).cloned();
+        self.options_key =
+            uid.as_ref().map(|uid| (uid.clone(), live.agent_settings.get(uid).cloned().unwrap_or_default()));
+        let asked = self.options_key.as_ref().and_then(|key| self.options_answers.get(key)).cloned();
+        self.options = state::merged_options(self.row.as_ref(), asked.as_deref());
+        if let Some(key) = self.options_key.clone() {
+            self.ask_options(key, cx);
+        }
         self.sync(uid.as_deref(), running, cx);
+    }
+
+    /// Ask a node that has no row options yet, once for this agent and these
+    /// settings. Answers stay under their own key, so a slow answer for one
+    /// agent can never fill another agent's Prompt.
+    fn ask_options(&mut self, key: OptionsKey, cx: &mut Context<Self>) {
+        if self.row.as_ref().is_some_and(|row| !row.options.is_empty()) || self.options_asked.contains(&key) {
+            return;
+        }
+        let (uid, settings) = key.clone();
+        let params = AgentOptionsParams {
+            uid,
+            kind: (!settings.kind.is_empty()).then_some(settings.kind.clone()),
+            settings: settings.settings.clone(),
+        };
+        let Ok(json_params) = encode_params(&self.namespace, Method::AgentOptions, &params) else {
+            return;
+        };
+        self.options_asked.insert(key.clone());
+        let answer_key = key.clone();
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::AgentOptions,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.options_pending.remove(&answer_key);
+                match res.and_then(|v| decode_as::<AgentOptions>(&this.namespace, Method::AgentOptions, v)) {
+                    Ok(answer) => {
+                        this.options_answers.insert(answer_key.clone(), answer.options);
+                    }
+                    Err(e) => {
+                        let silent = matches!(
+                            e,
+                            ClientError::Rpc {
+                                code: agent_ui::codes::REFUSED | agent_ui::codes::NOT_FOUND | -32601,
+                                ..
+                            }
+                        );
+                        if !silent && this.options_key.as_ref() == Some(&answer_key) {
+                            this.status = Some(e.to_string());
+                        }
+                    }
+                }
+                if this.options_key.as_ref() == Some(&answer_key) {
+                    let asked = this.options_answers.get(&answer_key).cloned();
+                    this.options = state::merged_options(this.row.as_ref(), asked.as_deref());
+                    cx.notify();
+                }
+            },
+        );
+        self.options_pending.insert(key, guard);
+    }
+
+    /// Pick an option value. Success updates this panel and asks for the
+    /// shared row; an error leaves the old value and changes only the status.
+    pub fn set_option(&mut self, option: &str, value: &str, cx: &mut Context<Self>) {
+        let Some(uid) = self.uid.clone() else { return };
+        let option = option.to_string();
+        let value = value.to_string();
+        let key = self.options_key.clone();
+        let action = RunAction::SetOption { option: option.clone(), value: value.clone() };
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::RunAction, &RunActionParams { uid: uid.clone(), action })
+        else {
+            return;
+        };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::RunAction,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_option = None;
+                match res {
+                    Ok(_) => {
+                        if this.uid.as_deref() == Some(uid.as_str())
+                            && let Some(key) = key.as_ref()
+                            && this.options_key.as_ref() == Some(key)
+                        {
+                            this.option_picked(key, &option, value, cx);
+                        }
+                        if let Some(window) = this.window {
+                            refresh_run_rows(window, &this.host, &this.namespace, cx);
+                        }
+                    }
+                    Err(e) => {
+                        if this.uid.as_deref() == Some(uid.as_str()) {
+                            this.status = Some(e.to_string());
+                            cx.notify();
+                        }
+                    }
+                }
+            },
+        );
+        self.pending_option = Some(guard);
+    }
+
+    /// Record a successful pick locally too, including the empty value that
+    /// means "Node settings", so an older `agent.options` answer cannot put
+    /// the previous choice back while `run.list` is on its way.
+    fn option_picked(&mut self, key: &OptionsKey, option: &str, value: String, cx: &mut Context<Self>) {
+        if let Some(current) =
+            self.row.as_mut().and_then(|row| row.options.iter_mut().find(|current| current.id == option))
+        {
+            current.value = value.clone();
+        }
+        if let Some(current) = self
+            .options_answers
+            .get_mut(key)
+            .and_then(|options| options.iter_mut().find(|current| current.id == option))
+        {
+            current.value = value;
+        }
+        let asked = self.options_answers.get(key).cloned();
+        self.options = state::merged_options(self.row.as_ref(), asked.as_deref());
+        self.status = None;
+        cx.notify();
+    }
+
+    fn write_text(&mut self, uid: &str, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.uid = Some(uid.to_string());
+        self.held = false;
+        self.composer.update(cx, |composer, cx| composer.set_text(text, window, cx));
+        cx.notify();
+    }
+
+    /// Put a Markdown quote before the current prompt and focus the text box.
+    pub fn reply_to(
+        &mut self,
+        uid: &str,
+        quote: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (current, written) = {
+            let composer = self.composer.read(cx);
+            let current = composer.text(cx);
+            let written = !current.is_empty() || !composer.model().attachments().is_empty();
+            (current, written)
+        };
+        if written && self.uid.as_deref() != Some(uid) {
+            return Err(
+                "Something for another agent is written in Prompt; the reply was not put there.".into()
+            );
+        }
+        self.write_text(uid, format!("{quote}{current}"), window, cx);
+        let focus = self.composer.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        Ok(())
+    }
+
+    /// Put an edit's draft back only while the text box is empty.
+    pub fn restore_draft(
+        &mut self,
+        uid: &str,
+        draft: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.composer.read(cx).text(cx).is_empty() {
+            return Err("The message's text was not put back, as something is written in Prompt".into());
+        }
+        self.write_text(uid, draft, window, cx);
+        Ok(())
     }
 
     fn submit(&mut self, submission: &Submission, cx: &mut Context<Self>) {
@@ -983,6 +1815,9 @@ impl ComposerPanel {
             cx.notify();
             return;
         };
+        if !self.live_key.is_empty() {
+            with_live(&self.live_key, |live| live.note_prompt());
+        }
         self.sending = Some(submission.clone());
         self.upload(self.chips.upload(&uid, submission), cx);
     }
@@ -1198,6 +2033,30 @@ fn stop_line(res: Result<J, ClientError>, force: bool) -> String {
     }
 }
 
+fn context_control(context: &agent_ui::ContextUse, cx: &App) -> AnyElement {
+    let ratio = state::context_ratio(context);
+    let warning = ratio.is_some_and(|ratio| ratio >= 0.8);
+    let color = if warning { cx.theme().warning } else { cx.theme().muted_foreground };
+    let meter = ratio.map(|ratio| {
+        let bar = ProgressBar::new((ratio * 100.0).clamp(0.0, 100.0)).thickness(3.0);
+        let bar = if warning { bar.fill(cx.lace().status.warning) } else { bar };
+        div().w(px(64.0)).flex_none().child(bar).into_any_element()
+    });
+    div()
+        .id(SharedString::from("agent-ui-context-tip"))
+        .debug_selector(|| "agent-ui.context".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .tooltip(|window, cx| {
+            Tooltip::new("Tokens in this conversation / what the model takes").build(window, cx)
+        })
+        .children(meter)
+        .child(div().text_xs().text_color(color).child(state::context_text(context)))
+        .into_any_element()
+}
+
 impl Render for ComposerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window = Some(window.window_handle());
@@ -1210,10 +2069,76 @@ impl Render for ComposerPanel {
                 let _ = weak.update(cx, |p, cx| p.cancel(cx));
             }));
         }
+        let uid = self.uid.clone().unwrap_or_default();
+        let weak = cx.weak_entity();
+        let mut pickers = div().flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(4.0));
+        let mut has_pickers = false;
+        for option in self.options.iter().filter(|option| !option.choices.is_empty()) {
+            has_pickers = true;
+            let option_id = option.id.clone();
+            let values: Vec<String> = std::iter::once(String::new())
+                .chain(option.choices.iter().map(|choice| choice.value.clone()))
+                .collect();
+            let items = std::iter::once(SharedString::from("Node settings"))
+                .chain(option.choices.iter().map(|choice| SharedString::from(choice.label.clone())));
+            let selected = if option.value.is_empty() {
+                Some(0)
+            } else {
+                option.choices.iter().position(|choice| choice.value == option.value).map(|ix| ix + 1)
+            };
+            let notes: Vec<String> = option
+                .choices
+                .iter()
+                .filter_map(|choice| choice.note.as_ref().map(|note| format!("{} — {note}", choice.label)))
+                .collect();
+            let tip = if notes.is_empty() {
+                option.label.clone()
+            } else {
+                format!("{}\n{}", option.label, notes.join("\n"))
+            };
+            let id = option_id.clone();
+            let values_for_pick = values.clone();
+            let weak = weak.clone();
+            let combo =
+                ComboBox::new(SharedString::from(format!("agent-ui-option-{uid}-{option_id}")), items)
+                    .selected(selected)
+                    .on_select(move |ix, _, cx| {
+                        let value = values_for_pick.get(ix).cloned().unwrap_or_default();
+                        let id = id.clone();
+                        let _ = weak.update(cx, |panel, cx| panel.set_option(&id, &value, cx));
+                    });
+            let selector = format!("agent-ui.option.{option_id}");
+            pickers = pickers.child(
+                div()
+                    .id(SharedString::from(format!("agent-ui-option-{uid}-{option_id}-tip")))
+                    .debug_selector(move || selector.clone())
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .child(combo),
+            );
+        }
+        let context = self.row.as_ref().and_then(|row| row.context.as_ref());
+        let loading = self.options_loading();
+        let controls = (has_pickers || context.is_some() || loading).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .py(px(4.0))
+                .child(pickers)
+                .children(context.map(|context| {
+                    div().flex_1().flex().justify_end().child(context_control(context, cx)).into_any_element()
+                }))
+                .children(loading.then(|| muted_line("Reading the agent's models…", cx)))
+                .into_any_element()
+        });
         pane("composer")
             .child(head)
             .children(held.map(|text| muted_line(text, cx)))
             .child(self.composer.clone())
+            .children(controls)
             .children(self.status.clone().map(|s| muted_line(s, cx)))
     }
 }
@@ -1434,15 +2359,16 @@ pub struct RunQueuePanel {
     grants_view: Entity<ItemView>,
     /// The nodes' titles, as the live buffer had them.
     titles: BTreeMap<String, String>,
-    generation: Option<u64>,
-    pending_runs: Option<CallGuard>,
+    window: Option<AnyWindowHandle>,
+    grants_focus: Option<String>,
+    grants_bound: bool,
     pending_grants: Option<CallGuard>,
     pending_action: Option<CallGuard>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
-const RUN_HEADERS: [&str; 6] = ["Agent", "State", "Outcome", "Queue", "Workers", ""];
+const RUN_HEADERS: [&str; 7] = ["Agent", "State", "Context", "Outcome", "Queue", "Workers", ""];
 const GRANT_HEADERS: [&str; 5] = ["Access", "Kind", "Scope", "On", ""];
 
 fn kind_label(kind: GrantKind) -> &'static str {
@@ -1460,12 +2386,16 @@ impl RunQueuePanel {
         let grants = cx.new(|_| ItemModel::lazy_table(GRANT_HEADERS, 0));
         let stop = weak.clone();
         let runs_view = cx.new(|cx| {
-            ItemView::new(&runs, Mode::Table, cx).header(true).column(0, Column::stretch()).column(
-                5,
-                Column::fixed(72.0).delegate(Delegate::button("Stop", move |row, _, cx| {
-                    let _ = stop.update(cx, |p, cx| p.stop_row(row, cx));
-                })),
-            )
+            ItemView::new(&runs, Mode::Table, cx)
+                .header(true)
+                .column(0, Column::stretch())
+                .column(2, Column::fixed(120.0))
+                .column(
+                    6,
+                    Column::fixed(72.0).delegate(Delegate::button("Stop", move |row, _, cx| {
+                        let _ = stop.update(cx, |p, cx| p.stop_row(row, cx));
+                    })),
+                )
         });
         let toggle = weak.clone();
         let grants_view = cx.new(|cx| {
@@ -1497,8 +2427,9 @@ impl RunQueuePanel {
             grants,
             grants_view,
             titles: BTreeMap::new(),
-            generation: None,
-            pending_runs: None,
+            window: None,
+            grants_focus: None,
+            grants_bound: false,
             pending_grants: None,
             pending_action: None,
             error: None,
@@ -1510,58 +2441,55 @@ impl RunQueuePanel {
         &self.state
     }
 
-    /// Re-read asynchronously when a node's state moved since the last read.
-    /// Does not latch `generation` until `run.list` succeeds, so transient
-    /// errors retry cleanly on the next sync.
+    /// Follow the shared rows. The window's one run-list read updates these,
+    /// whether this queue is open or not.
     pub fn sync(&mut self, live: &Live, cx: &mut Context<Self>) {
-        if self.generation == Some(live.generation) || self.pending_runs.is_some() {
-            return;
+        let rows: Vec<RunRow> = live.run_rows().cloned().collect();
+        if self.state.runs != rows {
+            self.state.runs = rows;
+            self.reset_runs(cx);
         }
         if live.focus.is_some() {
             self.state.focus = live.focus.clone();
         }
+        if self.state.focus.as_ref().is_none_or(|focus| !self.state.runs.iter().any(|row| &row.uid == focus))
+        {
+            self.state.focus = self.state.runs.first().map(|row| row.uid.clone());
+        }
         self.titles = live.titles.clone();
-        self.refresh_for(Some(live.generation), cx);
+        if live.run_error.is_some() {
+            self.error = live.run_error.clone();
+        }
+        let focus = self.state.focus.clone();
+        if (!self.grants_bound || self.grants_focus != focus) && self.pending_grants.is_none() {
+            self.refresh_grants(cx);
+        }
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.refresh_for(None, cx);
+        if let Some(window) = self.window {
+            refresh_run_rows(window, &self.host, &self.namespace, cx);
+        }
+        self.grants_bound = false;
+        if self.pending_grants.is_none() {
+            self.refresh_grants(cx);
+        }
     }
 
-    fn refresh_for(&mut self, target_generation: Option<u64>, cx: &mut Context<Self>) {
-        let Ok(json_params) = encode_params(&self.namespace, Method::RunList, &RunListParams::default())
-        else {
-            return;
-        };
-        let guard =
-            spawn_rpc(&self.host, &self.namespace, Method::RunList, json_params, cx, move |this, res, cx| {
-                this.pending_runs = None;
-                match res.and_then(|v| decode_as::<RunList>(&this.namespace, Method::RunList, v)) {
-                    Ok(list) => {
-                        if let Some(generation) = target_generation {
-                            this.generation = Some(generation);
-                        }
-                        this.state.runs = list.runs;
-                        if this
-                            .state
-                            .focus
-                            .as_ref()
-                            .is_none_or(|f| !this.state.runs.iter().any(|r| &r.uid == f))
-                        {
-                            this.state.focus = this.state.runs.first().map(|r| r.uid.clone());
-                        }
-                        this.refresh_grants(cx);
-                        this.finish(Ok(()), cx);
-                    }
-                    Err(e) => this.finish(Err(e), cx),
-                }
-            });
-        self.pending_runs = Some(guard);
+    fn reset_runs(&mut self, cx: &mut Context<Self>) {
+        let runs = self.state.runs.len();
+        self.runs.update(cx, |model, cx| {
+            model.reset_rows(runs);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     fn refresh_grants(&mut self, cx: &mut Context<Self>) {
         let params = GrantListParams { uid: self.state.focus.clone() };
         let Ok(json_params) = encode_params(&self.namespace, Method::GrantList, &params) else { return };
+        self.grants_focus = self.state.focus.clone();
+        self.grants_bound = true;
         let guard =
             spawn_rpc(&self.host, &self.namespace, Method::GrantList, json_params, cx, |this, res, cx| {
                 this.pending_grants = None;
@@ -1578,13 +2506,9 @@ impl RunQueuePanel {
 
     fn finish(&mut self, result: Result<(), crate::ClientError>, cx: &mut Context<Self>) {
         self.error = result.err().map(|e| e.to_string());
-        let (runs, grants) = (self.state.runs.len(), self.state.grants.len());
-        self.runs.update(cx, |m, cx| {
-            m.reset_rows(runs);
-            cx.notify();
-        });
-        self.grants.update(cx, |m, cx| {
-            m.reset_rows(grants);
+        let grants = self.state.grants.len();
+        self.grants.update(cx, |model, cx| {
+            model.reset_rows(grants);
             cx.notify();
         });
         // `ItemModel::lazy_table` populates rows on demand via `ModelEvent::FetchRows`.
@@ -1603,6 +2527,7 @@ impl RunQueuePanel {
                 vec![
                     Value::from(label.as_str()),
                     Value::from(run_state_label(r.state)),
+                    Value::from(r.context.as_ref().map(state::context_text).unwrap_or_default().as_str()),
                     Value::from(outcome_label(r.outcome.as_ref()).as_str()),
                     Value::from(r.queue.len().to_string().as_str()),
                     Value::from(r.workers.len().to_string().as_str()),
@@ -1693,7 +2618,8 @@ impl RunQueuePanel {
 }
 
 impl Render for RunQueuePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let weak = cx.weak_entity();
         let focus = match &self.state.focus {
             Some(uid) => self.titles.get(uid).cloned().unwrap_or_else(|| uid.clone()),
@@ -1817,6 +2743,7 @@ impl DockExtension for AgentUiDock {
         let live_key = view_key(window, &self.namespace);
         // The frames are copied for the one agent whose transcript is shown.
         let live = with_live(&live_key, |live| live.outline());
+        sync_run_rows(window, &ctx.host(), &self.namespace, &live, cx);
         let ns = self.namespace.clone();
         match surface {
             Surface::Transcript => {
@@ -1828,9 +2755,8 @@ impl DockExtension for AgentUiDock {
                 if let Some((uid, node)) = &shown {
                     panel.update(cx, |p, cx| {
                         p.sync_window(uid, node.run_epoch, node.stream_base, &node.streams, cx);
-                        if !state::is_running(&node.state) {
-                            p.settled(cx);
-                        }
+                        p.sync_live(&live, &live_key, cx);
+                        p.sync_running(state::is_running(&node.state), cx);
                     });
                 }
                 panel.into_any_element()
@@ -1871,6 +2797,7 @@ struct BodySig {
     state: String,
     progress: Option<i32>,
     decisions: Option<J>,
+    row: Option<RunRow>,
 }
 
 /// The `agent_body` surface on one of a set's node kinds: live status,
@@ -1892,7 +2819,7 @@ impl AgentBodyRenderer {
 
 /// The body state of *node*, recomputed only when its frames, state,
 /// progress or decisions moved.
-fn body_state(key: &str, node: &NodeView, ctx: &BodyCtx) -> AgentBodyState {
+fn body_state(key: &str, node: &NodeView, ctx: &BodyCtx, row: Option<&RunRow>) -> AgentBodyState {
     let streams = ctx.streams();
     let sig = BodySig {
         frames: streams.len(),
@@ -1901,13 +2828,15 @@ fn body_state(key: &str, node: &NodeView, ctx: &BodyCtx) -> AgentBodyState {
         state: node.state.clone(),
         progress: ctx.progress(),
         decisions: ctx.displays().get(agent_ui::DECISIONS_DISPLAY).cloned(),
+        row: row.cloned(),
     };
     if let Some(state) =
         BODIES.with(|c| c.borrow().get(key).filter(|(s, _)| *s == sig).map(|(_, b)| b.clone()))
     {
         return state;
     }
-    let state = AgentBodyState::from_node(&node.state, ctx.progress(), ctx.streams(), ctx.displays());
+    let mut state = AgentBodyState::from_node(&node.state, ctx.progress(), ctx.streams(), ctx.displays());
+    state.detail = state::run_summary(row);
     BODIES.with(|c| c.borrow_mut().insert(key.to_string(), (sig, state.clone())));
     state
 }
@@ -1937,13 +2866,16 @@ impl BodyRenderer for AgentBodyRenderer {
     fn build(&self, ctx: &BodyCtx, window: &mut Window, cx: &mut App) -> AnyElement {
         let uid = ctx.node.uid.clone();
         let window_id = window.window_handle().window_id();
-        with_live(&window_key(window_id, &self.namespace), |live| {
+        let (live, row) = with_live(&window_key(window_id, &self.namespace), |live| {
             if live.titles.get(&uid) != Some(&ctx.node.title) {
                 live.titles.insert(uid.clone(), ctx.node.title.clone());
             }
-            live.observe(&uid, &ctx.node.state, ctx.streams(), ctx.displays())
+            live.observe(&uid, &ctx.node.state, ctx.streams(), ctx.displays());
+            (live.outline(), live.runs.get(&uid).cloned())
         });
-        let body = body_state(&view_key(window, &format!("{}/{uid}", self.namespace)), &ctx.node, ctx);
+        sync_run_rows(window, &ctx.host(), &self.namespace, &live, cx);
+        let body =
+            body_state(&view_key(window, &format!("{}/{uid}", self.namespace)), &ctx.node, ctx, row.as_ref());
         let muted = cx.theme().muted_foreground;
         let actions: Vec<AnyElement> = body
             .quick_actions()
@@ -1966,6 +2898,18 @@ impl BodyRenderer for AgentBodyRenderer {
             .p(px(4.0))
             .min_w_0()
             .debug_selector(|| "agent-ui.body".into())
+            .when(!body.detail.is_empty(), |body_div| {
+                body_div.child(
+                    div()
+                        .debug_selector(|| "agent-ui.body.detail".into())
+                        .text_size(px(11.0 * ctx.zoom() * cx.lace().font_scale))
+                        .text_color(muted)
+                        .line_clamp(1)
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(SharedString::from(body.detail.clone())),
+                )
+            })
             .children(body.status_line().map(|line| div().text_xs().child(SharedString::from(line))))
             .when(!body.latest.is_empty(), |d| {
                 d.child(

@@ -48,6 +48,14 @@ pub struct AgentRow {
     pub label: String,
 }
 
+/// The node details `agent.options` needs before the agent has run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AgentSettings {
+    pub kind: String,
+    /// The node's parameter values by control name.
+    pub settings: BTreeMap<String, String>,
+}
+
 /// The agents a pane can show, and how it settled on one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentChoice {
@@ -82,8 +90,18 @@ pub struct Live {
     picks: u64,
     /// The agent the canvas's selection named last.
     selected: Option<String>,
-    /// Bumped when a node's state changes (the run queue re-reads).
+    /// Bumped when a node's state changes (the shared run-list read follows).
     pub generation: u64,
+    /// The newest `run.list` rows, by agent uid.
+    pub runs: BTreeMap<String, agent_ui::RunRow>,
+    /// The order the last `run.list` answer gave its rows.
+    run_order: Vec<String>,
+    /// The node details an agent that has not run needs for `agent.options`.
+    pub agent_settings: BTreeMap<String, AgentSettings>,
+    /// The last shared `run.list` error, if any.
+    pub run_error: Option<String>,
+    /// Bumped when a prompt is submitted, clearing conversation notices.
+    pub prompt_generation: u64,
 }
 
 impl Live {
@@ -91,6 +109,25 @@ impl Live {
     /// or an event told it.
     pub fn name_of(&self, uid: &str) -> String {
         self.titles.get(uid).filter(|t| !t.is_empty()).cloned().unwrap_or_else(|| uid.to_string())
+    }
+
+    /// Store the newest shared `run.list` answer without moving the graph's
+    /// generation: storing rows must not itself ask for another list.
+    pub fn observe_runs(&mut self, rows: Vec<agent_ui::RunRow>, error: Option<String>) {
+        self.run_order = rows.iter().map(|row| row.uid.clone()).collect();
+        self.runs = rows.into_iter().map(|row| (row.uid.clone(), row)).collect();
+        self.run_error = error;
+    }
+
+    /// The newest rows in the order `run.list` returned them.
+    pub fn run_rows(&self) -> impl Iterator<Item = &agent_ui::RunRow> {
+        self.run_order.iter().filter_map(|uid| self.runs.get(uid))
+    }
+
+    /// Record a submitted prompt, so transcript notices from the last edit
+    /// or reply do not outlive it.
+    pub fn note_prompt(&mut self) {
+        self.prompt_generation += 1;
     }
 
     /// Record what a body (or a host event pump) sees of *node*. Returns
@@ -165,8 +202,31 @@ impl Live {
         all: impl Fn(&str) -> bool,
         selected: Option<&str>,
     ) {
+        self.observe_graph_with_settings(agents, all, selected, &BTreeMap::new());
+    }
+
+    /// [`Self::observe_graph`], also keeping the settings an agent that has
+    /// not run needs. The settings change only when a node's kind or parameter
+    /// values change, not when the same graph is drawn again.
+    pub fn observe_graph_with_settings(
+        &mut self,
+        agents: &[(String, String)],
+        all: impl Fn(&str) -> bool,
+        selected: Option<&str>,
+        settings: &BTreeMap<String, AgentSettings>,
+    ) -> bool {
         self.nodes.retain(|uid, _| all(uid));
         self.titles.retain(|uid, _| all(uid));
+        self.runs.retain(|uid, _| all(uid));
+        self.run_order.retain(|uid| self.runs.contains_key(uid));
+        self.agent_settings.retain(|uid, _| agents.iter().any(|(agent, _)| agent == uid));
+        let mut settings_changed = false;
+        for (uid, current) in settings {
+            if self.agent_settings.get(uid) != Some(current) {
+                self.agent_settings.insert(uid.clone(), current.clone());
+                settings_changed = true;
+            }
+        }
         for (uid, title) in agents {
             if self.titles.get(uid) != Some(title) {
                 self.titles.insert(uid.clone(), title.clone());
@@ -187,6 +247,7 @@ impl Live {
         if self.focus.is_none() {
             self.focus = self.agents.as_ref().and_then(|a| a.first().cloned());
         }
+        settings_changed
     }
 
     /// Show agent *uid*: it was picked in a pane's list.
@@ -253,6 +314,11 @@ impl Live {
             picks: self.picks,
             selected: self.selected.clone(),
             generation: self.generation,
+            runs: self.runs.clone(),
+            run_order: self.run_order.clone(),
+            agent_settings: self.agent_settings.clone(),
+            run_error: self.run_error.clone(),
+            prompt_generation: self.prompt_generation,
         }
     }
 

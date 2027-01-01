@@ -53,6 +53,8 @@ struct State {
     decisions: Vec<DecisionRequest>,
     resolved: Vec<(String, Verdict)>,
     runs: Vec<RunRow>,
+    /// Options for nodes that have not run and therefore have no run row.
+    agent_options: BTreeMap<String, Vec<AgentOption>>,
     grants: Vec<GrantRow>,
     submitted: Vec<PromptSubmit>,
     cancelled: Vec<PromptCancel>,
@@ -189,11 +191,16 @@ impl FakeAgentPlugin {
     /// [`Self::add_entry`] with pictures.
     pub fn add_shown(&self, uid: &str, role: Role, body: EntryBody, pictures: Vec<Picture>) -> Entry {
         let entry = Entry { id: self.next_id("e"), role, at: None, body, pictures };
+        self.add_stored(uid, entry.clone());
+        entry
+    }
+
+    /// Append an entry with the exact wire id and time a test needs.
+    pub fn add_stored(&self, uid: &str, entry: Entry) {
         let mut s = self.state.borrow_mut();
         let session =
             s.sessions.entry(uid.to_string()).or_insert_with(|| (format!("conv-{uid}"), Vec::new()));
-        session.1.push(entry.clone());
-        entry
+        session.1.push(entry);
     }
 
     /// Hold *bytes* as a picture called *name*.
@@ -240,6 +247,11 @@ impl FakeAgentPlugin {
 
     pub fn set_runs(&self, runs: Vec<RunRow>) {
         self.state.borrow_mut().runs = runs;
+    }
+
+    /// Answer `agent.options` for a node that has no run row yet.
+    pub fn set_agent_options(&self, uid: &str, options: Vec<AgentOption>) {
+        self.state.borrow_mut().agent_options.insert(uid.to_string(), options);
     }
 
     pub fn set_grants(&self, grants: Vec<GrantRow>) {
@@ -472,6 +484,15 @@ impl FakeAgentPlugin {
             Method::RunAction => {
                 let p: RunActionParams = read(name, params)?;
                 let mut s = self.state.borrow_mut();
+                let known = match &p.action {
+                    RunAction::SetOption { .. } => s.agent_options.get(&p.uid).cloned(),
+                    _ => None,
+                };
+                if let Some(options) = known.clone()
+                    && !s.runs.iter().any(|run| run.uid == p.uid)
+                {
+                    s.runs.push(RunRow { uid: p.uid.clone(), options, ..RunRow::default() });
+                }
                 let Some(run) = s.runs.iter_mut().find(|r| r.uid == p.uid) else {
                     return Err(rpc(codes::NOT_FOUND, format!("no agent node {:?}", p.uid)));
                 };
@@ -501,7 +522,16 @@ impl FakeAgentPlugin {
                     RunAction::SetOption { option, value } => {
                         match run.options.iter_mut().find(|o| &o.id == option) {
                             Some(o) => o.value = value.clone(),
-                            None => return Err(rpc(codes::NOT_FOUND, format!("no option {option:?}"))),
+                            None => {
+                                let Some(mut options) = known else {
+                                    return Err(rpc(codes::NOT_FOUND, format!("no option {option:?}")));
+                                };
+                                let Some(current) = options.iter_mut().find(|o| &o.id == option) else {
+                                    return Err(rpc(codes::NOT_FOUND, format!("no option {option:?}")));
+                                };
+                                current.value = value.clone();
+                                run.options = options;
+                            }
                         }
                     }
                     _ => {}
@@ -527,6 +557,9 @@ impl FakeAgentPlugin {
             Method::AgentOptions => {
                 let p: AgentOptionsParams = read(name, params)?;
                 let s = self.state.borrow();
+                if let Some(options) = s.agent_options.get(&p.uid) {
+                    return Ok(answer(&AgentOptions { options: options.clone() }));
+                }
                 let run = s
                     .runs
                     .iter()
@@ -581,6 +614,9 @@ impl State {
     }
 
     fn edit(&mut self, p: SessionEdit, id: String) -> Result<SessionEdited, ClientError> {
+        if self.runs.iter().any(|run| run.uid == p.uid && run.state != RunState::Idle) {
+            return Err(rpc(codes::REFUSED, "the agent is running"));
+        }
         let missing = |what: &str| rpc(codes::NOT_FOUND, format!("no {what:?}"));
         self.all(&p.uid)?;
         let (current, entries) = self.sessions.get(&p.uid).cloned().unwrap_or_default();
@@ -632,7 +668,7 @@ impl State {
 }
 
 /// A list with its first choice in force.
-fn option(id: &str, label: &str, choices: &[&str]) -> AgentOption {
+pub fn option(id: &str, label: &str, choices: &[&str]) -> AgentOption {
     AgentOption {
         id: id.into(),
         label: label.into(),

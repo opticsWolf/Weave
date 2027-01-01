@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use gpui_kit::{Context, SharedString};
 use lace_widgets::agent::{
-    ChunkRequest, Citation, EntryId, EntryKind, Picture, Role, StatusKind, ToolOutput, ToolStatus,
-    TranscriptError, TranscriptModel, TranscriptView,
+    ChunkRequest, Citation, Entry as LaceEntry, EntryId, EntryKind, Picture, Role, StatusKind, ToolOutput,
+    ToolStatus, TranscriptError, TranscriptModel, TranscriptView,
 };
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
@@ -332,6 +332,9 @@ pub struct TranscriptBinding {
     scrollback: Scrollback,
     /// Wire entry id → Lace entry.
     by_wire: BTreeMap<String, EntryId>,
+    /// Lace message row → the wire id of the message itself (not a tool
+    /// result that shares its call's row, or a citation row beside it).
+    message_wire: BTreeMap<EntryId, String>,
     /// Tool call id → its Lace entry, so a result folds under its call.
     calls: BTreeMap<String, EntryId>,
     /// The message live text appends to.
@@ -411,6 +414,18 @@ enum Mapped {
     Result { call: String, tool: String, output: ToolOutput, status: ToolStatus },
 }
 
+struct Reconciled {
+    wire: String,
+    id: EntryId,
+    at: Option<i64>,
+    message: bool,
+    set_time: bool,
+}
+
+fn same_text(a: &str, b: &str) -> bool {
+    a.trim_end() == b.trim_end()
+}
+
 fn map_entry(entry: &Entry) -> Mapped {
     match &entry.body {
         EntryBody::Message { content, citations } => {
@@ -458,9 +473,31 @@ impl TranscriptBinding {
         &self.scrollback
     }
 
+    /// The live run epoch whose frames this binding has applied.
+    pub fn stream_epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// The Lace entry a wire entry became.
     pub fn entry_for(&self, wire_id: &str) -> Option<EntryId> {
         self.by_wire.get(wire_id).copied()
+    }
+
+    /// The wire id of the message a Lace row shows, for reply/fork/rewind.
+    pub fn wire_for_message(&self, id: EntryId) -> Option<&str> {
+        self.message_wire.get(&id).map(String::as_str)
+    }
+
+    /// Forget the shown conversation before reading another one. The live
+    /// stream position stays: frames already applied must not be applied to
+    /// the new history a second time, and the next run keeps its own epoch.
+    pub fn clear_history(&mut self) {
+        self.session = None;
+        self.scrollback = Scrollback::Unloaded;
+        self.by_wire.clear();
+        self.message_wire.clear();
+        self.calls.clear();
+        self.open = None;
     }
 
     /// Load the next older page above what is shown. Returns how many wire
@@ -553,6 +590,113 @@ impl TranscriptBinding {
         page.entries.len()
     }
 
+    /// Whether a stored entry is the live row *row* shows. Tool calls and
+    /// their results meet by call id; other entries meet by kind and text,
+    /// ignoring trailing whitespace the live stream may not have flushed.
+    fn entry_matches(&self, entry: &Entry, row: &LaceEntry) -> bool {
+        match (&entry.body, &row.kind) {
+            (EntryBody::Message { content, .. }, EntryKind::Message { role: shown_role, text }) => {
+                *shown_role == role(entry.role) && same_text(text, &message_text(content))
+            }
+            (EntryBody::ToolCall { call, .. }, EntryKind::ToolCall { .. }) => {
+                self.calls.get(call) == Some(&row.id)
+            }
+            (
+                EntryBody::ToolResult { call, content, is_error, .. },
+                EntryKind::ToolCall { output: Some(output), status, .. },
+            ) => {
+                self.calls.get(call) == Some(&row.id)
+                    && same_text(output.preview(), content.shown())
+                    && *status == if *is_error { ToolStatus::Failed } else { ToolStatus::Ok }
+            }
+            (EntryBody::Notice { text }, EntryKind::Status { label, .. }) => same_text(label, text),
+            _ => false,
+        }
+    }
+
+    /// Take final wire ids and times from the newest page after a run. True
+    /// means every stored entry matched the suffix shown live, so the rows,
+    /// their folded outputs and the scroll position can stay as they are.
+    /// False asks the panel to clear and show the page instead.
+    pub fn reconcile_finished(&mut self, page: &HistoryPage, sink: &mut impl TranscriptSink) -> bool {
+        let mut matched = Vec::new();
+        {
+            let model = sink.model();
+            let mut wire_at = page.entries.len();
+            let mut row_at = model.len();
+            if wire_at == 0 && row_at != 0 {
+                return false;
+            }
+            while wire_at > 0 {
+                while row_at > 0
+                    && matches!(model.get(row_at - 1).map(|entry| &entry.kind), Some(EntryKind::Citations(_)))
+                {
+                    row_at -= 1;
+                }
+                wire_at -= 1;
+                let entry = &page.entries[wire_at];
+                let Some(row) = row_at.checked_sub(1).and_then(|ix| model.get(ix)) else {
+                    return false;
+                };
+                if let EntryBody::ToolResult { call, .. } = &entry.body
+                    && wire_at > 0
+                    && let EntryBody::ToolCall { call: previous, .. } = &page.entries[wire_at - 1].body
+                    && previous == call
+                {
+                    let call_entry = &page.entries[wire_at - 1];
+                    if !self.entry_matches(entry, row) || !self.entry_matches(call_entry, row) {
+                        return false;
+                    }
+                    matched.push(Reconciled {
+                        wire: entry.id.clone(),
+                        id: row.id,
+                        at: None,
+                        message: false,
+                        set_time: false,
+                    });
+                    matched.push(Reconciled {
+                        wire: call_entry.id.clone(),
+                        id: row.id,
+                        at: made_at(call_entry),
+                        message: false,
+                        set_time: true,
+                    });
+                    wire_at -= 1;
+                    row_at -= 1;
+                    continue;
+                }
+                if !self.entry_matches(entry, row) {
+                    return false;
+                }
+                matched.push(Reconciled {
+                    wire: entry.id.clone(),
+                    id: row.id,
+                    at: made_at(entry),
+                    message: matches!(entry.body, EntryBody::Message { .. }),
+                    set_time: true,
+                });
+                row_at -= 1;
+            }
+        }
+        for found in matched {
+            self.by_wire.insert(found.wire.clone(), found.id);
+            if found.message {
+                self.message_wire.insert(found.id, found.wire);
+            }
+            if found.set_time {
+                let _ = sink.set_time(found.id, found.at);
+            }
+        }
+        self.session = Some(page.session.clone());
+        if matches!(self.scrollback, Scrollback::Unloaded) {
+            self.scrollback = match &page.before {
+                Some(cursor) => Scrollback::More(cursor.clone()),
+                None => Scrollback::Start,
+            };
+        }
+        true
+    }
+
     /// Put *entries* (oldest first) above what is shown.
     fn prepend(&mut self, entries: &[Entry], sink: &mut impl TranscriptSink) {
         // Build the rows first: a result whose call is in this page folds
@@ -560,6 +704,7 @@ impl TranscriptBinding {
         let mut rows: Vec<EntryKind> = Vec::new();
         let mut times: Vec<Option<i64>> = Vec::new();
         let mut wire_rows: Vec<(String, usize)> = Vec::new();
+        let mut message_rows: Vec<(String, usize)> = Vec::new();
         let mut page_calls: BTreeMap<String, usize> = BTreeMap::new();
         let mut late_results: Vec<(EntryId, ToolOutput, ToolStatus)> = Vec::new();
         let mut late_pictures: Vec<(EntryId, Vec<Picture>)> = Vec::new();
@@ -569,6 +714,9 @@ impl TranscriptBinding {
                 Mapped::Rows(kinds) => {
                     if let Some(call) = call_id(entry) {
                         page_calls.insert(call.to_string(), rows.len());
+                    }
+                    if matches!(entry.body, EntryBody::Message { .. }) {
+                        message_rows.push((entry.id.clone(), rows.len()));
                     }
                     wire_rows.push((entry.id.clone(), rows.len()));
                     shown.push((rows.len(), pictures(entry)));
@@ -621,6 +769,9 @@ impl TranscriptBinding {
         for (wire, ix) in wire_rows {
             self.by_wire.insert(wire, ids[ix]);
         }
+        for (wire, ix) in message_rows {
+            self.message_wire.insert(ids[ix], wire);
+        }
         for (call, ix) in page_calls {
             self.calls.entry(call).or_insert(ids[ix]);
         }
@@ -652,6 +803,9 @@ impl TranscriptBinding {
                         let _ = sink.set_pictures(id, pictures);
                     }
                     self.by_wire.insert(entry.id.clone(), id);
+                    if matches!(entry.body, EntryBody::Message { .. }) {
+                        self.message_wire.insert(id, entry.id.clone());
+                    }
                     if let Some(call) = call_id(entry) {
                         self.calls.insert(call.to_string(), id);
                     }
