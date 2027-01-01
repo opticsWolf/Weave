@@ -1770,7 +1770,7 @@ impl ComposerPanel {
     }
 
     /// Record a successful pick locally too, including the empty value that
-    /// means "Default", so an older `agent.options` answer cannot put
+    /// means "Not set", so an older `agent.options` answer cannot put
     /// the previous choice back while `run.list` is on its way.
     fn option_picked(&mut self, key: &OptionsKey, option: &str, value: String, cx: &mut Context<Self>) {
         if let Some(current) =
@@ -2100,7 +2100,7 @@ impl Render for ComposerPanel {
         }
         let uid = self.uid.clone().unwrap_or_default();
         let weak = cx.weak_entity();
-        let mut pickers = div().flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(4.0));
+        let mut pickers = div().flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(10.0));
         let mut has_pickers = false;
         for option in self.options.iter().filter(|option| !option.choices.is_empty()) {
             has_pickers = true;
@@ -2108,7 +2108,7 @@ impl Render for ComposerPanel {
             let values: Vec<String> = std::iter::once(String::new())
                 .chain(option.choices.iter().map(|choice| choice.value.clone()))
                 .collect();
-            let items = std::iter::once(SharedString::from("Default"))
+            let items = std::iter::once(SharedString::from("Not set"))
                 .chain(option.choices.iter().map(|choice| SharedString::from(choice.label.clone())));
             let selected = if option.value.is_empty() {
                 Some(0)
@@ -2137,6 +2137,10 @@ impl Render for ComposerPanel {
                     .id(SharedString::from(format!("agent-ui-option-{uid}-{option_id}-tip")))
                     .debug_selector(move || selector.clone())
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(muted_line(option.label.clone(), cx))
                     .child(combo),
             );
         }
@@ -2153,7 +2157,7 @@ impl Render for ComposerPanel {
                 .py(px(4.0))
                 .child(pickers)
                 .children(context.map(|context| {
-                    div().flex_1().flex().justify_end().child(context_control(context, cx)).into_any_element()
+                    div().flex_none().ml_auto().child(context_control(context, cx)).into_any_element()
                 }))
                 .children(loading.then(|| muted_line("Reading the agent's models…", cx)))
                 .into_any_element()
@@ -2483,7 +2487,10 @@ impl RunQueuePanel {
         {
             self.state.focus = self.state.runs.first().map(|row| row.uid.clone());
         }
-        self.titles = live.titles.clone();
+        if self.titles != live.titles {
+            self.titles = live.titles.clone();
+            self.reset_runs(cx);
+        }
         if self.run_error != live.run_error {
             self.run_error = live.run_error.clone();
             self.error = self.run_error.clone();
@@ -2550,8 +2557,13 @@ impl RunQueuePanel {
             .skip(first)
             .take(count)
             .map(|r| {
-                let label =
-                    if r.label.is_empty() { r.uid.clone() } else { format!("{} ({})", r.label, r.uid) };
+                // Its name on the canvas, as everywhere else in the panels.
+                let title = self.titles.get(&r.uid).filter(|t| !t.is_empty());
+                let label = match title {
+                    Some(title) => title.clone(),
+                    None if r.label.is_empty() => r.uid.clone(),
+                    None => format!("{} ({})", r.label, r.uid),
+                };
                 vec![
                     Value::from(label.as_str()),
                     Value::from(run_state_label(r.state)),
