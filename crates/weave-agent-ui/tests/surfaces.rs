@@ -337,6 +337,7 @@ fn decisions_list_resolve_and_follow_the_display_event() {
     assert_eq!(decisions.len(), 1);
     let card = state::card_request(decisions.pending().next().unwrap());
     assert_eq!(card.title.as_ref(), "fs.write");
+    assert_eq!(card.kind.as_deref(), Some("coder"), "who asks, not the id of a node");
 
     decisions.resolve(&api, "d-1", state::verdict(Decision::Always), None).unwrap();
     assert_eq!(plugin.resolved(), vec![("d-1".to_string(), Verdict::Always)]);

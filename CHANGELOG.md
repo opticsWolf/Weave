@@ -26,6 +26,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   panel is too low for what is in them.
 - The transcript loads older entries by itself as you scroll up. The **Load
   older** button is gone; **Try again** shows when a page did not arrive.
+- A question in **Decisions** shows the name of the agent that asks, not an id.
 - The status bar takes more lines when its text is long.
 - The button that folds a panel's side away has its icon again.
 - The File menu reads New, Open, Recent Files, then Save and Save As.

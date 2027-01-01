@@ -83,15 +83,14 @@ pub fn verdict(decision: Decision) -> Verdict {
     }
 }
 
-/// A pending decision as Lace's card shows it: the tool as the title, the
-/// agent, chain and reason as the summary, the diff or dry run as the
-/// preview (the preview text of an offloaded diff).
+/// A pending decision as Lace's card shows it: the tool as the title, who
+/// asks as the badge (the node's id only when the plugin names no agent), the
+/// chain and reason as the summary, the diff or dry run as the preview (the
+/// preview text of an offloaded diff).
 pub fn card_request(request: &DecisionRequest) -> lace::DecisionRequest {
     let mut summary = Vec::new();
     if !request.chain.is_empty() {
         summary.push(request.chain.join(" › "));
-    } else if !request.agent.is_empty() {
-        summary.push(request.agent.clone());
     }
     if !request.reason.is_empty() {
         summary.push(request.reason.clone());
@@ -104,8 +103,8 @@ pub fn card_request(request: &DecisionRequest) -> lace::DecisionRequest {
         }),
         None => lace::DecisionPreview::Text(request.args.shown().to_string()),
     };
-    let mut card =
-        lace::DecisionRequest::new(request.tool.clone()).preview(preview).kind(request.uid.clone());
+    let asks = if request.agent.is_empty() { &request.uid } else { &request.agent };
+    let mut card = lace::DecisionRequest::new(request.tool.clone()).preview(preview).kind(asks.clone());
     if !summary.is_empty() {
         card = card.summary(summary.join(" — "));
     }
