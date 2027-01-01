@@ -88,11 +88,11 @@ gpui-kit = { version = "=1.0.0", default-features = false }
 # a field and the submenu delays; v0.5.7 a scrollbar in long menus, v0.5.9 the
 # window's title bar and the dialogs, v0.5.11 icons on panel tabs, and v0.5.10 no longer hangs on a malformed
 # front matter block in Markdown.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15" }
-lace-markdown = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15", default-features = false }
-lace-viz = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15", default-features = false }
-lace-viz-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15", default-features = false }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15" }
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16" }
+lace-markdown = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16", default-features = false }
+lace-viz = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16", default-features = false }
+lace-viz-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16", default-features = false }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
@@ -110,9 +110,9 @@ sha2 = "0.10"
 # Lace's inset scrollbar track and the same front matter guard. Not `gpui-fast-d3d11`: Weave does not use
 # shared-texture.
 [patch.crates-io]
-gpui-fast = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15" }
+gpui-fast = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16" }
 gpui-fast-windows = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
-gpui-base = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.15" }
+gpui-base = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.16" }
 
 [profile.release]
 lto = "thin"

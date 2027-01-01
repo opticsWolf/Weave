@@ -1423,8 +1423,8 @@ fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppCon
 
 /// Pick entry *i* of node *uid*'s dropdown *name*: open it with a click,
 /// then click the row in its list. Lace's `ComboBox` list has rows
-/// `control_height - 2` tall, the first over the combo's own face
-/// (measured: it spans -10 to +13 px from the combo's top at height 24).
+/// `control_height - 2` tall and hangs 2 px below the combo, with a 1 px
+/// border and 3 px before its first row.
 fn pick(s: &mut Shell, uid: &str, name: &str, i: usize) {
     use lace_widgets::ActiveStyle as _;
     let b = s
@@ -1434,7 +1434,7 @@ fn pick(s: &mut Shell, uid: &str, name: &str, i: usize) {
     s.vcx.simulate_click(b.center(), Modifiers::none());
     s.vcx.run_until_parked();
     let h = s.vcx.update(|_, cx| cx.lace().control_height);
-    let y = b.top() + gpui_kit::px(1.5 + (h - 2.0) * i as f32);
+    let y = b.bottom() + gpui_kit::px(6.0 + (h - 2.0) * (i as f32 + 0.5));
     s.vcx.simulate_click(gpui_kit::point(b.left() + gpui_kit::px(20.0), y), Modifiers::none());
     s.vcx.run_until_parked();
     refresh(s);
