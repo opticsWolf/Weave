@@ -41,7 +41,7 @@ use lace_widgets::agent::{
     ChunkRequest, ComposerEvent, Decision, DecisionCard, Picture, PromptComposer, Submission,
     TranscriptEvent, TranscriptView,
 };
-use lace_widgets::controls::{ComboBox, PushButton, ToolButton};
+use lace_widgets::controls::{ComboBox, PushButton, ScrollArea, ToolButton};
 use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use lace_widgets::views::{Column, Delegate, ItemModel, ItemView, Mode, ModelEvent, Value};
 use serde_json::Value as J;
@@ -427,7 +427,13 @@ fn spawn_body_action(
 }
 
 fn muted_line(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    div().px(px(6.0)).text_xs().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
+    div()
+        .flex_none()
+        .px(px(6.0))
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+        .into_any_element()
 }
 
 fn header(title: impl Into<SharedString>, cx: &App) -> gpui_kit::gpui::Div {
@@ -437,12 +443,20 @@ fn header(title: impl Into<SharedString>, cx: &App) -> gpui_kit::gpui::Div {
 fn header_row(cx: &App) -> gpui_kit::gpui::Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
         .gap(px(6.0))
         .px(px(6.0))
         .py(px(4.0))
         .text_sm()
         .text_color(cx.theme().muted_foreground)
+}
+
+/// A pane's column: as high as its panel, and it scrolls where what it holds
+/// needs more. *name* is its surface's.
+fn pane(name: &'static str) -> ScrollArea {
+    let body = div().flex().flex_col().debug_selector(move || format!("agent-ui.{name}"));
+    ScrollArea::with(SharedString::from(format!("agent-ui-{name}")), body).lane_on_overflow()
 }
 
 /// The agents a pane can show, and the live buffer a pick goes to.
@@ -520,6 +534,8 @@ pub struct TranscriptPanel {
     agents: AgentList,
     binding: Option<TranscriptBinding>,
     pending_page: Option<CallGuard>,
+    /// The last page did not arrive.
+    page_failed: bool,
     pending_chunks: BTreeMap<lace_widgets::agent::EntryId, CallGuard>,
     pending_pictures: BTreeMap<SharedString, CallGuard>,
     /// The window it is drawn in, for its file dialog.
@@ -542,6 +558,7 @@ impl TranscriptPanel {
         let subscription = cx.subscribe(&view, |this, view, event: &TranscriptEvent, cx| match event {
             TranscriptEvent::FetchChunk(request) => this.fetch(view, request.clone(), cx),
             TranscriptEvent::FetchPicture(picture) => this.fetch_picture(picture.clone(), Vec::new(), cx),
+            TranscriptEvent::OlderWanted => this.load_older(cx),
             TranscriptEvent::SavePicture { picture, bytes } => {
                 this.save_picture(picture, Arc::clone(bytes), cx)
             }
@@ -554,6 +571,7 @@ impl TranscriptPanel {
             agents: AgentList::default(),
             binding: None,
             pending_page: None,
+            page_failed: false,
             pending_chunks: BTreeMap::new(),
             pending_pictures: BTreeMap::new(),
             window: None,
@@ -736,6 +754,7 @@ impl TranscriptPanel {
     ) {
         if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
             self.pending_page = None;
+            self.page_failed = false;
             self.pending_chunks.clear();
             self.pending_pictures.clear();
             self.view.update(cx, |v, cx| v.clear(cx));
@@ -755,7 +774,8 @@ impl TranscriptPanel {
         self.view.update(cx, |v, cx| binding.finish_run(&mut ViewSink { view: v, cx }));
     }
 
-    /// Page in the next older entries asynchronously.
+    /// Page in the next older entries asynchronously: the first page, then
+    /// one whenever the view comes near its first entry.
     pub fn load_older(&mut self, cx: &mut Context<Self>) {
         let Some(binding) = self.binding.as_ref() else { return };
         let Some(params) = binding.older_params() else { return };
@@ -769,6 +789,7 @@ impl TranscriptPanel {
             cx,
             move |this, res, cx| {
                 this.pending_page = None;
+                this.page_failed = false;
                 if this.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid.as_str()) {
                     return;
                 }
@@ -777,6 +798,7 @@ impl TranscriptPanel {
                         if let Some(binding) = this.binding.as_mut() {
                             this.view.update(cx, |v, cx| {
                                 binding.apply_page(&page, &mut ViewSink { view: v, cx });
+                                v.set_older(matches!(binding.scrollback(), Scrollback::More(_)), cx);
                             });
                         }
                         this.error = None;
@@ -785,7 +807,10 @@ impl TranscriptPanel {
                     Err(ClientError::Rpc { code, .. }) if code == agent_ui::codes::NOT_FOUND => {
                         this.error = None;
                     }
-                    Err(e) => this.error = Some(e.to_string()),
+                    Err(e) => {
+                        this.page_failed = true;
+                        this.error = Some(e.to_string());
+                    }
                 }
                 cx.notify();
             },
@@ -797,13 +822,14 @@ impl TranscriptPanel {
 impl Render for TranscriptPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window = Some(window.window_handle());
-        let more = self.binding.as_ref().is_some_and(|b| !matches!(b.scrollback(), Scrollback::Start));
         let weak = cx.weak_entity();
         let mut head = self.agents.head("transcript", self.binding.as_ref().map(|b| b.uid.as_str()), cx);
-        if more {
-            head = head.child(PushButton::new("agent-ui-load-older", "Load older").on_click(move |_, cx| {
+        // Pages load by themselves; one that did not arrive is asked for again.
+        if self.page_failed {
+            let again = PushButton::new("agent-ui-load-again", "Try again").on_click(move |_, cx| {
                 let _ = weak.update(cx, |p, cx| p.load_older(cx));
-            }));
+            });
+            head = head.child(div().debug_selector(|| "agent-ui-load-again".into()).child(again));
         }
         div()
             .flex()
@@ -858,6 +884,7 @@ impl ComposerPanel {
             PromptComposer::new("agent-ui-composer", window, cx)
                 .modes(SUBMIT_MODES.iter().map(|m| submit_mode_label(*m)))
                 .accept_files(true)
+                .fill()
         });
         let subscription = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit(submission) => this.submit(submission, cx),
@@ -1183,11 +1210,7 @@ impl Render for ComposerPanel {
                 let _ = weak.update(cx, |p, cx| p.cancel(cx));
             }));
         }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .debug_selector(|| "agent-ui.composer".into())
+        pane("composer")
             .child(head)
             .children(held.map(|text| muted_line(text, cx)))
             .child(self.composer.clone())
@@ -1388,14 +1411,8 @@ impl Render for DecisionsPanel {
             })
             .collect();
         let empty = cards.is_empty();
-        div()
-            .id("agent-ui-decisions")
-            .debug_selector(|| "agent-ui.decisions".into())
-            .flex()
-            .flex_col()
+        pane("decisions")
             .gap(px(6.0))
-            .size_full()
-            .overflow_y_scroll()
             .child(header(format!("Decisions — {} waiting", self.state.len()), cx))
             .children(self.error.clone().map(|e| muted_line(e, cx)))
             .when(empty, |d| d.child(muted_line("Nothing is waiting on you.", cx)))
@@ -1682,11 +1699,7 @@ impl Render for RunQueuePanel {
             Some(uid) => self.titles.get(uid).cloned().unwrap_or_else(|| uid.clone()),
             None => "—".into(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .debug_selector(|| "agent-ui.run_queue".into())
+        pane("run_queue")
             .child(header(format!("Runs — {}", self.state.runs.len()), cx).child(
                 PushButton::new("agent-ui-runs-refresh", "Refresh").on_click(move |_, cx| {
                     let _ = weak.update(cx, |p, cx| p.refresh(cx));
@@ -1695,7 +1708,13 @@ impl Render for RunQueuePanel {
             .children(self.error.clone().map(|e| muted_line(e, cx)))
             .child(div().flex_1().min_h(px(80.0)).child(self.runs_view.clone()))
             .child(header(format!("Access — {focus}"), cx))
-            .child(div().flex_1().min_h(px(80.0)).child(self.grants_view.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(80.0))
+                    .debug_selector(|| "agent-ui.run_queue.access".into())
+                    .child(self.grants_view.clone()),
+            )
     }
 }
 
@@ -1763,6 +1782,27 @@ impl DockExtension for AgentUiDock {
         // A decision waits for a human, and the transcript is the agent's
         // face; the rest open when someone looks.
         matches!(self.surface, Some(Surface::Transcript) | Some(Surface::Decisions))
+    }
+
+    fn icon(&self) -> Option<&'static str> {
+        match self.surface? {
+            Surface::Composer => Some("message-plus"),
+            Surface::RunQueue => Some("list-check"),
+            Surface::Transcript => Some("messages"),
+            Surface::Decisions => Some("gavel"),
+            _ => None,
+        }
+    }
+
+    fn rank(&self) -> u32 {
+        // The prompt before the run queue, the transcript before the decisions.
+        match self.surface {
+            Some(Surface::Composer) => 0,
+            Some(Surface::RunQueue) => 1,
+            Some(Surface::Transcript) => 2,
+            Some(Surface::Decisions) => 3,
+            _ => 4,
+        }
     }
 
     fn build(&self, ctx: &DockCtx, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -1148,14 +1148,16 @@ impl<'a> MenuSnapshot<'a> {
         });
         let ext = self.extensions.dock_extensions().map(|ext| {
             let open = self.ext_open.get(ext.id()).copied().unwrap_or(false);
-            Entry::new(
+            let entry = Entry::new(
                 ext.title().to_string(),
                 MenuItem::ToggleExtPanel(ext.id().to_string()),
                 format!("menu:ext-panel:{}", ext.id()),
-            )
-            .icon("layout-sidebar-right")
-            .checked(open)
-            .row()
+            );
+            let entry = match ext.icon().and_then(|stem| crate::icons::header_icon(stem, 400)) {
+                Some(svg) => entry.node_icon(Some(svg)),
+                None => entry.icon("layout-sidebar-right"),
+            };
+            entry.checked(open).row()
         });
         panels.chain(ext).collect()
     }

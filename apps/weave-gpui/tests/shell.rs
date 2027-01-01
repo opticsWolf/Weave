@@ -3642,6 +3642,80 @@ fn extension_dock_panels_open_toggle_in_menu_and_hide_on_close(cx: &mut TestAppC
     assert!(s.view.read_with(&s.vcx, |w, _| w.extensions().has_dock_extension("acme.monitor")));
 }
 
+/// Extension panels stand by their rank, whatever their ids say and whichever
+/// was opened first.
+#[gpui_kit::test]
+fn extension_panels_stand_in_the_order_of_their_ranks(cx: &mut TestAppContext) {
+    use weave_gpui::weave_gpui_ext::{DockCtx, DockExtension, ExtensionRegistry};
+
+    struct Ranked(&'static str, u32, bool);
+    impl DockExtension for Ranked {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn title(&self) -> &str {
+            self.0
+        }
+
+        fn default_open(&self) -> bool {
+            self.2
+        }
+
+        fn icon(&self) -> Option<&'static str> {
+            Some("messages")
+        }
+
+        fn rank(&self) -> u32 {
+            self.1
+        }
+
+        fn build(
+            &self,
+            _ctx: &DockCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
+            use gpui_kit::{div, prelude::*};
+            div().into_any_element()
+        }
+    }
+
+    let set = || {
+        let mut reg = ExtensionRegistry::new();
+        reg.register_dock(Ranked("x.a", 3, true))
+            .register_dock(Ranked("x.b", 1, true))
+            .register_dock(Ranked("x.c", 2, false));
+        reg
+    };
+    let reg = set();
+    cx.update(gpui_kit::init);
+    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
+        WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg)
+    });
+    let view = win.root(cx).unwrap();
+    let vcx = VisualTestContext::from_window(win.into(), cx);
+    vcx.run_until_parked();
+    let mut s = Shell { view, vcx };
+    let order = |s: &Shell| {
+        let dock = s.view.read_with(&s.vcx, |w, cx| w.docks.dock_state(cx)).to_string();
+        let mut found: Vec<(usize, &str)> = ["x.a", "x.b", "x.c"]
+            .iter()
+            .filter_map(|id| Some((dock.find(&format!("ext:{id}"))?, *id)))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&s), ["x.b", "x.a"]);
+
+    s.view.update(&mut s.vcx, |w, cx| w.docks.toggle_ext_panel(&set(), "x.c", cx));
+    s.vcx.run_until_parked();
+    assert_eq!(order(&s), ["x.b", "x.c", "x.a"], "the one opened last is between them");
+    let c = s.view.read_with(&s.vcx, |w, _| w.docks.ext_panel_entity("x.c")).unwrap();
+    let icon = s.vcx.update(|_, cx| lace_gpui::dock_icons::tab_icon(c.entity_id().into(), cx));
+    assert!(icon.is_some(), "its own icon is on its tab");
+}
+
 #[gpui_kit::test]
 fn live_slow_task_polling_updates_progress_and_status_mid_compute(cx: &mut TestAppContext) {
     use weave_view::form::PROGRESS_STEPS;

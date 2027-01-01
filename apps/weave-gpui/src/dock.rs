@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use gpui_kit::component::Icon;
 use gpui_kit::component::dock::{
-    BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel,
-    PanelControl, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle,
+    BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, InsertTarget, PaneRef,
+    Panel as DockPanel, PanelControl, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
@@ -300,6 +300,27 @@ fn dock_placement(side: weave_gpui_ext::DockSide) -> DockPlacement {
     }
 }
 
+/// Move the tab of *panel*, just added in *placement*, before the first of
+/// *after* in its tab group, if one is there.
+fn put_before(
+    area: &mut DockArea,
+    placement: DockPlacement,
+    panel: PanelId,
+    after: &[PanelId],
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let Some(tree) = area.layout(placement) else { return };
+    let Some(node) = tree.find_panel_node(panel) else { return };
+    let ix = tree.find_node(node).and_then(|found| match found.kind() {
+        PaneRef::Tabs { panels, .. } => panels.iter().position(|held| after.contains(held)),
+        PaneRef::Split { .. } => None,
+    });
+    if ix.is_some() {
+        area.move_panel(panel, InsertTarget::Tabs { node, ix, activate: true }, window, cx);
+    }
+}
+
 /// A dock state's tree as a layout of the panels in *views*, each once
 /// (`used`); what it names that is not there is left out.
 fn rebuild(
@@ -574,8 +595,9 @@ impl DockHost {
         if let Some(s) = &self.sidebars {
             s.update(app, |s, _| s.pinnable(&v, None));
         }
-        // A plugin's panel carries its plugin's icon.
-        if let Some(svg) = crate::icons::plugin_of(id).and_then(crate::icons::menu_icon) {
+        // Its own icon, or its plugin's.
+        let plugin = || crate::icons::plugin_of(id).and_then(crate::icons::menu_icon);
+        if let Some(svg) = ext.icon().and_then(|stem| crate::icons::header_icon(stem, 400)).or_else(plugin) {
             set_tab_icon(&v, Some(Icon::empty().data(&svg)), app);
         }
         self.ext_panel_views.insert(id.to_string(), v.clone());
@@ -839,7 +861,7 @@ impl DockHost {
         self.retire_empty_docks(area, window, app);
         let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
             parts.extensions.dock_extensions().cloned().collect();
-        for ext in exts {
+        for (at, ext) in exts.iter().enumerate() {
             if !self.ext_open.get(ext.id()).copied().unwrap_or(false) {
                 continue;
             }
@@ -853,9 +875,15 @@ impl DockHost {
             }
             if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let placement = dock_placement(ext.placement());
-                let handle = panel_handle(view);
+                let (id, handle) = (PanelId::from(view.entity_id()), panel_handle(view));
+                let after: Vec<PanelId> = exts[at + 1..]
+                    .iter()
+                    .filter_map(|later| self.ext_panel_views.get(later.id()))
+                    .map(|later| PanelId::from(later.entity_id()))
+                    .collect();
                 area.update(app, |a, cx| {
-                    a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx)
+                    a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx);
+                    put_before(a, placement, id, &after, window, cx);
                 });
             }
         }

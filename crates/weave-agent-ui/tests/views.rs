@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use gpui_kit::gpui::ListOffset;
 use gpui_kit::{
     AnyElement, App, Render, TestAppContext, VisualTestContext, Window, WindowHandle, prelude::*,
 };
@@ -36,6 +37,8 @@ const NS: &str = "fakeagent";
 struct FakeHost {
     plugin: Rc<FakeAgentPlugin>,
     status: RefCell<Vec<String>>,
+    /// The plugin does not answer.
+    down: std::cell::Cell<bool>,
 }
 
 impl ExtensionHost for FakeHost {
@@ -44,6 +47,9 @@ impl ExtensionHost for FakeHost {
     fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
 
     fn call_control(&self, method: &str, params: J, _cx: &mut App) -> Result<J, ViewError> {
+        if self.down.get() {
+            return Err(ViewError::new(ViewError::TRANSPORT, "no answer"));
+        }
         self.plugin.call(method, params).map_err(|e| match e {
             ClientError::Rpc { code, message } => ViewError::new(code, message),
             other => ViewError::new(ViewError::TRANSPORT, other.to_string()),
@@ -56,7 +62,7 @@ impl ExtensionHost for FakeHost {
 }
 
 fn host(plugin: &Rc<FakeAgentPlugin>) -> Rc<FakeHost> {
-    Rc::new(FakeHost { plugin: plugin.clone(), status: RefCell::new(Vec::new()) })
+    Rc::new(FakeHost { plugin: plugin.clone(), status: RefCell::new(Vec::new()), down: Default::default() })
 }
 
 type Build = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -98,6 +104,61 @@ fn redraw(vcx: &mut VisualTestContext) {
 
 fn node(uid: &str, state: &str) -> NodeView {
     NodeView::from_json(&json!({"uid": uid, "kind": "agent", "title": "Coder", "state": state}))
+}
+
+#[test]
+fn the_agent_panels_have_an_order_and_an_icon_each() {
+    let registry = registry();
+    let docks: Vec<(&str, Option<&str>)> =
+        registry.dock_extensions().map(|dock| (dock.title(), dock.icon())).collect();
+    assert_eq!(
+        docks,
+        [
+            ("Prompt", Some("message-plus")),
+            ("Run queue", Some("list-check")),
+            ("Transcript", Some("messages")),
+            ("Decisions", Some("gavel")),
+            ("flame_graph (fallback)", None),
+        ]
+    );
+}
+
+/// The prompt's text box and the run queue at the height their panel has.
+#[gpui_kit::test]
+fn the_prompt_fills_its_panel_and_a_low_panel_scrolls(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let host: Rc<dyn ExtensionHost> = host(&plugin);
+    let registry = registry();
+    let height = Rc::new(std::cell::Cell::new(400.0_f32));
+    let shown = height.clone();
+    let mut vcx = mount(cx, move |window, cx| {
+        let mut row = gpui_kit::div().flex().w(gpui_kit::px(900.0)).h(gpui_kit::px(shown.get()));
+        for surface in ["composer", "run_queue"] {
+            let id = dock_id(NS, surface);
+            let ctx = DockCtx::new(id.clone(), host.clone());
+            let body = registry.dock_arc(&id).unwrap().build(&ctx, window, cx);
+            row = row.child(gpui_kit::div().w(gpui_kit::px(450.0)).h_full().child(body));
+        }
+        row.into_any_element()
+    });
+    let frame = |vcx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            redraw(vcx);
+            vcx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        redraw(vcx);
+        let text = vcx.debug_bounds("composer-text").expect("the text box").size.height;
+        let access = vcx.debug_bounds("agent-ui.run_queue.access").expect("the second table");
+        (f32::from(text), f32::from(access.size.height), f32::from(access.bottom()))
+    };
+    let (text, access, bottom) = frame(&mut vcx);
+    assert!(text > 280.0, "{text}");
+    assert!(access > 120.0 && bottom <= 400.5, "{access} {bottom}");
+
+    height.set(90.0);
+    let (text, access, bottom) = frame(&mut vcx);
+    assert!(text >= 40.0, "{text}");
+    assert!(access >= 79.0 && bottom > 90.0, "what does not fit is below, to scroll to: {access} {bottom}");
 }
 
 /// What the registry made of a set declaring every surface and one unknown.
@@ -242,6 +303,56 @@ fn every_surface_draws_and_binds_over_its_namespace(cx: &mut TestAppContext) {
     assert!(cached_views_for(window) > 0);
     prune_window(window);
     assert_eq!(cached_views_for(window), 0);
+}
+
+/// Older pages come as the first entries come near; no button asks for them.
+#[gpui_kit::test]
+fn the_transcript_loads_older_entries_as_it_is_scrolled_up(cx: &mut TestAppContext) {
+    init(cx);
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    for i in 0..120 {
+        plugin.add_message("n", Role::User, &format!("m{i:03}"));
+    }
+    let host = host(&plugin);
+    let shared: Rc<dyn ExtensionHost> = host.clone();
+    let (panel, vcx) = cx.add_window_view(|_, cx| TranscriptPanel::new(shared, NS, cx));
+    let view = vcx.update(|_, cx| panel.read(cx).view().clone());
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            redraw(vcx);
+        }
+        vcx.update(|_, cx| view.read(cx).model().len())
+    };
+    let scroll_to_first = |vcx: &mut VisualTestContext| {
+        let first = ListOffset { item_ix: 0, offset_in_item: gpui_kit::px(0.0) };
+        vcx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.list_state().scroll_to(first);
+                cx.notify();
+            })
+        });
+    };
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.sync("n", &[], cx)));
+    assert_eq!(settle(vcx), 50, "only the latest page while its end is read");
+
+    // A page that does not arrive is said, and asked for again on request.
+    host.down.set(true);
+    scroll_to_first(vcx);
+    assert_eq!(settle(vcx), 50);
+    assert!(vcx.debug_bounds("agent-ui-load-again").is_some(), "a page failed");
+    host.down.set(false);
+    assert_eq!(settle(vcx), 50, "it does not keep asking");
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.load_older(cx)));
+    assert_eq!(settle(vcx), 100, "one page, not all of them");
+    assert!(vcx.debug_bounds("agent-ui-load-again").is_none());
+    assert_eq!(transcript_text(&view, 50, vcx), "m070");
+
+    scroll_to_first(vcx);
+    assert_eq!(settle(vcx), 120);
+    assert_eq!(transcript_text(&view, 0, vcx), "m000");
+    scroll_to_first(vcx);
+    assert_eq!(settle(vcx), 120, "the start is loaded");
+    assert_eq!(plugin.calls_to(Method::HistoryPage).len(), 3);
 }
 
 #[gpui_kit::test]

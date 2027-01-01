@@ -20,6 +20,12 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Panels and menus
 
+- **Prompt**, **Run queue**, **Transcript** and **Decisions** have an icon each on their tab and in the menu,
+  and stand in that order, whichever was opened first.
+- The text box in **Prompt** fills its panel. Prompt, Run queue and Decisions get a scrollbar when their
+  panel is too low for what is in them.
+- The transcript loads older entries by itself as you scroll up. The **Load
+  older** button is gone; **Try again** shows when a page did not arrive.
 - The status bar takes more lines when its text is long.
 - The button that folds a panel's side away has its icon again.
 - The File menu reads New, Open, Recent Files, then Save and Save As.

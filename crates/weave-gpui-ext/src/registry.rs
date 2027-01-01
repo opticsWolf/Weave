@@ -165,8 +165,11 @@ impl ExtensionRegistry {
         self.docks.get(id).cloned()
     }
 
+    /// The dock panels, in the order they stand in ([`DockExtension::rank`]).
     pub fn dock_extensions(&self) -> impl Iterator<Item = &Arc<dyn DockExtension>> {
-        self.docks.values()
+        let mut docks: Vec<&Arc<dyn DockExtension>> = self.docks.values().collect();
+        docks.sort_by_key(|dock| dock.rank());
+        docks.into_iter()
     }
 
     /// Resolve a fallback descriptor for `kind` and its current `value`.

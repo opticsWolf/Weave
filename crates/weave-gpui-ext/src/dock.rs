@@ -70,6 +70,18 @@ pub trait DockExtension: Send + Sync + 'static {
         true
     }
 
+    /// The icon on its tab and its menu row: the name of one of Weave's node
+    /// icons. Without one the tab shows its plugin's, if that has one.
+    fn icon(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Where it stands among the extension panels: lower is further left.
+    /// Panels with the same rank are in the order of their ids.
+    fn rank(&self) -> u32 {
+        u32::MAX
+    }
+
     fn build(&self, ctx: &DockCtx, window: &mut Window, cx: &mut App) -> AnyElement;
 }
 
