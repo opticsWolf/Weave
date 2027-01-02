@@ -1289,7 +1289,21 @@ fn a_late_options_answer_never_lands_in_another_agents_prompt(cx: &mut TestAppCo
     let mut vcx = mount_docks_with_host(cx, shown.clone(), host);
     let window = vcx.window_handle().window_id();
     let composer = views::composer_panel(window, &dock_id(NS, "composer")).unwrap();
-    assert_eq!(vcx.update(|_, cx| composer.read(cx).options()[0].value.clone()), "first");
+    // The host answers from a real thread, so its answers are waited for.
+    let wait_for_option = |vcx: &mut VisualTestContext| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let value =
+                vcx.update(|_, cx| composer.read(cx).options().first().map(|option| option.value.clone()));
+            if value.is_some() || std::time::Instant::now() >= deadline {
+                return value;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            vcx.executor().advance_clock(std::time::Duration::from_millis(20));
+            redraw(vcx);
+        }
+    };
+    assert_eq!(wait_for_option(&mut vcx).as_deref(), Some("first"));
 
     // Start the slow second question with one draw, then go back before it
     // answers. run_until_parked lets that late answer arrive under n-1.
@@ -1307,6 +1321,7 @@ fn a_late_options_answer_never_lands_in_another_agents_prompt(cx: &mut TestAppCo
     shown.borrow_mut().1 = BTreeSet::from(["n-2".to_string()]);
     vcx.update(|window, _| window.refresh());
     redraw(&mut vcx);
+    wait_for_option(&mut vcx);
     let state = vcx.update(|_, cx| {
         (
             composer.read(cx).uid().map(str::to_string),

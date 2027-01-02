@@ -2665,7 +2665,13 @@ fn tcp_gives_up_a_socket_that_does_not_read() {
         server.poll(&mut control, &mut session);
         gone |= server.connections() == 0;
     }
-    assert_eq!(server.connections(), 0, "the unreading connection is gone");
+    // A failed write may be seen here a moment before the server's threads
+    // have let the connection go.
+    while server.connections() != 0 {
+        server.poll(&mut control, &mut session);
+        assert!(std::time::Instant::now() < deadline, "the unreading connection is gone");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 // ── N4: a stalled subscriber loses notes, never its connection ──────────
