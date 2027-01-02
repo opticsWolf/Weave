@@ -626,6 +626,9 @@ struct Launch {
     args: Vec<String>,
     service: bool,
     contracts: std::collections::BTreeMap<String, String>,
+    /// An RPC written to a service child as soon as it starts (and again on
+    /// every automatic restart); its answer is ignored.
+    startup_rpc: Option<(String, Json)>,
 }
 
 pub struct ProcessBackend {
@@ -707,11 +710,12 @@ impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
-        Self::open_component(path, None, revision, threads, &[], None, Default::default())
+        Self::open_component(path, None, revision, threads, &[], None, Default::default(), None)
     }
 
     /// [`ProcessBackend::open`] for a component of the set in *set_dir*,
     /// which the process finds in `WEAVE_PLUGIN_DIR`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_component(
         path: &Path,
         set_dir: Option<&Path>,
@@ -720,10 +724,12 @@ impl ProcessBackend {
         args: &[String],
         service_set: Option<&str>,
         contracts: std::collections::BTreeMap<String, String>,
+        startup_rpc: Option<(String, Json)>,
     ) -> Result<ProcessBackend, String> {
         let mut launch = Launch::new(path, revision, threads, args, service_set.is_some(), contracts)?;
         launch.set_dir =
             set_dir.map(script_path).transpose().map_err(|e| format!("{}: {e}", path.display()))?;
+        launch.startup_rpc = startup_rpc;
         let (transport, version, declarations) = ProcessTransport::open(&launch, service_set)?;
         let resident = if has_residents(version.0, version.1) {
             declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect()
@@ -762,6 +768,7 @@ impl Launch {
             args: args.to_vec(),
             service,
             contracts,
+            startup_rpc: None,
         })
     }
 

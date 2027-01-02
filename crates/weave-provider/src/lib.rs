@@ -286,6 +286,9 @@ pub struct Place {
     pub set_id: String,
     pub capabilities: weave_plugin::Capabilities,
     pub project: Option<PathBuf>,
+    /// Sent to a process service as a background RPC when its child starts
+    /// (initial load, reload or a crash restart); the answer is ignored.
+    pub startup_rpc: Option<(String, serde_json::Value)>,
 }
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
@@ -336,6 +339,7 @@ fn open_paired(
             &[],
             None,
             Default::default(),
+            None,
         )?));
     }
     let ContractRef { contract, major, minor, .. } = &component.contract;
@@ -367,6 +371,7 @@ fn open_paired(
             &component.args,
             component.service.then_some(place.set_id.as_str()),
             pairing.map_or_else(Default::default, weave_plugin::provision::Release::hello_contracts),
+            place.startup_rpc.clone(),
         )?),
         #[cfg(feature = "wasm")]
         ProviderKind::Wasm => {
@@ -455,15 +460,35 @@ impl Running {
         component: &Component,
         threads: usize,
         project: Option<&Path>,
+        typed_answers: bool,
     ) -> Result<Running, String> {
         let artefact = artefact_of(&set.dir, component)?;
         let digest = source_digest(&artefact)?;
         let modified = source_modified(&artefact);
+        // A service process that draws the agent decisions panel is told it
+        // may show a typed answer whenever its child starts, so a reload or a
+        // crash restart gets the statement again for the new process.
+        let startup_rpc = if typed_answers && component.service {
+            let ui = set.manifest.ui.as_ref();
+            let declares_decisions = ui.is_some_and(|ui| {
+                ui.contract == weave_contracts::agent_ui::CONTRACT
+                    && ui.surfaces.iter().any(|surface| surface == "decisions")
+            });
+            match (declares_decisions, set.manifest.rpc.as_deref()) {
+                (true, Some(namespace)) => {
+                    Some((format!("{namespace}.decision.list"), serde_json::json!({"typed_answers": true})))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let place = Place {
             set_dir: set.dir.clone(),
             set_id: if component.service { set.manifest.full_id() } else { set.manifest.id.clone() },
             capabilities: set.manifest.capabilities.clone(),
             project: project.map(Path::to_path_buf),
+            startup_rpc,
         };
         let backend = open_paired(&place, component, threads, set.pairing.as_ref())?;
         let scratch = weave_plugin::is_scratch(&set.manifest.id);
@@ -514,6 +539,10 @@ pub struct Components {
     /// Whether `python` components run here, in workers (a host with no
     /// Python provider of its own); else they are the Python host's.
     pub python_workers: bool,
+    /// Whether this host draws the native decisions panel with typed answers.
+    /// A process service with an agent UI decisions surface is told so when
+    /// its child starts or restarts.
+    pub typed_answers: bool,
     /// Full set id and component id -> running build.
     running: HashMap<(String, String), Running>,
     /// Started, not yet registered (load step 4 to 5).
@@ -543,6 +572,7 @@ impl Components {
             wait: Duration::from_secs(30),
             project: None,
             python_workers: false,
+            typed_answers: false,
             running: HashMap::new(),
             pending: HashMap::new(),
             staged: HashMap::new(),
@@ -672,7 +702,7 @@ impl Provider for Components {
         if !(serves(component) || self.python_workers && component.provider == ProviderKind::Python) {
             return Err(format!("{} is not a WASM, library or process component", component.id));
         }
-        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
+        let r = Running::start(set, component, self.threads, self.project.as_deref(), self.typed_answers)?;
         let started = r.started();
         self.pending.insert((set.manifest.full_id(), component.id.clone()), r);
         Ok(started)
@@ -785,7 +815,7 @@ impl Provider for Components {
 
     fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
         let key = (set.manifest.full_id(), component.id.clone());
-        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
+        let r = Running::start(set, component, self.threads, self.project.as_deref(), self.typed_answers)?;
         let started = r.started();
         self.staged.insert(key, r);
         Ok(started)

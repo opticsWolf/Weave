@@ -23,6 +23,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const CONTROL_QUEUE_LIMIT: usize = 256;
 const CONTROL_BATCH_LIMIT: usize = 128;
 
+/// RPC ids for one service child; shared by endpoint calls and the startup
+/// notification so the two never collide.
+static NEXT_RPC: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Default)]
 struct ControlQueue {
     requests: VecDeque<ControlMessage>,
@@ -127,8 +131,7 @@ impl ServiceEndpoint {
         cancelled: &AtomicBool,
         timeout: Duration,
     ) -> Result<Json, Json> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = NEXT_RPC.fetch_add(1, Ordering::Relaxed);
         let (reply, replies) = mpsc::channel();
         let header = json!({"op":"rpc","id":id,"method":method,"params":params});
         let deadline = Instant::now() + timeout;
@@ -323,6 +326,15 @@ impl Running {
         let _ = self.writer.send(frame);
     }
 
+    /// Tell a freshly started service child whatever its host announces, as a
+    /// background RPC whose reply is ignored. Sent again on every restart.
+    fn announce(&self, launch: &Launch) {
+        if let Some((method, params)) = &launch.startup_rpc {
+            let id = NEXT_RPC.fetch_add(1, Ordering::Relaxed);
+            self.write((json!({"op": "rpc", "id": id, "method": method, "params": params}), Vec::new()));
+        }
+    }
+
     fn drain(&mut self, control: &Mutex<ControlQueue>) -> bool {
         let now = Instant::now();
         self.detached.retain(|_, run| run.tick(now));
@@ -482,6 +494,9 @@ fn supervise(
     };
     let version = worker.version;
     let mut running = Some(Running::new(worker));
+    if let Some(child) = running.as_mut() {
+        child.announce(&launch);
+    }
     let mut pending: VecDeque<(Frame, Active)> = VecDeque::new();
     let mut retry_at = Instant::now();
     let mut backoff = MIN_BACKOFF;
@@ -507,6 +522,7 @@ fn supervise(
             match launch.describe() {
                 Ok((worker, _)) => {
                     let mut child = Running::new(worker);
+                    child.announce(&launch);
                     pump_pending(&mut pending, &mut child);
                     running = Some(child);
                 }

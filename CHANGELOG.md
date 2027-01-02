@@ -13,8 +13,10 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   is refused with a message and your draft stays in the field. A question is
   never shown with Allow or Deny, and is never treated as an approval. While a
   question waits the run shows as waiting. Weave announces typed-answer support
-  when it starts, without needing the panel open, so an old host and a new
-  plugin stay compatible.
+  in the background when it starts, and again whenever a set loads or reloads
+  or a crashed service process restarts, without needing the panel open, so an
+  old host and a new plugin stay compatible and a slow plugin never delays the
+  window.
 - **A node's title can be shown in the run.** Beside `$uid`, a graph may send
   `$title`; Weave shows it as a display label only, never saves it in node
   state and never uses it to find a node or worker. A missing or blank title

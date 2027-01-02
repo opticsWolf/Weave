@@ -552,6 +552,192 @@ fn a_question_draws_a_typed_card_keeps_its_draft_across_refresh_and_refuses_bad_
     );
 }
 
+#[gpui_kit::test]
+fn answering_two_questions_keeps_both_guards_and_a_double_click_sends_once(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Condvar, Mutex};
+    use weave_view::AsyncRpc;
+
+    struct QuestionsHost {
+        decisions: Vec<J>,
+        calls: Arc<Mutex<Vec<(String, J)>>>,
+        started: Arc<(Mutex<usize>, Condvar)>,
+        release: Arc<(Mutex<bool>, Condvar)>,
+        cancelled: Arc<Mutex<Vec<String>>>,
+        finished: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ExtensionHost for QuestionsHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+        fn call_control(&self, _method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            panic!("the decisions panel uses plugin_rpc when it is available");
+        }
+        fn plugin_rpc(&self, _prefix: &str) -> Option<AsyncRpc> {
+            let decisions = self.decisions.clone();
+            let calls = self.calls.clone();
+            let started = self.started.clone();
+            let release = self.release.clone();
+            let cancelled = self.cancelled.clone();
+            let finished = self.finished.clone();
+            Some(Arc::new(move |method, params, flag| {
+                if method.ends_with(".decision.list") {
+                    return Ok(json!({"decisions": decisions.clone()}));
+                }
+                if method.ends_with(".decision.answer") {
+                    let id = params["id"].as_str().unwrap_or_default().to_string();
+                    calls.lock().unwrap().push((id.clone(), params.clone()));
+                    {
+                        let (lock, wake) = &*started;
+                        *lock.lock().unwrap() += 1;
+                        wake.notify_all();
+                    }
+                    {
+                        let (lock, wake) = &*release;
+                        let mut go = lock.lock().unwrap();
+                        while !*go {
+                            go = wake.wait(go).unwrap();
+                        }
+                    }
+                    if flag.load(Ordering::Acquire) {
+                        cancelled.lock().unwrap().push(id);
+                        return Err(ViewError::new(-32800, "cancelled"));
+                    }
+                    finished.lock().unwrap().push(id);
+                    return Ok(json!({}));
+                }
+                Ok(json!({}))
+            }))
+        }
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    let fixture = FakeAgentPlugin::new(NS);
+    let q1 = fixture.add_question("q-1", "n-agent", "First?", &["one", "two"]);
+    let q2 = fixture.add_question("q-2", "n-agent", "Second?", &["three", "four"]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let cancelled = Arc::new(Mutex::new(Vec::new()));
+    let finished = Arc::new(Mutex::new(Vec::new()));
+    let host: Rc<dyn ExtensionHost> = Rc::new(QuestionsHost {
+        decisions: vec![json!(q1), json!(q2)],
+        calls: calls.clone(),
+        started: started.clone(),
+        release: release.clone(),
+        cancelled: cancelled.clone(),
+        finished: finished.clone(),
+    });
+    let registry = registry();
+    let mut vcx = mount(cx, move |window, cx| {
+        let id = dock_id(NS, "decisions");
+        let dock = registry.dock_arc(&id).expect("the decisions dock");
+        let ctx = DockCtx::new(id.clone(), host.clone());
+        gpui_kit::div().size_full().child(dock.build(&ctx, window, cx)).into_any_element()
+    });
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let panel = views::decisions_panel(window, &dock_id(NS, "decisions")).expect("decisions panel");
+    let wait_state = |vcx: &mut VisualTestContext, want: usize, what: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            redraw(vcx);
+            if vcx.update(|_, cx| panel.read(cx).state().len()) == want {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            vcx.executor().advance_clock(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait_state(&mut vcx, 2, "both questions listed");
+    let wait_started = |want: usize| {
+        let (lock, wake) = &*started;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut count = lock.lock().unwrap();
+        while *count < want {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "only {count} answers started");
+            let (next, _) = wake.wait_timeout(count, left).unwrap();
+            count = next;
+        }
+    };
+
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.choose("q-1", "one", cx)));
+    wait_started(1);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    // A second click on the same question while its answer is on its way
+    // does not send again.
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.choose("q-1", "one", cx)));
+    assert_eq!(calls.lock().unwrap().len(), 1, "a double click sends one answer");
+
+    // Answering another question does not drop the first question's guard.
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.choose("q-2", "three", cx)));
+    wait_started(2);
+    assert_eq!(
+        calls.lock().unwrap().iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+        vec!["q-1".to_string(), "q-2".to_string()]
+    );
+    {
+        let (lock, wake) = &*release;
+        *lock.lock().unwrap() = true;
+        wake.notify_all();
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        redraw(&mut vcx);
+        let answered = vcx.update(|_, cx| panel.read(cx).state().answered.len());
+        if answered == 2 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "both answers answered: {answered}");
+        vcx.executor().advance_clock(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(cancelled.lock().unwrap().is_empty(), "neither answer call was cancelled");
+    assert_eq!(finished.lock().unwrap().len(), 2, "both calls reached the plugin");
+}
+
+#[gpui_kit::test]
+fn a_question_removed_by_its_display_drops_its_draft_and_error(cx: &mut TestAppContext) {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    plugin.add_question("q-draft", "n-agent", "Which branch?", &["main"]);
+    let shared = Rc::new(RefCell::new(node("n-agent", "computing")));
+    shared.borrow_mut().displays.insert(
+        agent_ui::DECISIONS_DISPLAY.into(),
+        serde_json::to_value(plugin.decisions_event("n-agent")).unwrap(),
+    );
+    let mut vcx = mount_all(cx, &plugin, shared.clone());
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let panel = views::decisions_panel(window, &dock_id(NS, "decisions")).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while vcx.update(|_, cx| panel.read(cx).draft("q-draft").is_none()) {
+        assert!(std::time::Instant::now() < deadline, "the question card never drew its draft");
+        redraw(&mut vcx);
+    }
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.submit_answer("q-draft", cx)));
+    assert!(vcx.update(|_, cx| panel.read(cx).answer_error("q-draft").is_some()));
+
+    // The node's decisions display removes it without a refresh.
+    shared.borrow_mut().displays.insert(
+        agent_ui::DECISIONS_DISPLAY.into(),
+        serde_json::to_value(weave_contracts::agent_ui::DecisionsEvent {
+            uid: "n-agent".into(),
+            pending: Vec::new(),
+        })
+        .unwrap(),
+    );
+    vcx.update(|window, _| window.refresh());
+    redraw(&mut vcx);
+    assert!(vcx.update(|_, cx| panel.read(cx).state().is_empty()));
+    assert!(vcx.update(|_, cx| panel.read(cx).draft("q-draft")).is_none(), "its draft is gone");
+    assert!(
+        vcx.update(|_, cx| panel.read(cx).answer_error("q-draft").map(str::to_string)).is_none(),
+        "its error is gone"
+    );
+}
+
 /// A gate is no agent: it has no body to feed the live buffer, and its
 /// question must reach the panel all the same.
 #[gpui_kit::test]

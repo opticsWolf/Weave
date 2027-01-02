@@ -12,6 +12,7 @@ const outgoing = new Map();
 let nextControl = 1;
 const events = [];
 const failRelaunch = args.includes("--fail-relaunch");
+const record = args.find(arg => arg.startsWith("--record="))?.slice("--record=".length);
 const crashMarker = `${__filename}.crashed`;
 if (failRelaunch && fs.existsSync(crashMarker)) {
     frame({op: "error", message: "fixture refused to start after crash"});
@@ -144,6 +145,15 @@ function handle(request) {
                     frame({op: "stream", instance, port: "arg", value: {text: request.params.text}});
                 }
                 rpcResult(request.id, detached.size);
+            } else if (request.method.endsWith(".decision.list")) {
+                if (record) {
+                    fs.appendFileSync(record, JSON.stringify({
+                        method: request.method,
+                        params: request.params,
+                        pid: process.pid,
+                    }) + "\n");
+                }
+                rpcResult(request.id, {decisions: []});
             } else {
                 rpcResult(request.id, {params: request.params, waiting: calls.size,
                     cancellations: rpcCancellations, pid: process.pid});

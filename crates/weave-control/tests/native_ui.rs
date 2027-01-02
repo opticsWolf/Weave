@@ -75,6 +75,10 @@ fn load(session: &mut NativeSession) -> J {
         .unwrap_or_else(|e| panic!("plugins.load: {}", e.message))
 }
 
+fn ok(c: &mut Control, s: &mut NativeSession, method: &str, params: J) -> J {
+    c.call(s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"))
+}
+
 #[test]
 fn native_agent_surfaces_are_not_fallbacks_and_an_unknown_one_is_named() {
     let root = root("known");
@@ -98,6 +102,97 @@ fn native_agent_surfaces_are_not_fallbacks_and_an_unknown_one_is_named() {
     assert!(lines[0].contains("\"new_panel\""), "{}", lines[0]);
     assert!(lines[0].contains("defines no such surface"), "{}", lines[0]);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// A service that is told once at load and again after a reload (new
+/// process) keeps the typed-answer capability after its in-memory flag is
+/// gone. The window sets native surfaces before loading, as the app does.
+#[test]
+fn a_reloaded_agent_service_is_told_again_that_the_window_shows_typed_answers() {
+    let root = std::env::temp_dir().join(format!("weave-native-ui-announce-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let path = root.join("agent");
+    std::fs::create_dir_all(&path).unwrap();
+    let record = root.join("announcements.log");
+    let record_text = record.display().to_string().replace('\\', "/");
+    let worker = path.join("worker.js");
+    std::fs::write(&worker, SCRIPT).unwrap();
+    let manifest = format!(
+        r#"
+format = "weave-plugin 1.2"
+[plugin]
+publisher = "fixture"
+id = "agent"
+rpc = "agent"
+version = "1.0.0"
+weave = ">=0.3, <0.4"
+
+[ui]
+contract = "weave-agent-ui/1"
+surfaces = ["transcript", "composer", "decisions"]
+
+[[component]]
+id = "agent.kernels"
+provider = "process"
+path = "worker.js"
+contract = "weave-node 2.0"
+mode = "service"
+args = ["--rpc-only", "--record={record_text}"]
+"#
+    );
+    std::fs::write(path.join("weave-plugin.toml"), manifest).unwrap();
+    let mut session = NativeSession::with_plugins_policy(
+        vec![root.clone()],
+        None,
+        true,
+        None,
+        weave_contracts::Policy { drafts: true },
+        |_| {},
+    )
+    .unwrap();
+    let native: Vec<String> = ["transcript", "composer", "decisions", "run_queue", "agent_body", "controls"]
+        .map(String::from)
+        .to_vec();
+    session.set_native_ui(&native, &[]);
+    let mut c = Control::new().with_drafts(true);
+    let report = ok(&mut c, &mut session, "plugins.load", json!({}));
+    assert_eq!(report["loaded"], json!(["fixture/agent"]), "{report}");
+    let announcements = || -> Vec<J> {
+        std::fs::read_to_string(&record)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<J>(line).ok())
+            .collect()
+    };
+    let wait_lines = |count: usize| -> Vec<J> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let lines = announcements();
+            if lines.len() >= count {
+                return lines;
+            }
+            assert!(std::time::Instant::now() < deadline, "only {lines:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let first = wait_lines(1);
+    assert_eq!(first[0]["method"], "agent.decision.list");
+    assert_eq!(first[0]["params"], json!({"typed_answers": true}));
+    let first_pid = first[0]["pid"].as_u64().expect("a pid");
+
+    std::fs::write(&worker, format!("{SCRIPT}\n// rebuilt\n")).unwrap();
+    let reloaded = ok(
+        &mut c,
+        &mut session,
+        "plugins.reload",
+        json!({"set": "fixture/agent", "component": "agent.kernels"}),
+    );
+    assert_eq!(reloaded["reports"][0]["outcome"], "loaded", "{reloaded}");
+    let second = wait_lines(2);
+    assert_eq!(second[1]["method"], "agent.decision.list");
+    assert_eq!(second[1]["params"], json!({"typed_answers": true}));
+    assert_ne!(second[1]["pid"].as_u64(), Some(first_pid), "the reloaded child announces again");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

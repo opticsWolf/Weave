@@ -460,13 +460,24 @@ pub fn register_agent_ui(
 /// Tell every loaded set that draws a native `decisions` surface that this
 /// Weave can show a typed answer, before any panel is opened: a plugin that
 /// asks a question early should not wait for someone to open Decisions.
-/// Returns the namespaces it told.
+/// Each call runs on its own background thread through the client's
+/// `plugin_rpc`, and its answer is ignored, so a plugin that starts slowly or
+/// never answers never delays the window. Returns the namespaces it told.
 pub fn announce_agent_ui(client: &mut dyn Client, plugins_list: &serde_json::Value) -> Vec<String> {
     let mut told = Vec::new();
     for namespace in weave_agent_ui::typed_answer_namespaces(plugins_list) {
+        let Some(rpc) = client.plugin_rpc(&namespace) else {
+            continue;
+        };
         let method = format!("{namespace}.decision.list");
-        let _ = client.call(&method, json!({"typed_answers": true}));
-        told.push(namespace);
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let spawned =
+            std::thread::Builder::new().name(format!("announce-agent-ui-{namespace}")).spawn(move || {
+                let _ = rpc(&method, json!({"typed_answers": true}), &cancelled);
+            });
+        if spawned.is_ok() {
+            told.push(namespace);
+        }
     }
     told
 }
@@ -1713,5 +1724,109 @@ impl Render for WeaveWindow {
             this.refresh_title(cx);
         }))
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use weave_view::{AsyncRpc, ViewError};
+
+    struct HangingClient {
+        rpc: Option<AsyncRpc>,
+    }
+
+    impl weave_view::Client for HangingClient {
+        fn call(&mut self, method: &str, _params: J) -> Result<J, ViewError> {
+            panic!("announcement must not wait on synchronous call: {method}");
+        }
+
+        fn plugin_rpc(&self, _prefix: &str) -> Option<AsyncRpc> {
+            self.rpc.clone()
+        }
+
+        fn needs_resync(&mut self) -> bool {
+            false
+        }
+    }
+
+    fn wait_flag(flag: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
+        let (lock, wake) = flag;
+        let mut set = lock.lock().unwrap();
+        let deadline = Instant::now() + timeout;
+        while !*set {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let (next, _) = wake.wait_timeout(set, left).unwrap();
+            set = next;
+        }
+        true
+    }
+
+    #[test]
+    fn announce_agent_ui_returns_without_waiting_for_a_plugin_that_never_answers() {
+        let started = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let finished = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(Mutex::new(Vec::<(String, J)>::new()));
+        let (started_in, release_in, finished_in, calls_in) =
+            (started.clone(), release.clone(), finished.clone(), calls.clone());
+        let rpc: AsyncRpc = Arc::new(move |method, params, _cancelled| {
+            calls_in.lock().unwrap().push((method.to_string(), params));
+            {
+                let (lock, wake) = &*started_in;
+                *lock.lock().unwrap() = true;
+                wake.notify_all();
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let (lock, wake) = &*release_in;
+            let mut released = lock.lock().unwrap();
+            while !*released {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                let (next, _) = wake.wait_timeout(released, left).unwrap();
+                released = next;
+            }
+            finished_in.store(true, Ordering::Release);
+            Ok(serde_json::json!({}))
+        });
+        let mut client = HangingClient { rpc: Some(rpc) };
+        let list = serde_json::json!({"sets": [{
+            "id": "acme/agent",
+            "ui": {
+                "namespace": "fakeagent",
+                "contract": "weave-agent-ui/1",
+                "surfaces": ["decisions"],
+                "controls": []
+            },
+            "kinds": []
+        }]});
+        let began = Instant::now();
+        let told = announce_agent_ui(&mut client, &list);
+        let elapsed = began.elapsed();
+        assert_eq!(told, vec!["fakeagent".to_string()]);
+        assert!(elapsed < Duration::from_secs(1), "announcement waited on the plugin: {elapsed:?}");
+        assert!(wait_flag(&started, Duration::from_secs(2)), "the background RPC never started");
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].0, "fakeagent.decision.list");
+        assert_eq!(calls[0].1, serde_json::json!({"typed_answers": true}));
+        {
+            let (lock, wake) = &*release;
+            *lock.lock().unwrap() = true;
+            wake.notify_all();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !finished.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(finished.load(Ordering::Acquire), "the background RPC did not finish after release");
     }
 }

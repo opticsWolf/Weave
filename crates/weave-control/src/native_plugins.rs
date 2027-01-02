@@ -173,6 +173,10 @@ impl Plugins {
             surfaces: surfaces.iter().cloned().collect(),
             controls: controls.iter().cloned().collect(),
         };
+        // This window can show a typed answer in its Decisions panel, so a
+        // service process it starts is told once the child is up (and again
+        // after every reload or crash restart).
+        self.components.typed_answers = surfaces.iter().any(|surface| surface == "decisions");
     }
 
     /// The declarations of the kinds plugin components serve now, and of

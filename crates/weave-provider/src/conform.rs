@@ -837,6 +837,7 @@ fn start_components(
             set_id: manifest.id.clone(),
             capabilities: manifest.capabilities.clone(),
             project: None,
+            startup_rpc: None,
         };
         let (backend, refused_net): (Arc<dyn Backend>, Option<Arc<std::sync::atomic::AtomicUsize>>) = match c
             .provider

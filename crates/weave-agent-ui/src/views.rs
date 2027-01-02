@@ -2186,7 +2186,9 @@ pub struct DecisionsPanel {
     watching: bool,
     pending_list: Option<CallGuard>,
     pending_resolve: Option<CallGuard>,
-    pending_answer: Option<CallGuard>,
+    /// One guard per question whose answer is on its way, so answering one
+    /// question never cancels another's call.
+    pending_answers: BTreeMap<String, CallGuard>,
     /// Typed answer drafts by question id, kept across list refreshes so a
     /// poll never clears what the person is writing.
     drafts: BTreeMap<String, Entity<TextareaState>>,
@@ -2222,7 +2224,7 @@ impl DecisionsPanel {
             watching: false,
             pending_list: None,
             pending_resolve: None,
-            pending_answer: None,
+            pending_answers: BTreeMap::new(),
             drafts: BTreeMap::new(),
             answer_errors: BTreeMap::new(),
             seen: BTreeMap::new(),
@@ -2281,6 +2283,7 @@ impl DecisionsPanel {
             }
         }
         if changed {
+            self.prune_drafts();
             cx.notify();
         }
     }
@@ -2399,6 +2402,9 @@ impl DecisionsPanel {
             }
         };
         let id = id.to_string();
+        if self.pending_answers.contains_key(&id) {
+            return;
+        }
         let Ok(json_params) = encode_params(
             &self.namespace,
             Method::DecisionAnswer,
@@ -2406,6 +2412,8 @@ impl DecisionsPanel {
         ) else {
             return;
         };
+        let key = id.clone();
+        let answer_id = id.clone();
         let guard = spawn_rpc(
             &self.host,
             &self.namespace,
@@ -2413,21 +2421,21 @@ impl DecisionsPanel {
             json_params,
             cx,
             move |this, res, cx| {
-                this.pending_answer = None;
+                this.pending_answers.remove(&key);
                 match res {
                     Ok(_) => {
-                        this.state.answered.insert(id.clone(), answer.clone());
-                        this.answer_errors.remove(&id);
+                        this.state.answered.insert(answer_id.clone(), answer.clone());
+                        this.answer_errors.remove(&answer_id);
                         this.error = None;
                     }
                     Err(e) => {
-                        this.answer_errors.insert(id.clone(), e.to_string());
+                        this.answer_errors.insert(answer_id.clone(), e.to_string());
                     }
                 }
                 cx.notify();
             },
         );
-        self.pending_answer = Some(guard);
+        self.pending_answers.insert(id, guard);
     }
 
     /// Drop drafts and messages for questions that are no longer listed;
@@ -2456,6 +2464,7 @@ impl DecisionsPanel {
             .clone();
         let answered = self.state.answered.get(&id).cloned();
         let settled = answered.is_some();
+        let blocked = settled || self.pending_answers.contains_key(&id);
         let error = self.answer_errors.get(&id).cloned();
         let chain = request.chain.join(" › ");
         let agent = if request.agent.is_empty() { &request.uid } else { &request.agent };
@@ -2492,7 +2501,7 @@ impl DecisionsPanel {
                     SharedString::from(format!("agent-ui-question-{id}-choice-{index}")),
                     choice.clone(),
                 )
-                .disabled(settled)
+                .disabled(blocked)
                 .on_click(move |_, cx| {
                     let _ = weak.update(cx, |panel, cx| panel.choose(&id, &choice, cx));
                 });
@@ -2530,7 +2539,7 @@ impl DecisionsPanel {
             let id = id.clone();
             PushButton::new(SharedString::from(format!("agent-ui-question-{id}-send")), "Send answer")
                 .tone(lace_widgets::controls::Tone::Success)
-                .disabled(settled)
+                .disabled(blocked)
                 .on_click(move |_, cx| {
                     let _ = weak.update(cx, |panel, cx| panel.submit_answer(&id, cx));
                 })
@@ -2539,7 +2548,7 @@ impl DecisionsPanel {
             let weak = weak.clone();
             let id = id.clone();
             PushButton::new(SharedString::from(format!("agent-ui-question-{id}-decline")), "Decline")
-                .disabled(settled)
+                .disabled(blocked)
                 .on_click(move |_, cx| {
                     let _ = weak.update(cx, |panel, cx| panel.decline(&id, cx));
                 })
