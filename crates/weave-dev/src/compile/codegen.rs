@@ -1128,7 +1128,7 @@ const APP_RUN_PLUGINS: &str = r#"    let mut client = engine_run::build_app_sess
         for line in weave_gpui::register_agent_ui(&mut extensions, &list) {
             eprintln!("{{CRATE}}: agent UI: {line}");
         }
-        weave_gpui::announce_agent_ui(&mut *client, &list);
+        weave_gpui::announce_agent_ui(&mut client, &list);
     }
     weave_gpui::run_app(Box::new(client), engine_run::app_config(), theme, extensions)
 "#;
