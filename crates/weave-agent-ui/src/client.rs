@@ -21,10 +21,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    Ack, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash, DecisionList, DecisionListParams,
-    DecisionResolve, GrantList, GrantListParams, GrantSet, HistoryPage, HistoryPageParams, Limit,
-    MAX_PAGE_ENTRIES, Method, PromptCancel, PromptSubmit, RunActionParams, RunList, RunListParams,
-    SessionEdit, SessionEdited, SessionTree, SessionTreeParams, Submitted,
+    Ack, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash, DecisionAnswerParams, DecisionList,
+    DecisionListParams, DecisionResolve, GrantList, GrantListParams, GrantSet, HistoryPage,
+    HistoryPageParams, Limit, MAX_PAGE_ENTRIES, Method, PromptCancel, PromptSubmit, RunActionParams, RunList,
+    RunListParams, SessionEdit, SessionEdited, SessionTree, SessionTreeParams, Submitted,
 };
 use weave_gpui_ext::ExtensionHost;
 
@@ -168,6 +168,10 @@ impl<C: AgentUiClient> AgentUi<C> {
 
     pub fn decision_resolve(&self, params: &DecisionResolve) -> Result<Ack, ClientError> {
         self.call(Method::DecisionResolve, params)
+    }
+
+    pub fn decision_answer(&self, params: &DecisionAnswerParams) -> Result<Ack, ClientError> {
+        self.call(Method::DecisionAnswer, params)
     }
 
     pub fn run_list(&self, params: &RunListParams) -> Result<RunList, ClientError> {

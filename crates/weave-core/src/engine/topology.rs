@@ -56,6 +56,7 @@ impl Topology {
             .collect();
         let uid = new_uid();
         kernel.placed(&uid);
+        kernel.titled(&spec.title);
         let hooks = kernel.hooks();
         self.nodes.push(Some(Node {
             id,

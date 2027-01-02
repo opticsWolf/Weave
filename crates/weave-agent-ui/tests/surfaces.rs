@@ -12,12 +12,12 @@ use lace_widgets::agent::{Attachment, Decision, EntryKind, Submission, ToolStatu
 use serde_json::json;
 use weave_agent_ui::fake::{FakeAgentPlugin, plugins_list};
 use weave_agent_ui::state::{self, AgentBodyState, DecisionsState, RunQueueState};
-use weave_agent_ui::surfaces::{Placement, SurfacePlan, dock_id};
+use weave_agent_ui::surfaces::{Placement, SurfacePlan, dock_id, typed_answer_namespaces};
 use weave_agent_ui::transcript::Scrollback;
 use weave_agent_ui::{AgentUi, ClientError, TranscriptBinding};
 use weave_contracts::agent_ui::{
-    self, BlobGet, Content, DecisionsEvent, EntryBody, MAX_BLOB_CHUNK, Method, PREVIEW_BYTES, Role,
-    RunAction, RunState, SubmitMode, Surface, TranscriptDelta, Verdict, codes,
+    self, BlobGet, Content, DecisionAnswer, DecisionsEvent, EntryBody, MAX_ANSWER_TEXT, MAX_BLOB_CHUNK,
+    Method, PREVIEW_BYTES, Role, RunAction, RunState, SubmitMode, Surface, TranscriptDelta, Verdict, codes,
 };
 use weave_gpui_ext::ExtensionRegistry;
 
@@ -369,6 +369,7 @@ fn decisions_list_resolve_and_follow_the_display_event() {
             reason: String::new(),
             chain: vec![],
             preview: None,
+            question: None,
         }],
     });
     assert_eq!(decisions.len(), 1);
@@ -378,6 +379,77 @@ fn decisions_list_resolve_and_follow_the_display_event() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn questions_answer_with_text_and_refuse_blank_overlong_and_crossing() {
+    let (plugin, api) = fixture();
+    let question = plugin.add_question("q-1", "n-agent", "Which branch?", &["main", "release"]);
+    assert!(question.is_question());
+    let mut decisions = DecisionsState::default();
+    decisions.refresh(&api).unwrap();
+    assert_eq!(decisions.len(), 2);
+    assert!(plugin.typed_answers_seen(), "the panel's list announces typed answers");
+    let listed = decisions.pending().find(|d| d.id == "q-1").unwrap();
+    assert!(state::is_question(listed));
+    assert_eq!(state::question_text(listed).as_deref(), Some("Which branch?"));
+
+    // A blank or over-long answer is never sent as one, and the question stays.
+    for text in ["".to_string(), " \n\t ".to_string(), "x".repeat(MAX_ANSWER_TEXT + 1)] {
+        assert!(state::answer_text(&text).is_err());
+        let err = decisions.answer(&api, "q-1", DecisionAnswer::Text { text });
+        assert!(err.is_err(), "an invalid answer is refused");
+        assert!(plugin.answered().is_empty());
+        assert!(decisions.pending().any(|d| d.id == "q-1"));
+    }
+
+    // Resolve and answer never cross: an approval is not a question and a
+    // question is not an approval.
+    match decisions.resolve(&api, "q-1", Verdict::Allow, None) {
+        Err(ClientError::Rpc { code, .. }) => assert_eq!(code, codes::REFUSED),
+        other => panic!("resolve on a question: {other:?}"),
+    }
+    match decisions.answer(&api, "d-1", DecisionAnswer::Declined) {
+        Err(ClientError::Rpc { code, .. }) => assert_eq!(code, codes::REFUSED),
+        other => panic!("answer on an approval: {other:?}"),
+    }
+    assert!(decisions.pending().any(|d| d.id == "d-1"));
+    assert!(decisions.pending().any(|d| d.id == "q-1"));
+
+    decisions.answer(&api, "q-1", DecisionAnswer::Text { text: "release".into() }).unwrap();
+    assert_eq!(plugin.answered(), vec![("q-1".to_string(), DecisionAnswer::Text { text: "release".into() })]);
+    assert_eq!(decisions.answered.get("q-1"), Some(&DecisionAnswer::Text { text: "release".into() }));
+    decisions.refresh(&api).unwrap();
+    assert!(!decisions.pending().any(|d| d.id == "q-1"));
+    assert!(!decisions.answered.contains_key("q-1"), "pruned once the plugin drops it");
+
+    plugin.add_question("q-2", "n-agent", "Another?", &[]);
+    decisions.refresh(&api).unwrap();
+    decisions.answer(&api, "q-2", DecisionAnswer::Declined).unwrap();
+    assert!(plugin.answered().iter().any(|(id, a)| id == "q-2" && *a == DecisionAnswer::Declined));
+
+    // The body says the question's prompt, never "allow ...?".
+    let mut displays = BTreeMap::new();
+    let event = plugin.decisions_event("n-agent");
+    let mut question_only = event.clone();
+    question_only.pending.retain(|d| d.id == "q-2");
+    assert!(question_only.pending.is_empty(), "q-2 was answered and is gone");
+    plugin.add_question("q-3", "n-other", "Pick a colour", &[]);
+    displays.insert(
+        agent_ui::DECISIONS_DISPLAY.to_string(),
+        serde_json::to_value(plugin.decisions_event("n-other")).unwrap(),
+    );
+    let body = AgentBodyState::from_node("computing", None, &[], &displays);
+    assert_eq!(body.question.as_deref(), Some("Pick a colour"));
+    assert!(body.status_line().unwrap_or_default().contains("Pick a colour"));
+}
+
+#[test]
+fn the_window_tells_decision_sets_it_shows_typed_answers_without_a_panel() {
+    let list = plugins_list("acme.agent", NS, &["transcript", "decisions"], &[], &["agent"]);
+    assert_eq!(typed_answer_namespaces(&list), vec![NS.to_string()]);
+    let none = plugins_list("acme.agent", NS, &["transcript"], &[], &["agent"]);
+    assert!(typed_answer_namespaces(&none).is_empty());
 }
 
 // ---------------------------------------------------------------- run queue

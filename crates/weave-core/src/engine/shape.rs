@@ -347,6 +347,7 @@ impl<'a> ShapeSession<'a> {
             return Err(EngineError::NoNode(id));
         }
         kernel.placed(&self.topo.n(id).uid);
+        kernel.titled(&self.topo.n(id).title);
         let shape =
             Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
         self.apply_shape(id, shape, false);

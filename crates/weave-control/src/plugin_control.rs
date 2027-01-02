@@ -213,3 +213,17 @@ fn success(id: J, result: J) -> J {
 fn failure(id: J, error: RpcError) -> J {
     json!({"jsonrpc":"2.0","id":id,"error":error.to_json()})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_answer_has_the_access_of_decision_resolve() {
+        for namespace in ["silk", "otheragent"] {
+            let resolve = format!("{namespace}.decision.resolve");
+            let answer = format!("{namespace}.decision.answer");
+            assert_eq!(required_scope(&answer), required_scope(&resolve), "{answer}");
+        }
+    }
+}

@@ -580,7 +580,11 @@ impl Engine {
     // ── identity and kernel ──────────────────────────────────────
 
     pub fn set_title(&mut self, id: NodeId, title: &str) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.title = title.to_string();
+        let node = self.topo.node_mut(id)?;
+        node.title = title.to_string();
+        if let Some(kernel) = node.kernel.as_mut() {
+            kernel.titled(title);
+        }
         self.sched.fx.emit(Event::Title(id));
         Ok(())
     }

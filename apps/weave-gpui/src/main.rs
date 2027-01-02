@@ -327,6 +327,7 @@ fn main() {
             for line in weave_gpui::register_agent_ui(&mut extensions, &list) {
                 eprintln!("weave-gpui: agent UI: {line}");
             }
+            weave_gpui::announce_agent_ui(client.as_mut(), &list);
         }
         Err(e) if !roots.is_empty() => eprintln!("weave-gpui: plugins.list: {e}"),
         Err(_) => {}

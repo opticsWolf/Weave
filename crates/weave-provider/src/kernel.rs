@@ -266,11 +266,25 @@ type UiValues = (serde_json::Map<String, Json>, Vec<(String, Sdk)>);
 /// ([`Backend::wants_uid`]). No control can have this name.
 pub const UID_PARAM: &str = "$uid";
 
-/// Add the node's document uid to *params* for a backend that wants it.
-fn tell_uid(backend: &dyn Backend, uid: &Mutex<String>, params: &mut serde_json::Map<String, Json>) {
+/// The optional display title a service plugin gets beside `$uid`, when the
+/// node has one. Display text only: never a key, saved state or dirty flag.
+pub const TITLE_PARAM: &str = "$title";
+
+/// Add the node's document uid and its display title to *params* for a
+/// backend that wants the uid.
+fn tell_uid(
+    backend: &dyn Backend,
+    uid: &Mutex<String>,
+    title: &Mutex<String>,
+    params: &mut serde_json::Map<String, Json>,
+) {
     let uid = uid.lock().unwrap_or_else(|e| e.into_inner());
     if backend.wants_uid() && !uid.is_empty() {
         params.insert(UID_PARAM.to_string(), Json::String(uid.clone()));
+        let title = title.lock().unwrap_or_else(|e| e.into_inner());
+        if !title.is_empty() {
+            params.insert(TITLE_PARAM.to_string(), Json::String(title.clone()));
+        }
     }
 }
 
@@ -281,6 +295,7 @@ struct PluginHooks {
     resident: bool,
     instance: u64,
     uid: Arc<Mutex<String>>,
+    title: Arc<Mutex<String>>,
     state: Arc<Mutex<Option<String>>>,
     live_ports: Arc<RwLock<Vec<(String, String)>>>,
     live_outputs: Arc<RwLock<Vec<String>>>,
@@ -309,7 +324,7 @@ impl PluginHooks {
     /// its live outputs as the cached values, then apply what it returns.
     fn run_hook(&self, hook: HookKind<'_>, ui: &mut Ui) -> Result<(), KernelError> {
         let (mut params, cached) = self.gather_ui(ui)?;
-        tell_uid(&*self.backend, &self.uid, &mut params);
+        tell_uid(&*self.backend, &self.uid, &self.title, &mut params);
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let inst = self.resident.then_some(self.instance);
         let outcome =
@@ -396,6 +411,8 @@ pub struct PluginKernel {
     instance: u64,
     /// The node's document uid ([`Kernel::placed`]), shared with its hooks.
     uid: Arc<Mutex<String>>,
+    /// The node's display title ([`Kernel::titled`]), shared with its hooks.
+    title: Arc<Mutex<String>>,
     /// Pulses emitted via `ctx.pulse(...)` during `compute()`, drained by
     /// `PluginHooks::on_finished`.
     compute_pulses: Arc<Mutex<Vec<String>>>,
@@ -432,6 +449,7 @@ impl PluginKernel {
             stale: None,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             uid: Arc::new(Mutex::new(String::new())),
+            title: Arc::new(Mutex::new(String::new())),
             compute_pulses: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -450,6 +468,7 @@ impl PluginKernel {
             stale: None,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             uid: Arc::new(Mutex::new(String::new())),
+            title: Arc::new(Mutex::new(String::new())),
             compute_pulses: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -528,6 +547,10 @@ impl Kernel for PluginKernel {
         *self.uid.lock().unwrap_or_else(|e| e.into_inner()) = uid.to_string();
     }
 
+    fn titled(&mut self, title: &str) {
+        *self.title.lock().unwrap_or_else(|e| e.into_inner()) = title.to_string();
+    }
+
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
         if !self.backend.supports_hooks() {
             return None;
@@ -540,6 +563,7 @@ impl Kernel for PluginKernel {
             resident: self.resident,
             instance: self.instance,
             uid: self.uid.clone(),
+            title: self.title.clone(),
             state: self.state.clone(),
             live_ports: self.live_ports.clone(),
             live_outputs: self.live_outputs.clone(),
@@ -586,7 +610,7 @@ impl Kernel for PluginKernel {
                 ports.push((p.clone(), Sdk::None));
             }
         }
-        tell_uid(&*self.backend, &self.uid, &mut params);
+        tell_uid(&*self.backend, &self.uid, &self.title, &mut params);
         let _reserved = budget::reserve(self.backend.threads());
         let initial_state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut state = initial_state.clone();
@@ -706,6 +730,66 @@ mod tests {
 
     fn kernel() -> PluginKernel {
         PluginKernel::new(Arc::new(NoBackend), "Gain", vec![("x".into(), "float".into())], 1)
+    }
+
+    struct UidBackend;
+    impl Backend for UidBackend {
+        fn describe(&self) -> String {
+            "uid".into()
+        }
+        fn revision(&self) -> &str {
+            "weave-node 2.0"
+        }
+        fn declarations(&self) -> &[weave_core::declaration::Declaration] {
+            &[]
+        }
+        fn compute(
+            &self,
+            _: &str,
+            _: Vec<(String, Sdk)>,
+            _: serde_json::Map<String, Json>,
+            _: Option<String>,
+            _: &mut dyn weave_protocol::Host,
+        ) -> Result<Vec<(String, Sdk)>, String> {
+            Ok(Vec::new())
+        }
+        fn wants_uid(&self) -> bool {
+            true
+        }
+        fn migrate(&self, _: &str, _: u32, _: &str) -> Result<String, String> {
+            Err("no migration".into())
+        }
+        fn threads(&self) -> usize {
+            1
+        }
+    }
+
+    #[test]
+    fn title_travels_beside_uid_only_and_never_in_state() {
+        let (uid, title) = (Mutex::new(String::new()), Mutex::new(String::new()));
+        let backend = UidBackend;
+        let mut params = serde_json::Map::new();
+        // No uid yet: neither is sent.
+        *title.lock().unwrap() = "Research team".into();
+        tell_uid(&backend, &uid, &title, &mut params);
+        assert!(params.is_empty());
+        // With a uid: both `$uid` and `$title`.
+        *uid.lock().unwrap() = "node-1".into();
+        tell_uid(&backend, &uid, &title, &mut params);
+        assert_eq!(params.get(super::UID_PARAM), Some(&Json::String("node-1".into())));
+        assert_eq!(params.get(super::TITLE_PARAM), Some(&Json::String("Research team".into())));
+        // A backend that does not want a uid gets neither.
+        let mut other = serde_json::Map::new();
+        tell_uid(&NoBackend, &uid, &title, &mut other);
+        assert!(other.is_empty());
+        // A kernel keeps the title in memory only: not in state, not saved.
+        let mut k = PluginKernel::new(Arc::new(UidBackend), "Gain", Vec::new(), 1);
+        k.placed("node-1");
+        k.titled("Research team");
+        assert_eq!(k.get_state(), Value::None, "the title is not saved in kernel state");
+        assert_eq!(*k.title.lock().unwrap(), "Research team");
+        k.titled("Renamed");
+        assert_eq!(*k.title.lock().unwrap(), "Renamed");
     }
 
     #[test]

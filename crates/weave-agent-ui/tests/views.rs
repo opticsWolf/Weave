@@ -488,6 +488,70 @@ fn the_agent_body_draws_from_its_node_and_feeds_the_live_buffer(cx: &mut TestApp
     assert!(h.status.borrow().is_empty());
 }
 
+#[gpui_kit::test]
+fn a_question_draws_a_typed_card_keeps_its_draft_across_refresh_and_refuses_bad_answers(
+    cx: &mut TestAppContext,
+) {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    plugin.add_question("q-1", "n-agent", "Which branch?", &["main", "release"]);
+    let shared = Rc::new(RefCell::new(node("n-agent", "computing")));
+    let mut vcx = mount_all(cx, &plugin, shared);
+    redraw(&mut vcx);
+    let window = vcx.window_handle().window_id();
+    let panel = views::decisions_panel(window, &dock_id(NS, "decisions")).unwrap();
+    assert_eq!(vcx.update(|_, cx| panel.read(cx).state().len()), 1);
+    assert!(plugin.typed_answers_seen());
+    assert!(vcx.debug_bounds("agent-ui.question-q-1").is_some());
+    let draft = vcx.update(|_, cx| panel.read(cx).draft("q-1")).expect("draft field created");
+    vcx.update(|window, cx| draft.update(cx, |s, cx| s.set_value("release", window, cx)));
+    // A poll/refresh while it is pending keeps what was typed.
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
+    vcx.run_until_parked();
+    redraw(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| draft.read(cx).value().to_string()), "release");
+
+    // Blank text is not an answer; the field stays and says why.
+    vcx.update(|window, cx| draft.update(cx, |s, cx| s.set_value("  \n ", window, cx)));
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.submit_answer("q-1", cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| panel.read(cx).answer_error("q-1").is_some()));
+    assert!(plugin.answered().is_empty());
+    assert_eq!(vcx.update(|_, cx| draft.read(cx).value().to_string()), "  \n ");
+
+    // Over-limit text is refused, never cut, and stays in the field.
+    let long = "x".repeat(agent_ui::MAX_ANSWER_TEXT + 1);
+    vcx.update(|window, cx| draft.update(cx, |s, cx| s.set_value(long.clone(), window, cx)));
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.submit_answer("q-1", cx)));
+    vcx.run_until_parked();
+    let error =
+        vcx.update(|_, cx| panel.read(cx).answer_error("q-1").map(str::to_string)).unwrap_or_default();
+    assert!(error.contains(&agent_ui::MAX_ANSWER_TEXT.to_string()), "{error}");
+    assert!(plugin.answered().is_empty());
+    assert_eq!(vcx.update(|_, cx| draft.read(cx).value().to_string()), long);
+
+    // A real answer goes through decision.answer and shows as answered.
+    vcx.update(|window, cx| draft.update(cx, |s, cx| s.set_value("release", window, cx)));
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.submit_answer("q-1", cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        plugin.answered(),
+        vec![("q-1".to_string(), weave_contracts::agent_ui::DecisionAnswer::Text { text: "release".into() })]
+    );
+    assert!(vcx.update(|_, cx| panel.read(cx).state().answered.contains_key("q-1")));
+
+    // A choice button goes straight to a text answer.
+    plugin.add_question("q-2", "n-agent", "Pick one", &["one", "two"]);
+    vcx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    vcx.run_until_parked();
+    redraw(&mut vcx);
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.choose("q-2", "two", cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        plugin.answered().last(),
+        Some(&("q-2".to_string(), weave_contracts::agent_ui::DecisionAnswer::Text { text: "two".into() }))
+    );
+}
+
 /// A gate is no agent: it has no body to feed the live buffer, and its
 /// question must reach the panel all the same.
 #[gpui_kit::test]

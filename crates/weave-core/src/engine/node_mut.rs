@@ -22,8 +22,10 @@ impl<'a> NodeMut<'a> {
 
     pub fn set_uid(&mut self, uid: &str) {
         self.0.uid = uid.to_string();
+        let title = self.0.title.clone();
         if let Some(kernel) = self.0.kernel.as_mut() {
             kernel.placed(uid);
+            kernel.titled(&title);
         }
     }
 
@@ -33,6 +35,7 @@ impl<'a> NodeMut<'a> {
             return Err(EngineError::NoNode(self.0.id));
         }
         kernel.placed(&self.0.uid);
+        kernel.titled(&self.0.title);
         self.0.hooks = kernel.hooks();
         self.0.kernel = Some(kernel);
         self.0.failed_unchanged = false;

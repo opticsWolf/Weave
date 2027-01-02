@@ -23,12 +23,13 @@ use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 use weave_contracts::agent_ui::{
     Abilities, Ack, AgentChoice, AgentOption, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash,
-    BlobPut, BlobStored, Branch, Content, ContextUse, DecisionList, DecisionListParams, DecisionRequest,
-    DecisionResolve, DecisionsEvent, Entry, EntryBody, GrantList, GrantListParams, GrantRow, GrantSet,
-    HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK, MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method, Picture,
-    PromptCancel, PromptSubmit, QueueItem, Role, RunAction, RunActionParams, RunList, RunListParams,
-    RunOutcome, RunRow, RunState, SessionEdit, SessionEdited, SessionOp, SessionTree, SessionTreeParams,
-    SubmitMode, Submitted, TranscriptDelta, TranscriptEvent, Verdict, codes,
+    BlobPut, BlobStored, Branch, Content, ContextUse, DecisionAnswer, DecisionAnswerParams, DecisionList,
+    DecisionListParams, DecisionQuestion, DecisionRequest, DecisionResolve, DecisionsEvent, Entry, EntryBody,
+    GrantList, GrantListParams, GrantRow, GrantSet, HistoryPage, HistoryPageParams, MAX_BLOB_CHUNK,
+    MAX_PAGE_BYTES, MAX_PAGE_ENTRIES, Method, Picture, PromptCancel, PromptSubmit, QueueItem, Role,
+    RunAction, RunActionParams, RunList, RunListParams, RunOutcome, RunRow, RunState, SessionEdit,
+    SessionEdited, SessionOp, SessionTree, SessionTreeParams, SubmitMode, Submitted, TranscriptDelta,
+    TranscriptEvent, Verdict, codes,
 };
 
 use crate::client::{AgentUiClient, ClientError};
@@ -52,6 +53,8 @@ struct State {
     uploads: HashMap<String, Vec<u8>>,
     decisions: Vec<DecisionRequest>,
     resolved: Vec<(String, Verdict)>,
+    answered: Vec<(String, DecisionAnswer)>,
+    typed_answers_seen: bool,
     runs: Vec<RunRow>,
     /// Options for nodes that have not run and therefore have no run row.
     agent_options: BTreeMap<String, Vec<AgentOption>>,
@@ -149,6 +152,7 @@ impl FakeAgentPlugin {
                 path: Some("src/lib.rs".into()),
                 diff: Content::inline("@@ -1 +1 @@\n-a\n+b\n"),
             }),
+            question: None,
         });
         plugin.set_grants(vec![
             grant("g-1", weave_contracts::agent_ui::GrantKind::Grant, "fs.write", None, true),
@@ -245,6 +249,27 @@ impl FakeAgentPlugin {
         self.state.borrow_mut().decisions.push(decision);
     }
 
+    /// A pending question for *uid*, with optional choices.
+    pub fn add_question(&self, id: &str, uid: &str, prompt: &str, choices: &[&str]) -> DecisionRequest {
+        let request = DecisionRequest {
+            id: id.into(),
+            uid: uid.into(),
+            agent: "coder".into(),
+            tool: "ask_user".into(),
+            args: Content::inline(prompt),
+            reason: String::new(),
+            chain: vec!["planner".into(), "coder".into()],
+            preview: None,
+            question: Some(DecisionQuestion {
+                prompt: prompt.into(),
+                reason: Some("needed to continue".into()),
+                choices: (!choices.is_empty()).then(|| choices.iter().map(|c| (*c).to_string()).collect()),
+            }),
+        };
+        self.add_decision(request.clone());
+        request
+    }
+
     pub fn set_runs(&self, runs: Vec<RunRow>) {
         self.state.borrow_mut().runs = runs;
     }
@@ -296,6 +321,14 @@ impl FakeAgentPlugin {
 
     pub fn resolved(&self) -> Vec<(String, Verdict)> {
         self.state.borrow().resolved.clone()
+    }
+
+    pub fn answered(&self) -> Vec<(String, DecisionAnswer)> {
+        self.state.borrow().answered.clone()
+    }
+
+    pub fn typed_answers_seen(&self) -> bool {
+        self.state.borrow().typed_answers_seen
     }
 
     pub fn grants(&self) -> Vec<GrantRow> {
@@ -445,7 +478,10 @@ impl FakeAgentPlugin {
             }
             Method::DecisionList => {
                 let p: DecisionListParams = read(name, params)?;
-                let s = self.state.borrow();
+                let mut s = self.state.borrow_mut();
+                if p.typed_answers {
+                    s.typed_answers_seen = true;
+                }
                 let decisions = s
                     .decisions
                     .iter()
@@ -460,6 +496,9 @@ impl FakeAgentPlugin {
                 let Some(ix) = s.decisions.iter().position(|d| d.id == p.id) else {
                     return Err(rpc(codes::REFUSED, format!("decision {:?} is not pending", p.id)));
                 };
+                if s.decisions[ix].is_question() {
+                    return Err(rpc(codes::REFUSED, format!("{} is a question, not an approval", p.id)));
+                }
                 let decision = s.decisions.remove(ix);
                 if p.verdict == Verdict::Always {
                     let id = format!("g-{}", decision.tool);
@@ -472,6 +511,26 @@ impl FakeAgentPlugin {
                     ));
                 }
                 s.resolved.push((p.id, p.verdict));
+                Ok(answer(&Ack {}))
+            }
+            Method::DecisionAnswer => {
+                let p: DecisionAnswerParams = read(name, params)?;
+                if let Err(message) = p.answer.check() {
+                    let code = match &p.answer {
+                        DecisionAnswer::Text { text } if !text.trim().is_empty() => codes::LIMIT,
+                        _ => codes::REFUSED,
+                    };
+                    return Err(rpc(code, message));
+                }
+                let mut s = self.state.borrow_mut();
+                let Some(ix) = s.decisions.iter().position(|d| d.id == p.id) else {
+                    return Err(rpc(codes::NOT_FOUND, format!("question {:?} is not pending", p.id)));
+                };
+                if !s.decisions[ix].is_question() {
+                    return Err(rpc(codes::REFUSED, format!("{} is an approval, not a question", p.id)));
+                }
+                s.decisions.remove(ix);
+                s.answered.push((p.id, p.answer));
                 Ok(answer(&Ack {}))
             }
             Method::RunList => {

@@ -43,6 +43,22 @@ pub fn dock_id(namespace: &str, surface: &str) -> String {
     format!("agent-ui/{namespace}/{surface}")
 }
 
+/// The namespaces of loaded sets that draw a native `decisions` surface, so
+/// the window can tell them it shows typed answers before any panel opens.
+pub fn typed_answer_namespaces(plugins_list: &J) -> Vec<String> {
+    let (plans, _) = SurfacePlan::from_plugins_list(plugins_list);
+    plans
+        .into_iter()
+        .filter(|plan| {
+            plan.surfaces.iter().any(|planned| {
+                planned.kind == Surface::Decisions.as_str()
+                    && matches!(planned.placement, Placement::Dock { .. })
+            })
+        })
+        .map(|plan| plan.namespace)
+        .collect()
+}
+
 /// How a declared kind is drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {

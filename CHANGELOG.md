@@ -7,6 +7,18 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Working with agents
 
+- **Agents can ask you a question.** **Decisions** shows an agent's question
+  with its prompt, optional reason and up to five choices. You can type an
+  answer, pick a choice, or decline; a blank answer or one over 4000 characters
+  is refused with a message and your draft stays in the field. A question is
+  never shown with Allow or Deny, and is never treated as an approval. While a
+  question waits the run shows as waiting. Weave announces typed-answer support
+  when it starts, without needing the panel open, so an old host and a new
+  plugin stay compatible.
+- **A node's title can be shown in the run.** Beside `$uid`, a graph may send
+  `$title`; Weave shows it as a display label only, never saves it in node
+  state and never uses it to find a node or worker. A missing or blank title
+  is simply omitted.
 - **Transcript** and **Prompt** have a list of the graph's agents. They follow the selected agent, can be
   pinned to one, and do not switch while a message is being written. The list shows who works and who waits
   for an answer.

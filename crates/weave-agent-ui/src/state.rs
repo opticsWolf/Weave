@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use lace_widgets::agent::{self as lace, Decision, Submission};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    self, AgentOption, Attachment, Content, ContextUse, DecisionListParams, DecisionPreview, DecisionRequest,
-    DecisionResolve, DecisionsEvent, EntryBody, GrantListParams, GrantRow, GrantSet, PromptCancel,
-    PromptSubmit, RunAction, RunActionParams, RunListParams, RunOutcome, RunRow, RunState, SubmitMode,
-    Submitted, TranscriptDelta, Verdict,
+    self, AgentOption, Attachment, Content, ContextUse, DecisionAnswer, DecisionAnswerParams,
+    DecisionListParams, DecisionPreview, DecisionRequest, DecisionResolve, DecisionsEvent, EntryBody,
+    GrantListParams, GrantRow, GrantSet, PromptCancel, PromptSubmit, RunAction, RunActionParams,
+    RunListParams, RunOutcome, RunRow, RunState, SubmitMode, Submitted, TranscriptDelta, Verdict,
 };
 
 use crate::client::{AgentUi, AgentUiClient, ClientError};
@@ -100,10 +100,31 @@ pub fn verdict(decision: Decision) -> Verdict {
     }
 }
 
-/// A pending decision as Lace's card shows it: the tool as the title, who
+/// Whether *request* is a question for the person, not an approval.
+pub fn is_question(request: &DecisionRequest) -> bool {
+    request.is_question()
+}
+
+/// The question's text for a surface that names what a node waits on. Never
+/// an "allow ...?" sentence.
+pub fn question_text(request: &DecisionRequest) -> Option<String> {
+    let question = request.question.as_ref()?;
+    Some(question.prompt.clone())
+}
+
+/// Validate an answer the person typed or picked before it is sent: blank
+/// text is not an answer and long text is refused, never cut.
+pub fn answer_text(text: &str) -> Result<DecisionAnswer, String> {
+    let answer = DecisionAnswer::Text { text: text.to_string() };
+    answer.check()?;
+    Ok(answer)
+}
+
+/// A pending approval as Lace's card shows it: the tool as the title, who
 /// asks as the badge (the node's id only when the plugin names no agent), the
 /// chain and reason as the summary, the diff or dry run as the preview (the
-/// preview text of an offloaded diff).
+/// preview text of an offloaded diff). A question is not an approval and has
+/// no card here.
 pub fn card_request(request: &DecisionRequest) -> lace::DecisionRequest {
     let mut summary = Vec::new();
     if !request.chain.is_empty() {
@@ -135,6 +156,8 @@ pub struct DecisionsState {
     /// The verdict given to a decision still listed (until the plugin's next
     /// event drops it), so its card shows as resolved.
     pub resolved: BTreeMap<String, Verdict>,
+    /// The answer given to a question still listed, until the plugin drops it.
+    pub answered: BTreeMap<String, DecisionAnswer>,
 }
 
 impl DecisionsState {
@@ -161,9 +184,10 @@ impl DecisionsState {
     }
 
     /// Re-read every decision (`decision.list`), as a surface does when it
-    /// binds.
+    /// binds. The panel can answer questions with typed text, so it tells the
+    /// plugin so on every read.
     pub fn refresh<C: AgentUiClient>(&mut self, api: &AgentUi<C>) -> Result<(), ClientError> {
-        let list = api.decision_list(&DecisionListParams::default())?;
+        let list = api.decision_list(&DecisionListParams { typed_answers: true, ..Default::default() })?;
         self.replace_all(list.decisions);
         Ok(())
     }
@@ -193,9 +217,11 @@ impl DecisionsState {
     fn prune(&mut self) {
         let live: Vec<String> = self.pending().map(|d| d.id.clone()).collect();
         self.resolved.retain(|id, _| live.contains(id));
+        self.answered.retain(|id, _| live.contains(id));
     }
 
-    /// Answer *id*; the card shows the verdict until the plugin drops it.
+    /// Answer *id* as an approval; the card shows the verdict until the plugin
+    /// drops it.
     pub fn resolve<C: AgentUiClient>(
         &mut self,
         api: &AgentUi<C>,
@@ -205,6 +231,20 @@ impl DecisionsState {
     ) -> Result<(), ClientError> {
         api.decision_resolve(&DecisionResolve { id: id.to_string(), verdict, note })?;
         self.resolved.insert(id.to_string(), verdict);
+        Ok(())
+    }
+
+    /// Answer question *id* with *answer*; the question shows as answered
+    /// until the plugin drops it.
+    pub fn answer<C: AgentUiClient>(
+        &mut self,
+        api: &AgentUi<C>,
+        id: &str,
+        answer: DecisionAnswer,
+    ) -> Result<(), ClientError> {
+        answer.check().map_err(|message| ClientError::Rpc { code: -32602, message })?;
+        api.decision_answer(&DecisionAnswerParams { id: id.to_string(), answer: answer.clone() })?;
+        self.answered.insert(id.to_string(), answer);
         Ok(())
     }
 }
@@ -530,10 +570,13 @@ impl AgentBodyState {
                 }
             },
         };
-        let question = pending.first().map(|ask| match (ask.tool.is_empty(), ask.reason.is_empty()) {
-            (false, _) => format!("allow {}?", ask.tool),
-            (true, false) => ask.reason.clone(),
-            (true, true) => "a decision".to_string(),
+        let question = pending.first().map(|ask| match &ask.question {
+            Some(question) => question.prompt.clone(),
+            None => match (ask.tool.is_empty(), ask.reason.is_empty()) {
+                (false, _) => format!("allow {}?", ask.tool),
+                (true, false) => ask.reason.clone(),
+                (true, true) => "a decision".to_string(),
+            },
         });
         // Not by the progress: a node that never ran is described with 0, and
         // a finished one keeps the last it reported.

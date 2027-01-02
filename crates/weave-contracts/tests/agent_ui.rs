@@ -10,10 +10,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use weave_contracts::agent_ui::{
     self, Ack, AgentOptions, AgentOptionsParams, BlobChunk, BlobGet, BlobHash, BlobPut, BlobStored, Content,
-    DecisionList, DecisionListParams, DecisionResolve, DecisionsEvent, Entry, EntryBody, Event, GrantList,
-    GrantListParams, GrantSet, HistoryPage, HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit,
-    Role, RunActionParams, RunList, RunListParams, SessionEdit, SessionEdited, SessionTree,
-    SessionTreeParams, Submitted, Surface, TranscriptDelta, TranscriptEvent,
+    DecisionAnswer, DecisionAnswerParams, DecisionList, DecisionListParams, DecisionQuestion,
+    DecisionRequest, DecisionResolve, DecisionsEvent, Entry, EntryBody, Event, GrantList, GrantListParams,
+    GrantSet, HistoryPage, HistoryPageParams, Limit, Method, PromptCancel, PromptSubmit, Role,
+    RunActionParams, RunList, RunListParams, SessionEdit, SessionEdited, SessionTree, SessionTreeParams,
+    Submitted, Surface, TranscriptDelta, TranscriptEvent,
 };
 use weave_contracts::{Binder, Policy, Status, bind_str, revisions};
 
@@ -68,6 +69,11 @@ fn methods_json_names_the_revision_and_its_bounds() {
     assert_eq!(limits["max_blob_chunk"], agent_ui::MAX_BLOB_CHUNK);
     assert_eq!(limits["max_picture_bytes"], agent_ui::MAX_PICTURE_BYTES);
     assert_eq!(limits["max_delta_hz"], agent_ui::MAX_DELTA_HZ);
+    assert_eq!(limits["max_question_prompt"], agent_ui::MAX_QUESTION_PROMPT);
+    assert_eq!(limits["max_question_reason"], agent_ui::MAX_QUESTION_REASON);
+    assert_eq!(limits["max_question_choices"], agent_ui::MAX_QUESTION_CHOICES);
+    assert_eq!(limits["max_question_choice"], agent_ui::MAX_QUESTION_CHOICE);
+    assert_eq!(limits["max_answer_text"], agent_ui::MAX_ANSWER_TEXT);
     assert_eq!(doc["stream"]["port"], agent_ui::TRANSCRIPT_PORT);
     assert_eq!(doc["events"][0]["display"], agent_ui::DECISIONS_DISPLAY);
 }
@@ -120,10 +126,93 @@ fn the_contract_text_covers_every_surface_method_and_code() {
 }
 
 #[test]
+fn questions_are_bounded_and_never_cross_with_approvals() {
+    // `decision.answer` has exactly the access rules of `decision.resolve`:
+    // both mutate, both sit on the decisions surface, neither is read-only.
+    assert_eq!(Method::DecisionAnswer.read_only(), Method::DecisionResolve.read_only());
+    assert!(!Method::DecisionAnswer.read_only());
+    assert!(Surface::Decisions.methods().contains(&Method::DecisionAnswer));
+    assert!(Surface::Decisions.methods().contains(&Method::DecisionResolve));
+
+    DecisionQuestion { prompt: "Which branch?".into(), reason: None, choices: None }.check().unwrap();
+    DecisionQuestion {
+        prompt: "x".repeat(agent_ui::MAX_QUESTION_PROMPT),
+        reason: Some("y".repeat(agent_ui::MAX_QUESTION_REASON)),
+        choices: Some(vec!["z".repeat(agent_ui::MAX_QUESTION_CHOICE); agent_ui::MAX_QUESTION_CHOICES]),
+    }
+    .check()
+    .unwrap();
+    assert!(DecisionQuestion { prompt: " ".into(), reason: None, choices: None }.check().is_err());
+    assert!(
+        DecisionQuestion {
+            prompt: "x".repeat(agent_ui::MAX_QUESTION_PROMPT + 1),
+            reason: None,
+            choices: None
+        }
+        .check()
+        .is_err()
+    );
+    assert!(
+        DecisionQuestion {
+            prompt: "q".into(),
+            reason: Some("r".repeat(agent_ui::MAX_QUESTION_REASON + 1)),
+            choices: None
+        }
+        .check()
+        .is_err()
+    );
+    assert!(
+        DecisionQuestion {
+            prompt: "q".into(),
+            reason: None,
+            choices: Some(vec!["c".into(); agent_ui::MAX_QUESTION_CHOICES + 1])
+        }
+        .check()
+        .is_err()
+    );
+    for ok in ["answer".to_string(), "a\nb".to_string(), "x".repeat(agent_ui::MAX_ANSWER_TEXT)] {
+        DecisionAnswer::Text { text: ok }.check().unwrap();
+    }
+    DecisionAnswer::Declined.check().unwrap();
+    for bad in [String::new(), " \n\t".to_string(), "x".repeat(agent_ui::MAX_ANSWER_TEXT + 1)] {
+        assert!(DecisionAnswer::Text { text: bad }.check().is_err());
+    }
+
+    let doc = methods_json();
+    let defs = &doc["$defs"];
+    let question = json!({"$ref": "#/$defs/decision_question"});
+    assert!(validate(defs, &question, &json!({"prompt": "ok"})).is_ok());
+    assert!(validate(defs, &question, &json!({"prompt": "x".repeat(2001)})).is_err());
+    assert!(validate(defs, &question, &json!({"prompt": "q", "choices": vec!["a"; 6]})).is_err());
+    let answer = json!({"$ref": "#/$defs/decision_answer"});
+    assert!(validate(defs, &answer, &json!({"kind": "text", "text": "x"})).is_ok());
+    assert!(validate(defs, &answer, &json!({"kind": "declined"})).is_ok());
+    assert!(validate(defs, &answer, &json!({"kind": "text", "text": "x".repeat(4001)})).is_err());
+    assert!(validate(defs, &answer, &json!({"kind": "other"})).is_err());
+    let request: DecisionRequest =
+        serde_json::from_value(json!({"id":"d1","uid":"n","tool":"t","args":{"kind":"inline","text":""}}))
+            .unwrap();
+    assert!(!request.is_question());
+    let listed: DecisionList =
+        serde_json::from_value(doc["methods"][5]["example"]["result"].clone()).unwrap();
+    assert_eq!(listed.decisions.len(), 2);
+    assert!(!listed.decisions[0].is_question());
+    assert!(listed.decisions[1].is_question());
+    let params: DecisionListParams = serde_json::from_value(json!({"typed_answers": true})).unwrap();
+    assert!(params.typed_answers);
+    assert_eq!(
+        serde_json::to_value(DecisionListParams::default()).unwrap(),
+        json!({}),
+        "typed_answers is omitted when false"
+    );
+}
+
+#[test]
 fn methods_are_named_in_the_declaring_namespace() {
     assert_eq!(Method::HistoryPage.qualified("silk"), "silk.history.page");
     assert_eq!(Event::Decisions.qualified("silk"), "silk.decisions");
     assert_eq!(Method::from_qualified("silk", "silk.decision.resolve"), Some(Method::DecisionResolve));
+    assert_eq!(Method::from_qualified("silk", "silk.decision.answer"), Some(Method::DecisionAnswer));
     assert_eq!(Method::from_qualified("other", "other.blob.get"), Some(Method::BlobGet));
     assert_eq!(Method::from_qualified("silk", "craie.blob.get"), None);
     assert_eq!(Method::from_qualified("silk", "silkhistory.page"), None);
@@ -175,6 +264,14 @@ fn every_example_reads_as_its_type_and_writes_back_as_itself() {
             }
             Method::DecisionResolve => {
                 round_trip::<DecisionResolve>(params, name);
+                round_trip::<Ack>(result, name);
+            }
+            Method::DecisionAnswer => {
+                let answer = params["answer"].clone();
+                round_trip::<DecisionAnswerParams>(params, name);
+                let parsed: DecisionAnswer = serde_json::from_value(answer).unwrap();
+                assert_eq!(parsed, DecisionAnswer::Text { text: "release".into() });
+                parsed.check().unwrap();
                 round_trip::<Ack>(result, name);
             }
             Method::RunList => {

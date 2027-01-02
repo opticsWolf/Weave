@@ -10,7 +10,12 @@
     "preview_bytes": 4096,
     "max_blob_chunk": 262144,
     "max_picture_bytes": 5242880,
-    "max_delta_hz": 30
+    "max_delta_hz": 30,
+    "max_question_prompt": 2000,
+    "max_question_reason": 1000,
+    "max_question_choices": 5,
+    "max_question_choice": 200,
+    "max_answer_text": 4000
   },
   "surfaces": [
     {
@@ -40,7 +45,8 @@
       "name": "decisions",
       "methods": [
         "decision.list",
-        "decision.resolve"
+        "decision.resolve",
+        "decision.answer"
       ],
       "events": [
         "decisions"
@@ -280,7 +286,7 @@
       "name": "decision.list",
       "surface": "decisions",
       "read_only": true,
-      "summary": "Pending approvals, for one node or all.",
+      "summary": "Pending approvals and questions, for one node or all.",
       "params": {
         "$ref": "#/$defs/decision_list_params"
       },
@@ -289,7 +295,8 @@
       },
       "example": {
         "params": {
-          "uid": "n-agent"
+          "uid": "n-agent",
+          "typed_answers": true
         },
         "result": {
           "decisions": [
@@ -316,6 +323,30 @@
                   "text": "-a\n+b\n"
                 }
               }
+            },
+            {
+              "id": "d-8",
+              "uid": "n-agent",
+              "agent": "coder",
+              "tool": "ask_user",
+              "args": {
+                "kind": "inline",
+                "text": "Which branch should I use?",
+                "mime": "text/plain"
+              },
+              "reason": "the task does not name it",
+              "chain": [
+                "planner",
+                "coder"
+              ],
+              "question": {
+                "prompt": "Which branch should I use?",
+                "reason": "the task does not name it",
+                "choices": [
+                  "main",
+                  "release"
+                ]
+              }
             }
           ]
         }
@@ -325,7 +356,7 @@
       "name": "decision.resolve",
       "surface": "decisions",
       "read_only": false,
-      "summary": "Answer a pending approval: allow once, allow for the run, deny, or always allow.",
+      "summary": "Answer a pending approval: allow once, allow for the run, deny, or always allow. A question is refused.",
       "params": {
         "$ref": "#/$defs/decision_resolve"
       },
@@ -337,6 +368,28 @@
           "id": "d-7",
           "verdict": "deny",
           "note": "write to the scratch folder instead"
+        },
+        "result": {}
+      }
+    },
+    {
+      "name": "decision.answer",
+      "surface": "decisions",
+      "read_only": false,
+      "summary": "Answer a pending question with text or a decline. An approval is refused.",
+      "params": {
+        "$ref": "#/$defs/decision_answer_params"
+      },
+      "result": {
+        "$ref": "#/$defs/ack"
+      },
+      "example": {
+        "params": {
+          "id": "d-8",
+          "answer": {
+            "kind": "text",
+            "text": "release"
+          }
         },
         "result": {}
       }
@@ -1099,6 +1152,9 @@
         },
         "preview": {
           "$ref": "#/$defs/decision_preview"
+        },
+        "question": {
+          "$ref": "#/$defs/decision_question"
         }
       },
       "required": [
@@ -1742,6 +1798,9 @@
       "properties": {
         "uid": {
           "type": "string"
+        },
+        "typed_answers": {
+          "type": "boolean"
         }
       },
       "required": []
@@ -1776,6 +1835,76 @@
       "required": [
         "id",
         "verdict"
+      ]
+    },
+    "decision_answer_params": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "answer": {
+          "$ref": "#/$defs/decision_answer"
+        }
+      },
+      "required": [
+        "id",
+        "answer"
+      ]
+    },
+    "decision_question": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "choices": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "required": [
+        "prompt"
+      ]
+    },
+    "decision_answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "declined"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
       ]
     },
     "decisions_event": {

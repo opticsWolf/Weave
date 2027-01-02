@@ -549,6 +549,12 @@ pub trait Kernel: Send {
     /// (a load, an undo). The default ignores it.
     fn placed(&mut self, _uid: &str) {}
 
+    /// The node this kernel belongs to has *title*: called when the kernel
+    /// joins a node and when the title changes. Display text only: it is
+    /// never part of a cache key, saved state or dirty flag. The default
+    /// ignores it.
+    fn titled(&mut self, _title: &str) {}
+
     /// The node's main-thread half, if it has one: button handlers and
     /// the after-run hook. Asked once, when the kernel joins a node; the
     /// handle stays with the node while a job holds the kernel, so a

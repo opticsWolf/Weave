@@ -457,6 +457,20 @@ pub fn register_agent_ui(
     weave_agent_ui::register_from_plugins_list(registry, plugins_list)
 }
 
+/// Tell every loaded set that draws a native `decisions` surface that this
+/// Weave can show a typed answer, before any panel is opened: a plugin that
+/// asks a question early should not wait for someone to open Decisions.
+/// Returns the namespaces it told.
+pub fn announce_agent_ui(client: &mut dyn Client, plugins_list: &serde_json::Value) -> Vec<String> {
+    let mut told = Vec::new();
+    for namespace in weave_agent_ui::typed_answer_namespaces(plugins_list) {
+        let method = format!("{namespace}.decision.list");
+        let _ = client.call(&method, json!({"typed_answers": true}));
+        told.push(namespace);
+    }
+    told
+}
+
 /// The `weave-agent-ui/1` surfaces [`register_agent_ui`] draws natively, by
 /// wire name: what a shell tells its session's plugin host before loading
 /// sets, so those surfaces are not WL328 fallbacks in the host's report.

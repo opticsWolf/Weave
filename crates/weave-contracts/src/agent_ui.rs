@@ -61,6 +61,16 @@ pub const MAX_DELTA_HZ: u32 = 30;
 pub const TRANSCRIPT_PORT: &str = "transcript";
 /// The `display` name a run's pending decisions ride on.
 pub const DECISIONS_DISPLAY: &str = "decisions";
+/// At most this many characters in a question's prompt.
+pub const MAX_QUESTION_PROMPT: usize = 2000;
+/// At most this many characters in a question's reason.
+pub const MAX_QUESTION_REASON: usize = 1000;
+/// At most this many choices a question offers.
+pub const MAX_QUESTION_CHOICES: usize = 5;
+/// At most this many characters in one choice.
+pub const MAX_QUESTION_CHOICE: usize = 200;
+/// At most this many characters in a typed answer.
+pub const MAX_ANSWER_TEXT: usize = 4000;
 
 macro_rules! kinds {
     ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
@@ -124,7 +134,8 @@ kinds! {
         Transcript = "transcript",
         /// Multi-line prompt input with submit modes and attachments.
         Composer = "composer",
-        /// Pending approvals: allow, deny, always; diff and dry-run preview.
+        /// Pending approvals and questions: allow, deny, always, diff and
+        /// dry-run preview, or a typed answer to a question.
         Decisions = "decisions",
         /// Active and queued runs, stop and escalate, access toggles.
         RunQueue = "run_queue",
@@ -151,7 +162,7 @@ impl Surface {
                 Method::RunList,
                 Method::RunAction,
             ],
-            Surface::Decisions => &[Method::DecisionList, Method::DecisionResolve],
+            Surface::Decisions => &[Method::DecisionList, Method::DecisionResolve, Method::DecisionAnswer],
             Surface::RunQueue => &[Method::RunList, Method::RunAction, Method::GrantList, Method::GrantSet],
             Surface::AgentBody => &[Method::RunList, Method::RunAction],
             Surface::Controls => &[],
@@ -169,6 +180,7 @@ kinds! {
         PromptCancel = "prompt.cancel",
         DecisionList = "decision.list",
         DecisionResolve = "decision.resolve",
+        DecisionAnswer = "decision.answer",
         RunList = "run.list",
         RunAction = "run.action",
         GrantList = "grant.list",
@@ -777,7 +789,25 @@ pub enum DecisionPreview {
     },
 }
 
-/// A pending approval.
+/// A question an agent asks a person, inside a [`DecisionRequest`].
+///
+/// A request carrying this is a question and never an approval: it is
+/// answered with `decision.answer`, not `decision.resolve`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionQuestion {
+    /// What the agent asks; never blank, at most
+    /// [`MAX_QUESTION_PROMPT`] characters.
+    pub prompt: String,
+    /// Why it asks, at most [`MAX_QUESTION_REASON`] characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Suggested answers, at most [`MAX_QUESTION_CHOICES`] of
+    /// [`MAX_QUESTION_CHOICE`] characters each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+}
+
+/// A pending approval, or a question when [`DecisionQuestion`] is present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionRequest {
     pub id: String,
@@ -796,6 +826,44 @@ pub struct DecisionRequest {
     pub chain: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<DecisionPreview>,
+    /// Present when this request is a question for the person, not an
+    /// approval. Answer it with `decision.answer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<DecisionQuestion>,
+}
+
+impl DecisionRequest {
+    /// Whether this request is a question rather than an approval.
+    pub fn is_question(&self) -> bool {
+        self.question.is_some()
+    }
+}
+
+impl DecisionQuestion {
+    /// Refuse a blank prompt, an over-long field or too many choices. The
+    /// message is for the person/plugin that built it.
+    pub fn check(&self) -> Result<(), String> {
+        if self.prompt.trim().is_empty() {
+            return Err("a question needs a prompt".into());
+        }
+        if self.prompt.chars().count() > MAX_QUESTION_PROMPT {
+            return Err(format!("a question prompt is at most {MAX_QUESTION_PROMPT} characters"));
+        }
+        if let Some(reason) = &self.reason
+            && reason.chars().count() > MAX_QUESTION_REASON
+        {
+            return Err(format!("a question reason is at most {MAX_QUESTION_REASON} characters"));
+        }
+        if let Some(choices) = &self.choices {
+            if choices.len() > MAX_QUESTION_CHOICES {
+                return Err(format!("a question has at most {MAX_QUESTION_CHOICES} choices"));
+            }
+            if choices.iter().any(|choice| choice.chars().count() > MAX_QUESTION_CHOICE) {
+                return Err(format!("a choice is at most {MAX_QUESTION_CHOICE} characters"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `decision.list` parameters.
@@ -804,6 +872,11 @@ pub struct DecisionListParams {
     /// Only this node's; every node's when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uid: Option<String>,
+    /// The host's decisions surface can show a typed answer. Sending `true`
+    /// tells a plugin that asks questions that this host can display one; it
+    /// grants nothing else.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub typed_answers: bool,
 }
 
 /// `decision.list` result.
@@ -834,6 +907,43 @@ pub struct DecisionResolve {
     /// Said back to the agent with a denial.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// The answer to a question in [`DecisionRequest::question`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DecisionAnswer {
+    /// Text the person wrote or picked; never blank and at most
+    /// [`MAX_ANSWER_TEXT`] characters.
+    Text { text: String },
+    /// The person declined to answer.
+    Declined,
+}
+
+impl DecisionAnswer {
+    /// Refuse blank text and text over [`MAX_ANSWER_TEXT`]; it is never cut.
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            DecisionAnswer::Text { text } => {
+                if text.trim().is_empty() {
+                    return Err("an empty or blank answer is not an answer".into());
+                }
+                if text.chars().count() > MAX_ANSWER_TEXT {
+                    return Err(format!("an answer is at most {MAX_ANSWER_TEXT} characters"));
+                }
+                Ok(())
+            }
+            DecisionAnswer::Declined => Ok(()),
+        }
+    }
+}
+
+/// `decision.answer` parameters: answer the question with `id`. An approval
+/// is refused here, as a question is refused by `decision.resolve`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionAnswerParams {
+    pub id: String,
+    pub answer: DecisionAnswer,
 }
 
 /// The `decisions` event: a node's pending decisions, in full. The value of

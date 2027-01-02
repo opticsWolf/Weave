@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::theme::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::gpui::{AnyWindowHandle, Context, Entity, Focusable, Subscription, WeakEntity};
@@ -41,15 +42,16 @@ use lace_widgets::agent::{
     BranchLine, ChunkRequest, ComposerEvent, Decision, DecisionCard, EntryId, MessageAction, MessageActions,
     Picture, PromptComposer, Submission, TranscriptEvent, TranscriptView,
 };
-use lace_widgets::controls::{ComboBox, ProgressBar, PushButton, ScrollArea, ToolButton};
+use lace_widgets::controls::{ComboBox, ProgressBar, PushButton, ScrollArea, TextEdit, ToolButton};
 use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use lace_widgets::views::{Column, Delegate, ItemModel, ItemView, Mode, ModelEvent, Value};
 use serde_json::Value as J;
 use weave_contracts::agent_ui::{
-    self, AgentOption, AgentOptions, AgentOptionsParams, BlobGet, BlobHash, BlobStored, DecisionList,
-    DecisionListParams, DecisionResolve, GrantKind, GrantList, GrantListParams, GrantSet, HistoryPageParams,
-    Method, PromptCancel, RunAction, RunActionParams, RunList, RunRow, SessionEdit, SessionEdited, SessionOp,
-    SessionTree, SessionTreeParams, Submitted, Surface, Verdict,
+    self, AgentOption, AgentOptions, AgentOptionsParams, BlobGet, BlobHash, BlobStored, DecisionAnswer,
+    DecisionAnswerParams, DecisionList, DecisionListParams, DecisionRequest, DecisionResolve, GrantKind,
+    GrantList, GrantListParams, GrantSet, HistoryPageParams, Method, PromptCancel, RunAction,
+    RunActionParams, RunList, RunRow, SessionEdit, SessionEdited, SessionOp, SessionTree, SessionTreeParams,
+    Submitted, Surface, Verdict,
 };
 use weave_gpui_ext::{
     BodyCtx, BodyPlacement, BodyRenderer, CallGuard, CancelToken, DockCtx, DockExtension, DockSide,
@@ -2173,7 +2175,8 @@ impl Render for ComposerPanel {
 
 // ---------------------------------------------------------------- decisions
 
-/// The `decisions` dock: one Lace decision card per pending decision.
+/// The `decisions` dock: one Lace decision card per pending approval and one
+/// question card with a typed answer field per pending question.
 pub struct DecisionsPanel {
     host: Rc<dyn ExtensionHost>,
     namespace: String,
@@ -2183,6 +2186,13 @@ pub struct DecisionsPanel {
     watching: bool,
     pending_list: Option<CallGuard>,
     pending_resolve: Option<CallGuard>,
+    pending_answer: Option<CallGuard>,
+    /// Typed answer drafts by question id, kept across list refreshes so a
+    /// poll never clears what the person is writing.
+    drafts: BTreeMap<String, Entity<TextareaState>>,
+    /// A refusal or limit message for one question, shown under its field;
+    /// the draft stays where it is.
+    answer_errors: BTreeMap<String, String>,
     /// The `decisions` display last applied, per node.
     seen: BTreeMap<String, J>,
     error: Option<String>,
@@ -2212,6 +2222,9 @@ impl DecisionsPanel {
             watching: false,
             pending_list: None,
             pending_resolve: None,
+            pending_answer: None,
+            drafts: BTreeMap::new(),
+            answer_errors: BTreeMap::new(),
             seen: BTreeMap::new(),
             error: None,
         }
@@ -2219,6 +2232,16 @@ impl DecisionsPanel {
 
     pub fn state(&self) -> &DecisionsState {
         &self.state
+    }
+
+    /// The draft field kept for question *id*, once its card has drawn.
+    pub fn draft(&self, id: &str) -> Option<Entity<TextareaState>> {
+        self.drafts.get(id).cloned()
+    }
+
+    /// The refusal shown under question *id*, if its last answer did not go.
+    pub fn answer_error(&self, id: &str) -> Option<&str> {
+        self.answer_errors.get(id).map(String::as_str)
     }
 
     /// Bind with one async `decision.list`, then apply every node's changed
@@ -2285,9 +2308,11 @@ impl DecisionsPanel {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Ok(json_params) =
-            encode_params(&self.namespace, Method::DecisionList, &DecisionListParams::default())
-        else {
+        let Ok(json_params) = encode_params(
+            &self.namespace,
+            Method::DecisionList,
+            &DecisionListParams { typed_answers: true, ..Default::default() },
+        ) else {
             return;
         };
         let guard =
@@ -2299,6 +2324,7 @@ impl DecisionsPanel {
                     Ok(list) => {
                         this.bound = true;
                         this.state.replace_all(list.decisions);
+                        this.prune_drafts();
                         this.error = None;
                     }
                     Err(e) => this.error = Some(e.to_string()),
@@ -2339,30 +2365,214 @@ impl DecisionsPanel {
         );
         self.pending_resolve = Some(guard);
     }
+
+    /// Answer question *id* with a choice the plugin offered.
+    pub fn choose(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        self.answer(id, state::answer_text(text), cx);
+    }
+
+    /// Send the draft under question *id* as typed text. Blank or over-long
+    /// text is refused here with a clear message; the draft is kept.
+    pub fn submit_answer(&mut self, id: &str, cx: &mut Context<Self>) {
+        let draft = self.drafts.get(id).cloned();
+        let Some(draft) = draft else {
+            self.answer_errors.insert(id.to_string(), "Write an answer first.".into());
+            cx.notify();
+            return;
+        };
+        let text = draft.read(cx).value().to_string();
+        self.answer(id, state::answer_text(&text), cx);
+    }
+
+    /// Decline question *id*.
+    pub fn decline(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.answer(id, Ok(DecisionAnswer::Declined), cx);
+    }
+
+    fn answer(&mut self, id: &str, answer: Result<DecisionAnswer, String>, cx: &mut Context<Self>) {
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(message) => {
+                self.answer_errors.insert(id.to_string(), message);
+                cx.notify();
+                return;
+            }
+        };
+        let id = id.to_string();
+        let Ok(json_params) = encode_params(
+            &self.namespace,
+            Method::DecisionAnswer,
+            &DecisionAnswerParams { id: id.clone(), answer: answer.clone() },
+        ) else {
+            return;
+        };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::DecisionAnswer,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_answer = None;
+                match res {
+                    Ok(_) => {
+                        this.state.answered.insert(id.clone(), answer.clone());
+                        this.answer_errors.remove(&id);
+                        this.error = None;
+                    }
+                    Err(e) => {
+                        this.answer_errors.insert(id.clone(), e.to_string());
+                    }
+                }
+                cx.notify();
+            },
+        );
+        self.pending_answer = Some(guard);
+    }
+
+    /// Drop drafts and messages for questions that are no longer listed;
+    /// keep the ones that are still pending, so a refresh never clears them.
+    fn prune_drafts(&mut self) {
+        let live: Vec<String> = self.state.pending().map(|d| d.id.clone()).collect();
+        self.drafts.retain(|id, _| live.contains(id));
+        self.answer_errors.retain(|id, _| live.contains(id));
+    }
+
+    fn question_card(
+        &mut self,
+        request: &DecisionRequest,
+        weak: &WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = request.id.clone();
+        let Some(question) = &request.question else {
+            return div().into_any_element();
+        };
+        let draft = self
+            .drafts
+            .entry(id.clone())
+            .or_insert_with(|| cx.new(|cx| TextareaState::new(window, cx).placeholder("Type your answer…")))
+            .clone();
+        let answered = self.state.answered.get(&id).cloned();
+        let settled = answered.is_some();
+        let error = self.answer_errors.get(&id).cloned();
+        let chain = request.chain.join(" › ");
+        let agent = if request.agent.is_empty() { &request.uid } else { &request.agent };
+        let who = if chain.is_empty() { agent.clone() } else { format!("{chain} · {agent}") };
+
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .p(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
+            .debug_selector(|| format!("agent-ui.question-{id}"))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::gpui::FontWeight::SEMIBOLD)
+                    .child(SharedString::from(question.prompt.clone())),
+            )
+            .child(muted_line(who, cx));
+        if let Some(reason) = question.reason.as_deref().filter(|r| !r.trim().is_empty()) {
+            card = card.child(div().text_sm().child(SharedString::from(reason.to_string())));
+        }
+        if let Some(choices) = &question.choices {
+            let row = div().flex().flex_wrap().gap(px(6.0));
+            let mut row = row;
+            for (index, choice) in choices.iter().enumerate() {
+                let choice = choice.clone();
+                let id = id.clone();
+                let weak = weak.clone();
+                let button = PushButton::new(
+                    SharedString::from(format!("agent-ui-question-{id}-choice-{index}")),
+                    choice.clone(),
+                )
+                .disabled(settled)
+                .on_click(move |_, cx| {
+                    let _ = weak.update(cx, |panel, cx| panel.choose(&id, &choice, cx));
+                });
+                row = row.child(button);
+            }
+            card = card.child(row);
+        }
+        card =
+            card.child(div().h(px(72.0)).debug_selector(|| format!("agent-ui.question-{id}.field")).child(
+                TextEdit::new(
+                    gpui_kit::gpui::ElementId::Name(SharedString::from(format!(
+                        "agent-ui-question-{id}-text"
+                    ))),
+                    &draft,
+                ),
+            ));
+        if let Some(error) = error {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .debug_selector(|| format!("agent-ui.question-{id}.error"))
+                    .child(SharedString::from(error)),
+            );
+        }
+        if let Some(answer) = answered {
+            let shown = match answer {
+                DecisionAnswer::Text { text } => format!("Answered: {text}"),
+                DecisionAnswer::Declined => "Declined.".to_string(),
+            };
+            card = card.child(muted_line(shown, cx));
+        }
+        let send = {
+            let weak = weak.clone();
+            let id = id.clone();
+            PushButton::new(SharedString::from(format!("agent-ui-question-{id}-send")), "Send answer")
+                .tone(lace_widgets::controls::Tone::Success)
+                .disabled(settled)
+                .on_click(move |_, cx| {
+                    let _ = weak.update(cx, |panel, cx| panel.submit_answer(&id, cx));
+                })
+        };
+        let decline = {
+            let weak = weak.clone();
+            let id = id.clone();
+            PushButton::new(SharedString::from(format!("agent-ui-question-{id}-decline")), "Decline")
+                .disabled(settled)
+                .on_click(move |_, cx| {
+                    let _ = weak.update(cx, |panel, cx| panel.decline(&id, cx));
+                })
+        };
+        card.child(div().flex().justify_end().gap(px(6.0)).child(decline).child(send)).into_any_element()
+    }
 }
 
 impl Render for DecisionsPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak: WeakEntity<Self> = cx.weak_entity();
-        let cards: Vec<AnyElement> = self
-            .state
-            .pending()
-            .map(|request| {
-                let id = request.id.clone();
-                let weak = weak.clone();
-                DecisionCard::new(
-                    SharedString::from(format!("agent-ui-decision-{id}")),
-                    state::card_request(request),
-                )
-                .allow_always(true)
-                .resolved(self.state.resolved.get(&id).copied().map(decision_of))
-                .on_decide(move |decision, _, cx| {
-                    let id = id.clone();
-                    let _ = weak.update(cx, |p, cx| p.resolve(&id, state::verdict(decision), cx));
-                })
-                .into_any_element()
+        let pending: Vec<DecisionRequest> = self.state.pending().cloned().collect();
+        let mut cards: Vec<AnyElement> = Vec::new();
+        for request in &pending {
+            if state::is_question(request) {
+                cards.push(self.question_card(request, &weak, window, cx));
+                continue;
+            }
+            let id = request.id.clone();
+            let weak = weak.clone();
+            let card = DecisionCard::new(
+                SharedString::from(format!("agent-ui-decision-{id}")),
+                state::card_request(request),
+            )
+            .allow_always(true)
+            .resolved(self.state.resolved.get(&id).copied().map(decision_of))
+            .on_decide(move |decision, _, cx| {
+                let id = id.clone();
+                let _ = weak.update(cx, |p, cx| p.resolve(&id, state::verdict(decision), cx));
             })
-            .collect();
+            .into_any_element();
+            cards.push(card);
+        }
         let empty = cards.is_empty();
         pane("decisions")
             .gap(px(6.0))

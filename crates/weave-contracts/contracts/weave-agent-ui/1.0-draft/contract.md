@@ -37,7 +37,7 @@ A set declares the surfaces in its manifest (weave-plugin 1.2 and later):
 |---|---|---|
 | `transcript` | Append-only, virtualized transcript with tool-call folding, citations, markdown and code | `detached` stream deltas plus `history.page`, `blob.get`, `session.tree` and `session.edit` |
 | `composer` | Multi-line input, submit modes, attachments, command history | `blob.put`, `prompt.submit`, `prompt.cancel`, `agent.options`, `run.list`, `run.action` |
-| `decisions` | Pending approvals: allow, deny, always; diff and dry-run preview | `decision.list`, `decision.resolve`, the `decisions` event |
+| `decisions` | Pending approvals and questions: allow, deny, always, typed answers; diff and dry-run preview | `decision.list`, `decision.resolve`, `decision.answer`, the `decisions` event |
 | `run_queue` | Active and queued runs, stop and escalate, access and whitelist toggles | `run.list`, `run.action`, `grant.list`, `grant.set` |
 | `agent_body` | Compact live status, latest output, quick actions in a canvas node; on the set's kinds with a `transcript` output | node state, the node's live handle, `run.list`, `run.action` |
 | `controls` | Generic form controls declared in plugin manifests | standard manifest form bindings; no methods |
@@ -58,8 +58,9 @@ its call (`rpc_cancel`).
 | `blob.put` | no | `{upload, mime, offset, size, data}` | `{received, blob?}` |
 | `prompt.submit` | no | `{uid, text, mode?, attachments?}` | `{run?, queued?}` |
 | `prompt.cancel` | no | `{uid, force?}` | `{}` |
-| `decision.list` | yes | `{uid?}` | `{decisions}` |
+| `decision.list` | yes | `{uid?, typed_answers?}` | `{decisions}` |
 | `decision.resolve` | no | `{id, verdict, note?}` | `{}` |
+| `decision.answer` | no | `{id, answer}` | `{}` |
 | `run.list` | yes | `{uid?}` | `{runs}` |
 | `run.action` | no | `{uid, action}` | `{}` |
 | `grant.list` | yes | `{uid?}` | `{grants}` |
@@ -171,7 +172,7 @@ An entry is `{id, role, at?, body}`. `role` is `user`, `assistant`,
 
 ## Decisions
 
-A decision is `{id, uid, agent, tool, args, reason, chain?, preview?}`.
+A decision is `{id, uid, agent, tool, args, reason, chain?, preview?, question?}`.
 `preview` is `{"kind": "diff", "path"?, "diff"}` or
 `{"kind": "dry_run", "summary", "detail"?}`; `diff` and `detail` follow the
 4 KiB rule. `decision.resolve` takes a `verdict`:
@@ -180,6 +181,32 @@ A decision is `{id, uid, agent, tool, args, reason, chain?, preview?}`.
 - `allow_run`: allow this tool for the rest of the run;
 - `deny`: refuse it (`note` is said back to the agent);
 - `always`: allow it from now on, as a standing grant.
+
+### Questions
+
+A request with `question` is an agent's question for the person, never an
+approval. `question` is `{prompt, reason?, choices?}`: `prompt` is never
+blank and at most 2000 characters, `reason` at most 1000 characters, and
+`choices` at most 5 strings of at most 200 characters each. A reader that
+cannot show a question omits it or shows it as a question; it must never
+show Allow / Deny for it.
+
+A question is answered with `decision.answer {id, answer}`, where `answer`
+is `{"kind": "text", "text"}` (never blank, at most 4000 characters) or
+`{"kind": "declined"}`. Text over the limit or an empty answer is refused
+with a clear error and is never cut silently; the person's draft stays in
+the field. `decision.resolve` on a question is refused, as
+`decision.answer` on an approval is refused. `decision.answer` has the same
+access rules as `decision.resolve`.
+
+`decision.list` takes an optional `typed_answers` boolean (default false).
+A host that can show a typed answer sets it to `true` whenever it reads the
+list, including before any decisions panel is opened. It is a statement
+about the host for the current plugin process, never a permission: a plugin
+still decides whether anyone may be asked, by the same rules as approvals.
+A plugin that asks a question before the first list gives the host a short,
+bounded moment to announce the flag, then answers that it cannot ask if the
+flag never came.
 
 ## Runs and grants
 
@@ -252,4 +279,6 @@ one and gets the kept conversation as text.
 Readers ignore fields they do not know. A minor revision only adds:
 optional fields, methods, surfaces, and values of the tagged unions. A
 reader that meets an unknown `body.type`, preview `kind` or surface
-draws the generic fallback. Anything else is a new major.
+draws the generic fallback. A question is only sent once the host announced
+`typed_answers`, so an older host never meets one. Anything else is a new
+major.
